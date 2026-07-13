@@ -402,6 +402,97 @@ class CustomerService:
     async def get_vip_customers(self, min_spent: float = 1000000.0):
         return await self.repo.get_vip_customers(min_spent=min_spent)
 
+    async def register_customer(
+        self,
+        full_name: str,
+        email: str,
+        password: str,
+        phone_number: Optional[str] = None,
+        gender: Optional[str] = None,
+        date_of_birth: Optional[date] = None,
+        nationality: Optional[str] = None,
+        address: Optional[str] = None,
+        nin: Optional[str] = None,
+        passport_number: Optional[str] = None
+    ) -> Tuple[User, str, str]:
+        """Register a new customer self-service from mobile app"""
+        existing_customer = await self.repo.get_by_email_or_phone(email=email, phone_number=phone_number)
+        if existing_customer:
+            raise ValueError("Customer with this email or phone number already exists")
+
+        existing_user = await self.user_repo.get_by_email(email)
+        if existing_user:
+            raise ValueError("User with this email already exists")
+
+        # Create user
+        password_hash = hash_password(password)
+        new_user = await self.user_repo.create_user(
+            full_name=full_name,
+            email=email,
+            password_hash=password_hash,
+            phone_number=phone_number,
+            is_staff=False,
+            is_active=True
+        )
+
+        # Assign Customer role
+        role_repo = RoleRepository(self.db)
+        customer_role = await role_repo.get_role_by_name("Customer")
+        if not customer_role:
+            customer_role = await role_repo.create_role(
+                role_name="Customer",
+                description="Default role for registered customer mobile users",
+                is_system_role=True,
+                is_active=True
+            )
+        await role_repo.assign_role_to_user(new_user.user_id, customer_role.role_id)
+
+        # Create customer record linked to user
+        customer_code = f"CUST-{datetime.utcnow().strftime('%Y%m%d%H%M%S')}-{str(uuid.uuid4())[:8].upper()}"
+        await self.repo.create_customer(
+            customer_code=customer_code,
+            full_name=full_name,
+            phone_number=phone_number,
+            email=email,
+            gender=gender,
+            date_of_birth=date_of_birth,
+            nationality=nationality,
+            address=address,
+            customer_type="Registered",
+            user_id=new_user.user_id,
+            nin=nin,
+            passport_number=passport_number,
+            is_contract_client=False,
+            total_spent=Decimal(0),
+            visit_count=0,
+            loyalty_points=0,
+            is_active=True
+        )
+
+        # Generate tokens
+        access_token = create_access_token({
+            "sub": str(new_user.user_id),
+            "email": new_user.email,
+            "is_admin": new_user.is_staff
+        })
+        refresh_token = create_refresh_token({
+            "sub": str(new_user.user_id),
+            "email": new_user.email
+        })
+
+        # Create session
+        expires_at = datetime.utcnow() + timedelta(days=7)
+        session = UserSession(
+            user_id=new_user.user_id,
+            refresh_token=refresh_token,
+            expires_at=expires_at,
+            is_active=True
+        )
+        self.db.add(session)
+        await self.db.commit()
+
+        return new_user, access_token, refresh_token
+
 
 class RestaurantOrderService:
     """Restaurant order service"""

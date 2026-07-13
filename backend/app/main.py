@@ -23,6 +23,30 @@ async def lifespan(app: FastAPI):
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     
+    # Seed default customer user if not exists
+    from app.db.database import AsyncSessionLocal
+    from app.services import CustomerService
+    from app.repositories import UserRepository
+    
+    async with AsyncSessionLocal() as session:
+        user_repo = UserRepository(session)
+        user = await user_repo.get_by_email("alexandra.sterling@royalgrand.com")
+        if not user:
+            try:
+                service = CustomerService(session)
+                await service.register_customer(
+                    full_name="Alexandra Sterling",
+                    email="alexandra.sterling@royalgrand.com",
+                    password="password",
+                    phone_number="+1 (555) 019-2834",
+                    gender="Female",
+                    nationality="American",
+                    address="123 Royal Grand St"
+                )
+                print("Default customer Alexandra Sterling seeded successfully.")
+            except Exception as e:
+                print(f"Error seeding default customer: {e}")
+    
     yield
     
     # Shutdown

@@ -9,11 +9,121 @@ from app.core.security import get_current_user, check_permission
 from app.schemas import (
     CustomerCreate, CustomerResponse, CustomerUpdate,
     CustomerProfileResponse, TransactionResponse, TopCustomerResponse,
-    CustomerOrdersResponse, ForgotPasswordRequest, ResetPasswordConfirm
+    CustomerOrdersResponse, ForgotPasswordRequest, ResetPasswordConfirm,
+    CustomerRegisterRequest, TokenResponse
 )
 from app.services import CustomerService, RestaurantOrderService, AuthService
 
 router = APIRouter(prefix="/api/v1/crm", tags=["crm"])
+
+
+@router.post("/register", response_model=TokenResponse)
+async def register_customer(
+    request: CustomerRegisterRequest,
+    db: AsyncSession = Depends(get_db)
+):
+    """Register a new customer self-service from mobile app"""
+    if request.password != request.confirm_password:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Passwords do not match"
+        )
+    
+    try:
+        service = CustomerService(db)
+        user, access_token, refresh_token = await service.register_customer(
+            full_name=request.full_name,
+            email=request.email,
+            password=request.password,
+            phone_number=request.phone_number,
+            gender=request.gender,
+            date_of_birth=request.date_of_birth,
+            nationality=request.nationality,
+            address=request.address,
+            nin=request.nin,
+            passport_number=request.passport_number
+        )
+        from app.api.v1.auth import build_token_response
+        return await build_token_response(user, access_token, refresh_token, db)
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(e)
+        )
+
+
+@router.get("/profile", response_model=CustomerResponse)
+async def get_own_customer_profile(
+    db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(get_current_user)
+):
+    """Get current user's customer profile details"""
+    user_id = current_user.get("user_id")
+    from app.models import Customer
+    from sqlalchemy import select
+    
+    result = await db.execute(
+        select(Customer).where(Customer.user_id == user_id)
+    )
+    customer = result.scalar_one_or_none()
+    
+    if not customer:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Customer profile not found"
+        )
+    return customer
+
+
+@router.patch("/profile", response_model=CustomerResponse)
+async def update_own_customer_profile(
+    request: CustomerUpdate,
+    db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(get_current_user)
+):
+    """Update current user's customer profile self-service"""
+    user_id = current_user.get("user_id")
+    from app.models import Customer
+    from sqlalchemy import select
+    
+    result = await db.execute(
+        select(Customer).where(Customer.user_id == user_id)
+    )
+    customer = result.scalar_one_or_none()
+    
+    if not customer:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Customer profile not found"
+        )
+        
+    # Update only provided fields
+    if request.full_name is not None:
+        customer.full_name = request.full_name
+    if request.phone_number is not None:
+        customer.phone_number = request.phone_number
+    if request.email is not None:
+        customer.email = request.email
+    if request.gender is not None:
+        customer.gender = request.gender
+    if request.date_of_birth is not None:
+        customer.date_of_birth = request.date_of_birth
+    if request.nationality is not None:
+        customer.nationality = request.nationality
+    if request.address is not None:
+        customer.address = request.address
+    if request.nin is not None:
+        customer.nin = request.nin
+    if request.passport_number is not None:
+        customer.passport_number = request.passport_number
+    if request.is_contract_client is not None:
+        customer.is_contract_client = request.is_contract_client
+        
+    db.add(customer)
+    await db.commit()
+    await db.refresh(customer)
+    
+    return customer
 
 
 @router.post("/customers", response_model=CustomerResponse)

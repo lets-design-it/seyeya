@@ -1,109 +1,183 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'dart:ui' as ui;
 import '../../theme/hotel_theme.dart';
 import '../../widgets/glass_widgets.dart';
+import '../../widgets/error_dialog.dart';
 import '../../state/app_state.dart';
 import 'register_screen.dart';
 import 'forgot_password_screen.dart';
+import '../main_navigation.dart';
+import '../../widgets/video_background.dart';
 
-class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key});
+// ============== CUSTOM ANIMATED TEXT FIELD ==============
+class LuxuryTextField extends StatelessWidget {
+  final TextEditingController controller;
+  final String label;
+  final String hint;
+  final IconData prefixIcon;
+  final bool isPassword;
+  final bool obscureText;
+  final VoidCallback? onToggleVisibility;
+  final TextInputAction textInputAction;
+  final String? Function(String?)? validator;
+  final Function(String)? onFieldSubmitted;
+
+  const LuxuryTextField({
+    super.key,
+    required this.controller,
+    required this.label,
+    required this.hint,
+    required this.prefixIcon,
+    this.isPassword = false,
+    this.obscureText = false,
+    this.onToggleVisibility,
+    this.textInputAction = TextInputAction.next,
+    this.validator,
+    this.onFieldSubmitted,
+  });
 
   @override
-  State<LoginScreen> createState() => _LoginScreenState();
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: TextStyle(
+            color: HotelTheme.primaryGold.withOpacity(0.9),
+            fontSize: 11,
+            fontWeight: FontWeight.w600,
+            letterSpacing: 1.2,
+          ),
+        ),
+        const SizedBox(height: 8),
+        TextFormField(
+          controller: controller,
+          obscureText: obscureText,
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 15,
+            fontWeight: FontWeight.w400,
+          ),
+          textInputAction: textInputAction,
+          onFieldSubmitted: onFieldSubmitted,
+          validator: validator,
+          keyboardType: isPassword ? TextInputType.visiblePassword : TextInputType.emailAddress,
+          decoration: InputDecoration(
+            hintText: hint,
+            hintStyle: TextStyle(
+              color: Colors.white.withOpacity(0.3),
+              fontSize: 14,
+            ),
+            prefixIcon: Icon(
+              prefixIcon,
+              color: HotelTheme.primaryGold.withOpacity(0.7),
+              size: 22,
+            ),
+            suffixIcon: isPassword
+                ? IconButton(
+                    icon: Icon(
+                      obscureText ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+                      color: Colors.white.withOpacity(0.5),
+                      size: 22,
+                    ),
+                    onPressed: onToggleVisibility,
+                  )
+                : null,
+            filled: true,
+            fillColor: Colors.white.withOpacity(0.08),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(18), // Upgraded to match card
+              borderSide: BorderSide(
+                color: Colors.white.withOpacity(0.15),
+                width: 1.5,
+              ),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(18),
+              borderSide: BorderSide(
+                color: HotelTheme.primaryGold.withOpacity(0.6),
+                width: 2,
+              ),
+            ),
+            errorBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(18),
+              borderSide: BorderSide(
+                color: HotelTheme.accentOrange.withOpacity(0.6),
+                width: 1.5,
+              ),
+            ),
+            focusedErrorBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(18),
+              borderSide: BorderSide(
+                color: HotelTheme.accentOrange,
+                width: 2,
+              ),
+            ),
+            errorStyle: TextStyle(
+              color: HotelTheme.accentOrange,
+              fontSize: 11,
+              fontWeight: FontWeight.w500,
+            ),
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 16,
+              vertical: 16,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
 }
 
-class _LoginScreenState extends State<LoginScreen> {
-  final _formKey = GlobalKey<FormState>();
-  final _emailController = TextEditingController(text: "alexandra.sterling@royalgrand.com");
-  final _passwordController = TextEditingController(text: "password");
-  bool _isPasswordVisible = false;
+// ============== LOADING OVERLAY ==============
+class LoadingOverlay extends StatelessWidget {
+  final String message;
+
+  const LoadingOverlay({super.key, this.message = 'Preparing your experience...'});
 
   @override
-  void dispose() {
-    _emailController.dispose();
-    _passwordController.dispose();
-    super.dispose();
-  }
-
-  void _handleLogin() {
-    if (_formKey.currentState!.validate()) {
-      showDialog(
-        context: context,
-        barrierDismissible: false,
-        builder: (context) {
-          return Center(
-            child: CircularProgressIndicator(color: HotelTheme.primaryGold),
-          );
-        },
-      );
-
-      Future.delayed(const Duration(milliseconds: 800), () {
-        if (mounted) {
-          Navigator.of(context).pop(); // Dismiss loading
-          final state = AppStateProvider.of(context);
-          state.login(_emailController.text, _passwordController.text);
-          Navigator.of(context).popUntil((route) => route.isFirst);
-        }
-      });
-    }
-  }
-
-  void _handleSocialLogin(String provider) {
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (context) {
-        return Center(
-          child: CircularProgressIndicator(color: HotelTheme.primaryGold),
-        );
-      },
-    );
-
-    Future.delayed(const Duration(milliseconds: 1000), () {
-      if (mounted) {
-        Navigator.of(context).pop(); // Dismiss loading
-        final state = AppStateProvider.of(context);
-        state.login("social@royalgrand.com", "password");
-        Navigator.of(context).popUntil((route) => route.isFirst);
-      }
-    });
-  }
-
-  Widget _buildSocialButton({
-    required Widget icon,
-    required String label,
-    required VoidCallback onTap,
-  }) {
-    return Expanded(
-      child: InteractiveCard(
-        onTap: onTap,
-        child: GlassCard(
-          blur: 10,
-          radius: 12,
-          padding: const EdgeInsets.symmetric(vertical: 10),
-          gradient: LinearGradient(
-            colors: [
-              Colors.black.withOpacity(0.55),
-              Colors.black.withOpacity(0.35),
-            ],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
+  Widget build(BuildContext context) {
+    return Container(
+      color: Colors.black.withOpacity(0.6),
+      child: Center(
+        child: Container(
+          padding: const EdgeInsets.all(32),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(24),
+            gradient: LinearGradient(
+              colors: [
+                Colors.black.withOpacity(0.8),
+                Colors.black.withOpacity(0.6),
+              ],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+            ),
+            border: Border.all(
+              color: HotelTheme.primaryGold.withOpacity(0.2),
+              width: 1,
+            ),
           ),
-          border: Border.all(
-            color: Colors.white.withOpacity(0.12),
-            width: 1.0,
-          ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              icon,
-              const SizedBox(width: 8),
+              SizedBox(
+                width: 48,
+                height: 48,
+                child: CircularProgressIndicator(
+                  color: HotelTheme.primaryGold,
+                  strokeWidth: 3,
+                ),
+              ),
+              const SizedBox(height: 16),
               Text(
-                label,
+                message,
                 style: const TextStyle(
                   color: Colors.white,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w500,
                 ),
               ),
             ],
@@ -112,326 +186,670 @@ class _LoginScreenState extends State<LoginScreen> {
       ),
     );
   }
+}
+
+// ============== ANIMATED BACKGROUND IMAGE ==============
+
+// ============== MAIN LOGIN SCREEN ==============
+class LoginScreen extends StatefulWidget {
+  const LoginScreen({super.key});
+
+  @override
+  State<LoginScreen> createState() => _LoginScreenState();
+}
+
+class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStateMixin {
+  final _formKey = GlobalKey<FormState>();
+  final _emailController = TextEditingController(text: "alexandra.sterling@royalgrand.com");
+  final _passwordController = TextEditingController(text: "password");
+  bool _isPasswordVisible = false;
+  bool _isLoading = false;
+  String _loadingMessage = "Preparing your experience...";
+  late AnimationController _animationController;
+  late Animation<double> _fadeAnimation;
+  late Animation<Offset> _slideAnimation;
+
+  // Luxury hotel background images
+  final List<String> _backgroundImages = [
+    'https://images.unsplash.com/photo-1582719508461-905c673771fd?auto=format&fit=crop&w=1920&q=80',
+    'https://images.unsplash.com/photo-1571896349842-33c89424ffe2?auto=format&fit=crop&w=1920&q=80',
+    'https://images.unsplash.com/photo-1566073771259-6a8506099945?auto=format&fit=crop&w=1920&q=80',
+    'https://images.unsplash.com/photo-1542314831-068cd1dbfeeb?auto=format&fit=crop&w=1920&q=80',
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    _animationController = AnimationController(
+      duration: const Duration(milliseconds: 1000),
+      vsync: this,
+    );
+    
+    _fadeAnimation = Tween<double>(begin: 0.0, end: 1.0).animate(
+      CurvedAnimation(
+        parent: _animationController,
+        curve: const Interval(0.0, 0.6, curve: Curves.easeOut),
+      ),
+    );
+    
+    _slideAnimation = Tween<Offset>(
+      begin: const Offset(0, 0.3),
+      end: Offset.zero,
+    ).animate(
+      CurvedAnimation(
+        parent: _animationController,
+        curve: const Interval(0.0, 0.8, curve: Curves.easeOutCubic),
+      ),
+    );
+    
+    _animationController.forward();
+  }
+
+  @override
+  void dispose() {
+    _emailController.dispose();
+    _passwordController.dispose();
+    _animationController.dispose();
+    super.dispose();
+  }
+
+  void _handleLogin() async {
+    if (_formKey.currentState!.validate()) {
+      setState(() {
+        _loadingMessage = "Welcoming you...";
+        _isLoading = true;
+      });
+      
+      try {
+        final state = AppStateProvider.of(context);
+        await state.login(_emailController.text, _passwordController.text);
+        if (mounted) {
+          setState(() => _isLoading = false);
+          await Navigator.of(context).pushAndRemoveUntil(
+            MaterialPageRoute(builder: (context) => const MainNavigation()),
+            (route) => false,
+          );
+        }
+      } catch (e) {
+        if (mounted) {
+          setState(() => _isLoading = false);
+          ErrorDialog.show(
+            context,
+            e.toString().replaceAll('Exception: ', ''),
+            title: "Sign In Failed",
+          );
+        }
+      }
+    }
+  }
+
+  void _handleSocialLogin(String provider) async {
+    setState(() {
+      _loadingMessage = "Continue with $provider...";
+      _isLoading = true;
+    });
+    
+    try {
+      final state = AppStateProvider.of(context);
+      await state.login("social@royalgrand.com", "password");
+      if (mounted) {
+        setState(() => _isLoading = false);
+        await Navigator.of(context).pushAndRemoveUntil(
+          MaterialPageRoute(builder: (context) => const MainNavigation()),
+          (route) => false,
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _isLoading = false);
+        ErrorDialog.show(
+          context,
+          e.toString().replaceAll('Exception: ', ''),
+          title: "Social Login Failed",
+        );
+      }
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      body: Stack(
-        fit: StackFit.expand,
-        children: [
-          // 1. Background Luxury Image
-          Image.network(
-            "https://images.unsplash.com/photo-1582719508461-905c673771fd?auto=format&fit=crop&w=1000&q=80",
-            width: double.infinity,
-            height: double.infinity,
-            fit: BoxFit.cover,
-            alignment: Alignment.topCenter,
-            errorBuilder: (context, error, stackTrace) {
-              return Container(
-                decoration: BoxDecoration(
-                  gradient: HotelTheme.bgGradient,
-                ),
-              );
-            },
-          ),
-          
-          // 2. Dark overlay gradient for high readability/contrast
-          Container(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: [
-                  Colors.black.withOpacity(0.2), // Very light at the top
-                  Colors.black.withOpacity(0.4), // Gentle tint in the middle
-                  Colors.black.withOpacity(0.55), // Soft grounding at the bottom
-                ],
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-              ),
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: const SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: Brightness.light,
+        systemNavigationBarColor: Colors.transparent,
+        systemNavigationBarIconBrightness: Brightness.light,
+      ),
+      child: Scaffold(
+        body: Stack(
+          fit: StackFit.expand,
+          children: [
+            // Background with optimized safari video (elephants in savanna, Uganda)
+            const VideoBackground(
+              videoUrl: "https://archive.org/download/WildlifeSampleVideo/Wildlife.mp4",
+              fallbackImageUrl: "https://images.unsplash.com/photo-1582719508461-905c673771fd?auto=format&fit=crop&w=1000&q=80",
             ),
-          ),
-          
-          // 3. Main Content Layer
-          SafeArea(
-            child: TweenAnimationBuilder<double>(
-            duration: const Duration(milliseconds: 800),
-            tween: Tween(begin: 0.8, end: 1.0),
-            curve: Curves.easeOutCubic,
-            builder: (context, value, child) {
-              return Opacity(
-                opacity: value,
-                child: Transform.scale(
-                  scale: value,
-                  child: child,
-                ),
-              );
-            },
-            child: Center(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.symmetric(horizontal: 24.0),
-                physics: const BouncingScrollPhysics(),
-                child: Form(
-                  key: _formKey,
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      // Brand Logo Area
-                      Center(
-                        child: Image.asset(
-                          'assets/images/logo.png',
-                          height: 120,
-                          fit: BoxFit.contain,
-                          errorBuilder: (context, error, stackTrace) {
-                            // Safe fallback text if logo.png asset is missing during build
-                            return Icon(Icons.hotel_class_outlined, size: 64, color: HotelTheme.primaryGold);
-                          },
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-                      Text(
-                        "Welcome Back",
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 18,
-                          fontWeight: FontWeight.bold,
-                        ),
-                        textAlign: TextAlign.center,
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        "Sign in to access your royal reservations",
-                        style: const TextStyle(
-                          color: Colors.white70,
-                          fontSize: 12,
-                        ),
-                        textAlign: TextAlign.center,
-                      ),
-                      const SizedBox(height: 24),
-                      
-                      // Glass Card Container
-                      GlassCard(
-                        radius: 24,
-                        blur: 20,
-                        padding: const EdgeInsets.all(24),
-                        gradient: LinearGradient(
-                          colors: [
-                            Colors.black.withOpacity(0.6),
-                            Colors.black.withOpacity(0.4),
-                          ],
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                        ),
-                        border: Border.all(
-                          color: Colors.white.withOpacity(0.12),
-                          width: 1.0,
-                        ),
+            
+            // Decorative gradient overlay
+            _buildDecorativeOverlay(),
+            
+            // Main content
+            SafeArea(
+              child: FadeTransition(
+                opacity: _fadeAnimation,
+                child: SlideTransition(
+                  position: _slideAnimation,
+                  child: Center(
+                    child: SingleChildScrollView(
+                      physics: const BouncingScrollPhysics(),
+                      padding: const EdgeInsets.symmetric(horizontal: 24.0),
+                      child: Form(
+                        key: _formKey,
                         child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            // Email Field
-                            TextFormField(
-                              controller: _emailController,
-                              keyboardType: TextInputType.emailAddress,
-                              style: const TextStyle(color: Colors.white, fontSize: 14),
-                              decoration: InputDecoration(
-                                labelText: "EMAIL ADDRESS",
-                                labelStyle: TextStyle(color: HotelTheme.primaryGold, fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: 1.0),
-                                hintText: "Enter email",
-                                hintStyle: const TextStyle(color: Colors.white54),
-                                prefixIcon: Icon(Icons.email_outlined, color: HotelTheme.primaryGold, size: 20),
-                                enabledBorder: UnderlineInputBorder(
-                                  borderSide: BorderSide(color: Colors.white.withOpacity(0.2)),
+                            _buildBrandSection(),
+                            const SizedBox(height: 6),
+                            Center(
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(
+                                  maxWidth: 430,
                                 ),
-                                focusedBorder: UnderlineInputBorder(
-                                  borderSide: BorderSide(color: HotelTheme.primaryGold),
-                                ),
-                                errorStyle: TextStyle(color: HotelTheme.accentOrange),
+                                child: _buildLoginCard(),
                               ),
-                              textInputAction: TextInputAction.next,
-                              onFieldSubmitted: (_) => FocusScope.of(context).nextFocus(),
-                              validator: (value) {
-                                if (value == null || value.isEmpty) {
-                                  return 'Please enter your email';
-                                }
-                                if (!RegExp(r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$').hasMatch(value)) {
-                                  return 'Please enter a valid email address';
-                                }
-                                return null;
-                              },
-                            ),
-                            const SizedBox(height: 20),
-                            
-                            // Password Field
-                            TextFormField(
-                              controller: _passwordController,
-                              obscureText: !_isPasswordVisible,
-                              style: const TextStyle(color: Colors.white, fontSize: 14),
-                              decoration: InputDecoration(
-                                labelText: "PASSWORD",
-                                labelStyle: TextStyle(color: HotelTheme.primaryGold, fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: 1.0),
-                                hintText: "Enter password",
-                                hintStyle: const TextStyle(color: Colors.white54),
-                                prefixIcon: Icon(Icons.lock_outline_rounded, color: HotelTheme.primaryGold, size: 20),
-                                suffixIcon: IconButton(
-                                  icon: Icon(
-                                    _isPasswordVisible ? Icons.visibility : Icons.visibility_off,
-                                    color: Colors.white70,
-                                    size: 20,
-                                  ),
-                                  onPressed: () {
-                                    setState(() {
-                                      _isPasswordVisible = !_isPasswordVisible;
-                                    });
-                                  },
-                                ),
-                                enabledBorder: UnderlineInputBorder(
-                                  borderSide: BorderSide(color: Colors.white.withOpacity(0.2)),
-                                ),
-                                focusedBorder: UnderlineInputBorder(
-                                  borderSide: BorderSide(color: HotelTheme.primaryGold),
-                                ),
-                                errorStyle: TextStyle(color: HotelTheme.accentOrange),
-                              ),
-                              textInputAction: TextInputAction.done,
-                              //onFieldSubmitted: (_) => _handleLogin(),
-                              validator: (value) {
-                                if (value == null || value.isEmpty) {
-                                  return 'Please enter your password';
-                                }
-                                if (value.length < 4) {
-                                  return 'Password is too short';
-                                }
-                                return null;
-                              },
-                            ),
-                            const SizedBox(height: 8),
-                            Align(
-                              alignment: Alignment.centerRight,
-                              child: GestureDetector(
-                                onTap: () {
-                                  Navigator.of(context).push(
-                                    MaterialPageRoute(
-                                      builder: (context) => const ForgotPasswordScreen(),
-                                    ),
-                                  );
-                                },
-                                child: Text(
-                                  "Forgot Password?",
-                                  style: TextStyle(
-                                    color: HotelTheme.primaryGold,
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
-                                    decoration: TextDecoration.underline,
-                                  ),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(height: 24),
-                            
-                            // Sign In Button
-                            Semantics(
-                              label: 'Sign in to your account',
-                              child: GoldButton(
-                                height: 48,
-                                onTap: _handleLogin,
-                                child: const Text("SIGN IN"),
-                              ),
-                            ),
-                            const SizedBox(height: 24),
-                            
-                            // Divider line
-                            Row(
-                              children: [
-                                const Expanded(child: Divider(color: Colors.white10)),
-                                const Padding(
-                                  padding: EdgeInsets.symmetric(horizontal: 12.0),
-                                  child: Text(
-                                    "OR CONNECT WITH",
-                                    style: TextStyle(
-                                      color: Colors.white60,
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.bold,
-                                      letterSpacing: 1.0,
-                                    ),
-                                  ),
-                                ),
-                                const Expanded(child: Divider(color: Colors.white10)),
-                              ],
                             ),
                             const SizedBox(height: 16),
-
-                            // Social login buttons row
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                _buildSocialButton(
-                                  icon: Container(
-                                    padding: const EdgeInsets.all(2),
-                                    decoration: BoxDecoration(
-                                      shape: BoxShape.circle,
-                                      color: HotelTheme.primaryGold.withOpacity(0.1),
-                                    ),
-                                    child: Text(
-                                      "G",
-                                      style: TextStyle(
-                                        color: HotelTheme.primaryGold,
-                                        fontWeight: FontWeight.bold,
-                                        fontSize: 12,
-                                        fontFamily: 'serif',
-                                      ),
-                                    ),
-                                  ),
-                                  label: "Google",
-                                  onTap: () => _handleSocialLogin("Google"),
-                                ),
-                                const SizedBox(width: 16),
-                                _buildSocialButton(
-                                  icon: Icon(Icons.apple_rounded, color: HotelTheme.primaryGold, size: 20),
-                                  label: "Apple",
-                                  onTap: () => _handleSocialLogin("Apple"),
-                                ),
-                              ],
-                            ),
+                            _buildFooterLinks(),
                           ],
                         ),
                       ),
-                      const SizedBox(height: 24),
-                      
-                      // Registration Link
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          const Text(
-                            "Don't have an account? ",
-                            style: TextStyle(color: Colors.white70, fontSize: 12),
-                          ),
-                          GestureDetector(
-                            onTap: () {
-                              Navigator.of(context).push(
-                                MaterialPageRoute(builder: (context) => const RegisterScreen()),
-                              );
-                            },
-                            child: Text(
-                              "SIGN UP",
-                              style: TextStyle(
-                                color: HotelTheme.primaryGold,
-                                fontWeight: FontWeight.bold,
-                                fontSize: 12,
-                                letterSpacing: 1.0,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                    ],
+                    ),
                   ),
                 ),
               ),
-            ),)
+            ),
+            
+            // Loading overlay
+            if (_isLoading)
+              LoadingOverlay(message: _loadingMessage),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDecorativeOverlay() {
+    return Container(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Colors.transparent,
+            Colors.black.withOpacity(0.2),
+            Colors.black.withOpacity(0.5),
+            Colors.black.withOpacity(0.7),
+          ],
+          stops: const [0.0, 0.2, 0.5, 1.0],
+        ),
+      ),
+      child: Container(
+        decoration: BoxDecoration(
+          gradient: RadialGradient(
+            center: Alignment.topCenter,
+            radius: 0.8,
+            colors: [
+              Colors.white.withOpacity(0.05),
+              Colors.transparent,
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBrandSection() {
+    return Column(
+      children: [
+        // Animated logo with glow
+        TweenAnimationBuilder<double>(
+          duration: const Duration(milliseconds: 1200),
+          tween: Tween(begin: 0.0, end: 1.0),
+          curve: Curves.elasticOut,
+          builder: (context, value, child) {
+            return Transform.scale(
+              scale: value,
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  Container(
+                    width: 120,
+                    height: 120,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: RadialGradient(
+                        colors: [
+                          HotelTheme.primaryGold.withOpacity(.25),
+                          Colors.transparent,
+                        ],
+                      ),
+                    ),
+                  ),
+                  Image.asset(
+                    'assets/images/logo.png',
+                    height: 110,
+                    fit: BoxFit.contain,
+                    errorBuilder: (context, error, stackTrace) {
+                      return Icon(
+                        Icons.hotel_class_outlined,
+                        size: 70,
+                        color: HotelTheme.primaryGold,
+                      );
+                    },
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+        
+        
+      ],
+    );
+  }
+
+  Widget _buildLoginCard() {
+    return Container(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(28),
+        border: Border.all(
+          color: Colors.white.withOpacity(0.1),
+          width: 1,
+        ),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            Colors.black.withOpacity(0.7),
+            Colors.black.withOpacity(0.4),
+          ],
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(.45),
+            blurRadius: 70,
+            spreadRadius: 2,
+            offset: const Offset(0, 30),
+          ),
+          BoxShadow(
+            color: HotelTheme.primaryGold.withOpacity(0.03),
+            blurRadius: 60,
+            offset: const Offset(0, 10),
           ),
         ],
       ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(28),
+        child: BackdropFilter(
+          filter: ui.ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 22.0, vertical: 20.0),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // Welcome text inside card
+                Row(
+                  children: [
+                    Container(
+                      width: 3,
+                      height: 20,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(2),
+                        gradient: LinearGradient(
+                          colors: [
+                            HotelTheme.primaryGold,
+                            HotelTheme.primaryGold.withOpacity(0.3),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          "Secure Login",
+                          style: TextStyle(
+                            color: Colors.white.withOpacity(0.9),
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                            letterSpacing: 0.3,
+                          ),
+                        ),
+                        Text(
+                          "Enter your credentials to continue",
+                          style: TextStyle(
+                            color: Colors.white.withOpacity(0.4),
+                            fontSize: 11,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                
+                // Email field
+                LuxuryTextField(
+                  controller: _emailController,
+                  label: "EMAIL ADDRESS",
+                  hint: "Enter your email",
+                  prefixIcon: Icons.email_outlined,
+                  textInputAction: TextInputAction.next,
+                  onFieldSubmitted: (_) => FocusScope.of(context).nextFocus(),
+                  validator: (value) {
+                    if (value == null || value.isEmpty) {
+                      return 'Please enter your email';
+                    }
+                    if (!RegExp(r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$').hasMatch(value)) {
+                      return 'Please enter a valid email';
+                    }
+                    return null;
+                  },
+                ),
+                const SizedBox(height: 14),
+                
+                // Password field
+                LuxuryTextField(
+                  controller: _passwordController,
+                  label: "PASSWORD",
+                  hint: "Enter your password",
+                  prefixIcon: Icons.lock_outline_rounded,
+                  isPassword: true,
+                  obscureText: !_isPasswordVisible,
+                  onToggleVisibility: () {
+                    setState(() {
+                      _isPasswordVisible = !_isPasswordVisible;
+                    });
+                  },
+                  textInputAction: TextInputAction.done,
+                  onFieldSubmitted: (_) => _handleLogin(),
+                  validator: (value) {
+                    if (value == null || value.isEmpty) {
+                      return 'Please enter your password';
+                    }
+                    if (value.length < 4) {
+                      return 'Password must be at least 4 characters';
+                    }
+                    return null;
+                  },
+                ),
+                const SizedBox(height: 8),
+                
+                // Forgot password
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: GestureDetector(
+                    onTap: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (context) => const ForgotPasswordScreen(),
+                        ),
+                      );
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Text(
+                        "Forgot Password?",
+                        style: TextStyle(
+                          color: HotelTheme.primaryGold.withOpacity(0.8),
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 18),
+                
+                // Sign in button
+                _buildSignInButton(),
+                const SizedBox(height: 16),
+                
+                // Divider
+                _buildDivider(),
+                const SizedBox(height: 14),
+                
+                // Social login
+                _buildSocialLoginRow(),
+                
+                // Demo credentials hint (Only in debug builds)
+                // if (kDebugMode) ...[
+                //   const SizedBox(height: 10),
+                //   Container(
+                //     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                //     decoration: BoxDecoration(
+                //       borderRadius: BorderRadius.circular(8),
+                //       color: HotelTheme.primaryGold.withOpacity(0.05),
+                //       border: Border.all(
+                //         color: HotelTheme.primaryGold.withOpacity(0.1),
+                //         width: 1,
+                //       ),
+                //     ),
+                //     child: Row(
+                //       mainAxisAlignment: MainAxisAlignment.center,
+                //       children: [
+                //         Icon(
+                //           Icons.info_outline,
+                //           color: HotelTheme.primaryGold.withOpacity(0.4),
+                //           size: 14,
+                //         ),
+                //         const SizedBox(width: 6),
+                //         Text(
+                //           "Demo: Any credentials work",
+                //           style: TextStyle(
+                //             color: Colors.white.withOpacity(0.3),
+                //             fontSize: 11,
+                //           ),
+                //         ),
+                //       ],
+                //     ),
+                //   ),
+                // ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSignInButton() {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: _handleLogin,
+        borderRadius: BorderRadius.circular(18),
+        child: Container(
+          height: 60,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(18),
+            gradient: LinearGradient(
+              colors: [
+                HotelTheme.primaryGold,
+                HotelTheme.primaryGold.withOpacity(0.7),
+              ],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: HotelTheme.primaryGold.withOpacity(0.3),
+                blurRadius: 25,
+                offset: const Offset(0, 8),
+              ),
+            ],
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              const Text(
+                "SIGN IN",
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                  letterSpacing: 1.5,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Icon(
+                Icons.arrow_forward_rounded,
+                color: Colors.white,
+                size: 20,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDivider() {
+    return Row(
+      children: [
+        Expanded(
+          child: Divider(
+            color: Colors.white.withOpacity(0.1),
+            thickness: 1,
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16.0),
+          child: Text(
+            "OR CONTINUE WITH",
+            style: TextStyle(
+              color: Colors.white.withOpacity(0.4),
+              fontSize: 10,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 1.0,
+            ),
+          ),
+        ),
+        Expanded(
+          child: Divider(
+            color: Colors.white.withOpacity(0.1),
+            thickness: 1,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildSocialLoginRow() {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        _buildCircularSocialButton(
+          child: Container(
+            padding: const EdgeInsets.all(4),
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: HotelTheme.primaryGold.withOpacity(0.1),
+            ),
+            child: Text(
+              "G",
+              style: TextStyle(
+                color: HotelTheme.primaryGold,
+                fontWeight: FontWeight.bold,
+                fontSize: 16,
+                fontFamily: 'serif',
+              ),
+            ),
+          ),
+          onTap: () => _handleSocialLogin("Google"),
+        ),
+        const SizedBox(width: 24),
+        _buildCircularSocialButton(
+          child: const Icon(
+            Icons.apple_rounded,
+            color: Colors.white,
+            size: 22,
+          ),
+          onTap: () => _handleSocialLogin("Apple"),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildCircularSocialButton({required Widget child, required VoidCallback onTap}) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        customBorder: const CircleBorder(),
+        child: Container(
+          width: 52,
+          height: 52,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            border: Border.all(
+              color: Colors.white.withOpacity(0.15),
+              width: 1.5,
+            ),
+            gradient: LinearGradient(
+              colors: [
+                Colors.white.withOpacity(0.08),
+                Colors.white.withOpacity(0.02),
+              ],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+            ),
+          ),
+          child: Center(
+            child: child,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFooterLinks() {
+    return Column(
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Text(
+              "Don't have an account? ",
+              style: TextStyle(
+                color: Colors.white.withOpacity(0.6),
+                fontSize: 13,
+              ),
+            ),
+            GestureDetector(
+              onTap: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute(builder: (context) => const RegisterScreen()),
+                );
+              },
+              child: Container(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Text(
+                  "SIGN UP",
+                  style: TextStyle(
+                    color: HotelTheme.primaryGold,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 13,
+                    letterSpacing: 1.0,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ],
     );
   }
 }

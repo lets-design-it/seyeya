@@ -1,20 +1,54 @@
 import 'dart:math';
+import 'dart:convert';
+import 'dart:io' show Platform;
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 import '../models/room.dart';
 import '../models/food_item.dart';
 import '../models/conference_room.dart';
+
+String get baseUrl {
+  if (kIsWeb) {
+    return 'http://localhost:8000';
+  }
+  try {
+    if (Platform.isAndroid) {
+      return 'http://10.0.100.46:8000'; // Default Android emulator loopback
+    }
+  } catch (e) {
+    // query Platform might throw on web or other environments
+  }
+  return 'http://localhost:8000';
+}
 
 class UserProfile {
   String name;
   String email;
   String phone;
   String profilePicUrl;
+  String? gender;
+  String? dateOfBirth;
+  String? nationality;
+  String? address;
+  String? nin;
+  String? passportNumber;
+  int? loyaltyPoints;
+  double? totalSpent;
 
   UserProfile({
     required this.name,
     required this.email,
     required this.phone,
     required this.profilePicUrl,
+    this.gender,
+    this.dateOfBirth,
+    this.nationality,
+    this.address,
+    this.nin,
+    this.passportNumber,
+    this.loyaltyPoints,
+    this.totalSpent,
   });
 }
 
@@ -36,13 +70,17 @@ class PaymentCard {
 
 class AppState extends ChangeNotifier {
   // Auth and Profile
-  bool _isLoggedIn = true;
+  bool _isLoggedIn = false;
   bool get isLoggedIn => _isLoggedIn;
 
+  String? _accessToken;
+  String? _refreshToken;
+  String? get accessToken => _accessToken;
+
   UserProfile userProfile = UserProfile(
-    name: "Alexandra Sterling",
-    email: "alexandra.sterling@royalgrand.com",
-    phone: "+1 (555) 019-2834",
+    name: "Guest User",
+    email: "",
+    phone: "",
     profilePicUrl: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=150&q=80",
   );
 
@@ -69,33 +107,223 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  void login(String email, String password) {
-    _isLoggedIn = true;
-    notifyListeners();
+  Future<void> fetchUserProfile() async {
+    if (_accessToken == null) return;
+    final headers = {
+      'Content-Type': 'application/json',
+      'Authorization': 'Bearer $_accessToken',
+    };
+    try {
+      final userResponse = await http.get(
+        Uri.parse('$baseUrl/api/v1/auth/me'),
+        headers: headers,
+      );
+      final customerResponse = await http.get(
+        Uri.parse('$baseUrl/api/v1/crm/profile'),
+        headers: headers,
+      );
+
+      if (userResponse.statusCode == 200) {
+        final userData = jsonDecode(userResponse.body);
+        Map<String, dynamic>? customerData;
+        if (customerResponse.statusCode == 200) {
+          customerData = jsonDecode(customerResponse.body);
+        }
+
+        userProfile = UserProfile(
+          name: userData['full_name'] ?? userProfile.name,
+          email: userData['email'] ?? userProfile.email,
+          phone: userData['phone_number'] ?? userProfile.phone,
+          profilePicUrl: userProfile.profilePicUrl,
+          gender: customerData?['gender'],
+          dateOfBirth: customerData?['date_of_birth'],
+          nationality: customerData?['nationality'],
+          address: customerData?['address'],
+          nin: customerData?['nin'],
+          passportNumber: customerData?['passport_number'],
+          loyaltyPoints: customerData?['loyalty_points'],
+          totalSpent: customerData?['total_spent'] != null 
+              ? double.tryParse(customerData!['total_spent'].toString()) 
+              : null,
+        );
+        notifyListeners();
+      }
+    } catch (e) {
+      debugPrint("Failed to fetch user profile: $e");
+    }
   }
 
-  void register(String name, String email, String phone, String password) {
-    userProfile = UserProfile(
-      name: name,
-      email: email,
-      phone: phone,
-      profilePicUrl: "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=150&q=80",
-    );
-    _isLoggedIn = true;
-    notifyListeners();
+  Future<void> login(String email, String password) async {
+    final url = Uri.parse('$baseUrl/api/v1/auth/login');
+    try {
+      final response = await http.post(
+        url,
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'email': email,
+          'password': password,
+        }),
+      );
+
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body);
+        _accessToken = data['access_token'];
+        _refreshToken = data['refresh_token'];
+        
+        userProfile = UserProfile(
+          name: data['full_name'] ?? 'Guest',
+          email: data['email'] ?? email,
+          phone: '',
+          profilePicUrl: "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=150&q=80",
+        );
+        _isLoggedIn = true;
+        notifyListeners();
+        
+        // Fetch detailed profile in the background
+        fetchUserProfile();
+      } else {
+        String detail = 'Failed to sign in';
+        try {
+          final errBody = jsonDecode(response.body);
+          if (errBody['detail'] != null) {
+            detail = errBody['detail'].toString();
+          }
+        } catch (_) {}
+        throw Exception(detail);
+      }
+    } catch (e) {
+      debugPrint("Login error: $e");
+      rethrow;
+    }
+  }
+
+  Future<void> register(String name, String email, String phone, String password) async {
+    final url = Uri.parse('$baseUrl/api/v1/crm/register');
+    try {
+      final response = await http.post(
+        url,
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'full_name': name,
+          'email': email,
+          'phone_number': phone,
+          'password': password,
+          'confirm_password': password,
+        }),
+      );
+
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body);
+        _accessToken = data['access_token'];
+        _refreshToken = data['refresh_token'];
+        
+        userProfile = UserProfile(
+          name: name,
+          email: email,
+          phone: phone,
+          profilePicUrl: "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=150&q=80",
+        );
+        _isLoggedIn = true;
+        notifyListeners();
+        
+        // Fetch detailed profile in the background
+        fetchUserProfile();
+      } else {
+        String detail = 'Registration failed';
+        try {
+          final errBody = jsonDecode(response.body);
+          if (errBody['detail'] != null) {
+            detail = errBody['detail'].toString();
+          }
+        } catch (_) {}
+        throw Exception(detail);
+      }
+    } catch (e) {
+      debugPrint("Registration error: $e");
+      rethrow;
+    }
   }
 
   void logout() {
+    _accessToken = null;
+    _refreshToken = null;
     _isLoggedIn = false;
+    userProfile = UserProfile(
+      name: "Guest User",
+      email: "",
+      phone: "",
+      profilePicUrl: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=150&q=80",
+    );
     notifyListeners();
   }
 
-  void updateProfile({String? name, String? email, String? phone, String? profilePicUrl}) {
-    if (name != null) userProfile.name = name;
-    if (email != null) userProfile.email = email;
-    if (phone != null) userProfile.phone = phone;
-    if (profilePicUrl != null) userProfile.profilePicUrl = profilePicUrl;
-    notifyListeners();
+  Future<void> updateProfile({
+    String? name,
+    String? email,
+    String? phone,
+    String? profilePicUrl,
+    String? gender,
+    String? dateOfBirth,
+    String? nationality,
+    String? address,
+    String? nin,
+    String? passportNumber,
+  }) async {
+    if (_accessToken == null) return;
+    final url = Uri.parse('$baseUrl/api/v1/crm/profile');
+    try {
+      final response = await http.patch(
+        url,
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer $_accessToken',
+        },
+        body: jsonEncode({
+          if (name != null) 'full_name': name,
+          if (email != null) 'email': email,
+          if (phone != null) 'phone_number': phone,
+          if (gender != null) 'gender': gender,
+          if (dateOfBirth != null) 'date_of_birth': dateOfBirth,
+          if (nationality != null) 'nationality': nationality,
+          if (address != null) 'address': address,
+          if (nin != null) 'nin': nin,
+          if (passportNumber != null) 'passport_number': passportNumber,
+        }),
+      );
+
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body);
+        userProfile = UserProfile(
+          name: data['full_name'] ?? userProfile.name,
+          email: data['email'] ?? userProfile.email,
+          phone: data['phone_number'] ?? userProfile.phone,
+          profilePicUrl: profilePicUrl ?? userProfile.profilePicUrl,
+          gender: data['gender'] ?? userProfile.gender,
+          dateOfBirth: data['date_of_birth'] ?? userProfile.dateOfBirth,
+          nationality: data['nationality'] ?? userProfile.nationality,
+          address: data['address'] ?? userProfile.address,
+          nin: data['nin'] ?? userProfile.nin,
+          passportNumber: data['passport_number'] ?? userProfile.passportNumber,
+          loyaltyPoints: data['loyalty_points'] ?? userProfile.loyaltyPoints,
+          totalSpent: data['total_spent'] != null 
+              ? double.tryParse(data['total_spent'].toString()) 
+              : userProfile.totalSpent,
+        );
+        notifyListeners();
+      } else {
+        String detail = 'Failed to update profile';
+        try {
+          final errBody = jsonDecode(response.body);
+          if (errBody['detail'] != null) {
+            detail = errBody['detail'].toString();
+          }
+        } catch (_) {}
+        throw Exception(detail);
+      }
+    } catch (e) {
+      debugPrint("Update profile error: $e");
+      rethrow;
+    }
   }
 
   void togglePushNotifications(bool val) {
@@ -130,7 +358,9 @@ class AppState extends ChangeNotifier {
   }
   // Lists of mock data
   final List<Room> rooms = Room.mockRooms;
-  final List<FoodItem> menu = FoodItem.mockMenu;
+  List<FoodItem> menu = List.from(FoodItem.mockMenu);
+  List<MenuCategory> categories = List.from(MenuCategory.mockCategories);
+  bool isLoadingMenu = false;
   final List<ConferenceRoom> conferenceRooms = ConferenceRoom.mockConferenceRooms;
 
   // Active bookings and orders
@@ -182,6 +412,41 @@ class AppState extends ChangeNotifier {
   void clearCart() {
     cart.clear();
     notifyListeners();
+  }
+
+  Future<void> fetchMenu({bool showLoadingSpinner = true}) async {
+    if (showLoadingSpinner) {
+      isLoadingMenu = true;
+      notifyListeners();
+    }
+
+    try {
+      final categoriesResponse = await http.get(
+        Uri.parse('$baseUrl/api/v1/restaurant/menu/categories'),
+      );
+
+      final itemsResponse = await http.get(
+        Uri.parse('$baseUrl/api/v1/restaurant/menu/items'),
+      );
+
+      if (categoriesResponse.statusCode == 200 && itemsResponse.statusCode == 200) {
+        final List<dynamic> catJson = jsonDecode(categoriesResponse.body);
+        final List<dynamic> itemJson = jsonDecode(itemsResponse.body);
+
+        categories = catJson.map((json) => MenuCategory.fromJson(json)).toList();
+        menu = itemJson.map((json) => FoodItem.fromJson(json)).toList();
+      } else {
+        debugPrint("Failed to load menu: categories status ${categoriesResponse.statusCode}, items status ${itemsResponse.statusCode}");
+      }
+    } catch (e) {
+      debugPrint("Error fetching menu from backend: $e");
+      // Falls back to mock data
+    } finally {
+      if (showLoadingSpinner) {
+        isLoadingMenu = false;
+      }
+      notifyListeners();
+    }
   }
 
   // Room Booking Actions

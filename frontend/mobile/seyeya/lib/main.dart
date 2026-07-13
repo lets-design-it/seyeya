@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'theme/hotel_theme.dart';
 import 'state/app_state.dart';
 import 'screens/main_navigation.dart';
-import 'screens/auth/welcome_screen.dart';
+import 'screens/auth/login_screen.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -23,10 +23,10 @@ class MyApp extends StatelessWidget {
     HotelTheme.isDarkMode = state.isDarkMode;
     
     return MaterialApp(
-      title: 'Seyeya Royal Grand',
+      title: 'Seyeya Courts',
       debugShowCheckedModeBanner: false,
       theme: HotelTheme.themeData,
-      home: state.isLoggedIn ? const MainNavigation() : const WelcomeScreen(),
+      home: state.isLoggedIn ? const MainNavigation() : const LoginScreen(),
     );
   }
 }

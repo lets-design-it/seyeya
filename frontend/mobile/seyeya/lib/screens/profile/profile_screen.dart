@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../theme/hotel_theme.dart';
 import '../../widgets/glass_widgets.dart';
+import '../../widgets/error_dialog.dart';
 import '../../state/app_state.dart';
 import '../bookings/bookings_history_screen.dart';
 import 'settings_screen.dart';
@@ -17,6 +18,12 @@ class ProfileScreen extends StatelessWidget {
     final emailController = TextEditingController(text: state.userProfile.email);
     final phoneController = TextEditingController(text: state.userProfile.phone);
     final picController = TextEditingController(text: state.userProfile.profilePicUrl);
+    final genderController = TextEditingController(text: state.userProfile.gender ?? "");
+    final dobController = TextEditingController(text: state.userProfile.dateOfBirth ?? "");
+    final nationalityController = TextEditingController(text: state.userProfile.nationality ?? "");
+    final addressController = TextEditingController(text: state.userProfile.address ?? "");
+    final ninController = TextEditingController(text: state.userProfile.nin ?? "");
+    final passportController = TextEditingController(text: state.userProfile.passportNumber ?? "");
 
     showModalBottomSheet(
       context: context,
@@ -113,6 +120,94 @@ class ProfileScreen extends StatelessWidget {
                     ),
                     const SizedBox(height: 16),
 
+                    // Gender Field
+                    TextFormField(
+                      controller: genderController,
+                      style: TextStyle(color: HotelTheme.textPrimary, fontSize: 14),
+                      decoration: InputDecoration(
+                        labelText: "GENDER",
+                        labelStyle: TextStyle(color: HotelTheme.primaryGold, fontSize: 10, fontWeight: FontWeight.bold),
+                        enabledBorder: UnderlineInputBorder(borderSide: BorderSide(color: Colors.white10)),
+                        focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: HotelTheme.primaryGold)),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+
+                    // Date of Birth Field
+                    TextFormField(
+                      controller: dobController,
+                      style: TextStyle(color: HotelTheme.textPrimary, fontSize: 14),
+                      decoration: InputDecoration(
+                        hintText: "YYYY-MM-DD",
+                        hintStyle: const TextStyle(color: Colors.white30),
+                        labelText: "DATE OF BIRTH (YYYY-MM-DD)",
+                        labelStyle: TextStyle(color: HotelTheme.primaryGold, fontSize: 10, fontWeight: FontWeight.bold),
+                        enabledBorder: UnderlineInputBorder(borderSide: BorderSide(color: Colors.white10)),
+                        focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: HotelTheme.primaryGold)),
+                      ),
+                      validator: (value) {
+                        if (value != null && value.isNotEmpty) {
+                          if (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(value)) {
+                            return 'Format must be YYYY-MM-DD';
+                          }
+                        }
+                        return null;
+                      },
+                    ),
+                    const SizedBox(height: 16),
+
+                    // Nationality Field
+                    TextFormField(
+                      controller: nationalityController,
+                      style: TextStyle(color: HotelTheme.textPrimary, fontSize: 14),
+                      decoration: InputDecoration(
+                        labelText: "NATIONALITY",
+                        labelStyle: TextStyle(color: HotelTheme.primaryGold, fontSize: 10, fontWeight: FontWeight.bold),
+                        enabledBorder: UnderlineInputBorder(borderSide: BorderSide(color: Colors.white10)),
+                        focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: HotelTheme.primaryGold)),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+
+                    // Address Field
+                    TextFormField(
+                      controller: addressController,
+                      style: TextStyle(color: HotelTheme.textPrimary, fontSize: 14),
+                      decoration: InputDecoration(
+                        labelText: "ADDRESS",
+                        labelStyle: TextStyle(color: HotelTheme.primaryGold, fontSize: 10, fontWeight: FontWeight.bold),
+                        enabledBorder: UnderlineInputBorder(borderSide: BorderSide(color: Colors.white10)),
+                        focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: HotelTheme.primaryGold)),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+
+                    // NIN Field
+                    TextFormField(
+                      controller: ninController,
+                      style: TextStyle(color: HotelTheme.textPrimary, fontSize: 14),
+                      decoration: InputDecoration(
+                        labelText: "NATIONAL IDENTIFICATION NUMBER (NIN)",
+                        labelStyle: TextStyle(color: HotelTheme.primaryGold, fontSize: 10, fontWeight: FontWeight.bold),
+                        enabledBorder: UnderlineInputBorder(borderSide: BorderSide(color: Colors.white10)),
+                        focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: HotelTheme.primaryGold)),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+
+                    // Passport Number Field
+                    TextFormField(
+                      controller: passportController,
+                      style: TextStyle(color: HotelTheme.textPrimary, fontSize: 14),
+                      decoration: InputDecoration(
+                        labelText: "PASSPORT NUMBER",
+                        labelStyle: TextStyle(color: HotelTheme.primaryGold, fontSize: 10, fontWeight: FontWeight.bold),
+                        enabledBorder: UnderlineInputBorder(borderSide: BorderSide(color: Colors.white10)),
+                        focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: HotelTheme.primaryGold)),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+
                     // Profile Pic URL Field
                     TextFormField(
                       controller: picController,
@@ -129,21 +224,47 @@ class ProfileScreen extends StatelessWidget {
                     // Save Button
                     GoldButton(
                       width: double.infinity,
-                      onTap: () {
+                      onTap: () async {
                         if (formKey.currentState!.validate()) {
-                          state.updateProfile(
-                            name: nameController.text,
-                            email: emailController.text,
-                            phone: phoneController.text,
-                            profilePicUrl: picController.text.isNotEmpty ? picController.text : null,
+                          showDialog(
+                            context: context,
+                            barrierDismissible: false,
+                            builder: (context) => Center(child: CircularProgressIndicator(color: HotelTheme.primaryGold)),
                           );
-                          Navigator.of(context).pop();
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text("Profile updated successfully"),
-                              backgroundColor: HotelTheme.backgroundCards,
-                            ),
-                          );
+                          
+                          try {
+                            await state.updateProfile(
+                              name: nameController.text,
+                              email: emailController.text,
+                              phone: phoneController.text,
+                              profilePicUrl: picController.text.isNotEmpty ? picController.text : null,
+                              gender: genderController.text.isNotEmpty ? genderController.text : null,
+                              dateOfBirth: dobController.text.isNotEmpty ? dobController.text : null,
+                              nationality: nationalityController.text.isNotEmpty ? nationalityController.text : null,
+                              address: addressController.text.isNotEmpty ? addressController.text : null,
+                              nin: ninController.text.isNotEmpty ? ninController.text : null,
+                              passportNumber: passportController.text.isNotEmpty ? passportController.text : null,
+                            );
+                            if (context.mounted) {
+                              Navigator.of(context).pop(); // Dismiss loading
+                              Navigator.of(context).pop(); // Dismiss bottom sheet
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text("Profile updated successfully"),
+                                  backgroundColor: HotelTheme.backgroundCards,
+                                ),
+                              );
+                            }
+                          } catch (e) {
+                            if (context.mounted) {
+                              Navigator.of(context).pop(); // Dismiss loading
+                              ErrorDialog.show(
+                                context,
+                                e.toString().replaceAll('Exception: ', ''),
+                                title: "Update Failed",
+                              );
+                            }
+                          }
                         }
                       },
                       child: const Text("SAVE CHANGES"),
@@ -313,7 +434,7 @@ class ProfileScreen extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 24),
-            
+
             // Profile Actions
             Padding(
               padding: EdgeInsets.only(left: 8.0, bottom: 8.0),

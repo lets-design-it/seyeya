@@ -45,6 +45,15 @@ class GlassCard extends StatelessWidget {
                 color: HotelTheme.glassBorder,
                 width: 1.0,
               ),
+              boxShadow: HotelTheme.isDarkMode
+                  ? null
+                  : [
+                      BoxShadow(
+                        color: Colors.black.withOpacity(0.04),
+                        blurRadius: 10,
+                        offset: const Offset(0, 4),
+                      )
+                    ],
             ),
             child: child,
           ),

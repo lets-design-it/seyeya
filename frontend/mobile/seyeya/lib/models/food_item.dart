@@ -1,4 +1,68 @@
-enum FoodCategory { starters, mains, desserts, drinks }
+class MenuCategory {
+  final int id;
+  final String name;
+  final String description;
+  final String? imageUrl;
+  final int sortOrder;
+  final bool isActive;
+
+  MenuCategory({
+    required this.id,
+    required this.name,
+    required this.description,
+    this.imageUrl,
+    required this.sortOrder,
+    required this.isActive,
+  });
+
+  factory MenuCategory.fromJson(Map<String, dynamic> json) {
+    String? img = json['image_url'];
+    if (img == "string" || img == null || img.isEmpty || !img.startsWith('http')) {
+      img = 'https://images.unsplash.com/photo-1618773928121-c32242e63f39?auto=format&fit=crop&w=100&q=80';
+    }
+    return MenuCategory(
+      id: json['category_id'] ?? 0,
+      name: json['category_name'] ?? '',
+      description: json['description'] ?? '',
+      imageUrl: img,
+      sortOrder: json['sort_order'] ?? 0,
+      isActive: json['is_active'] ?? true,
+    );
+  }
+
+  static final List<MenuCategory> mockCategories = [
+    MenuCategory(id: 1, name: "Starters", description: "Beginning at the very meal", sortOrder: 0, isActive: true),
+    MenuCategory(id: 2, name: "Drinks", description: "Cool refreshing beverages", sortOrder: 1, isActive: true),
+    MenuCategory(id: 3, name: "Mains", description: "Satisfying main courses", sortOrder: 2, isActive: true),
+    MenuCategory(id: 4, name: "Desserts", description: "Sweet delights", sortOrder: 3, isActive: true),
+  ];
+}
+
+class MenuExtra {
+  final int id;
+  final int menuItemId;
+  final String name;
+  final double price;
+  final bool isAvailable;
+
+  MenuExtra({
+    required this.id,
+    required this.menuItemId,
+    required this.name,
+    required this.price,
+    required this.isAvailable,
+  });
+
+  factory MenuExtra.fromJson(Map<String, dynamic> json) {
+    return MenuExtra(
+      id: json['extra_id'] ?? 0,
+      menuItemId: json['menu_item_id'] ?? 0,
+      name: json['extra_name'] ?? '',
+      price: double.tryParse(json['price']?.toString() ?? '0') ?? 0.0,
+      isAvailable: json['is_available'] ?? true,
+    );
+  }
+}
 
 class FoodItem {
   final String id;
@@ -6,11 +70,12 @@ class FoodItem {
   final String description;
   final double price;
   final String imageUrl;
-  final FoodCategory category;
+  final int categoryId;
   final String prepTime;
   final double rating;
   final bool isSpicy;
   final bool isVegetarian;
+  final List<MenuExtra> extras;
 
   const FoodItem({
     required this.id,
@@ -18,12 +83,54 @@ class FoodItem {
     required this.description,
     required this.price,
     required this.imageUrl,
-    required this.category,
+    required this.categoryId,
     required this.prepTime,
     required this.rating,
     required this.isSpicy,
     required this.isVegetarian,
+    this.extras = const [],
   });
+
+  factory FoodItem.fromJson(Map<String, dynamic> json) {
+    final name = json['item_name'] ?? '';
+    final description = json['description'] ?? '';
+    final isSpicy = name.toLowerCase().contains('spicy') || description.toLowerCase().contains('spicy') || description.toLowerCase().contains('fiery');
+    final isVegetarian = name.toLowerCase().contains('vegetarian') || description.toLowerCase().contains('vegetarian') || description.toLowerCase().contains('tofu') || description.toLowerCase().contains('salad') || description.toLowerCase().contains('vegan') || name.toLowerCase().contains('salad');
+
+    double price = 0.0;
+    if (json['price'] != null) {
+      price = double.tryParse(json['price'].toString()) ?? 0.0;
+    }
+
+    String prepTime = "15 min";
+    if (json['preparation_time'] != null) {
+      prepTime = "${json['preparation_time']} min";
+    }
+
+    List<MenuExtra> extrasList = [];
+    if (json['extras'] != null) {
+      extrasList = (json['extras'] as List).map((e) => MenuExtra.fromJson(e)).toList();
+    }
+
+    String img = json['image_url'] ?? '';
+    if (img == "string" || img.isEmpty || !img.startsWith('http')) {
+      img = 'https://images.unsplash.com/photo-1546964124-0cce460f38ef?auto=format&fit=crop&w=600&q=80';
+    }
+
+    return FoodItem(
+      id: (json['menu_item_id'] ?? '').toString(),
+      name: name,
+      description: description,
+      price: price,
+      imageUrl: img,
+      categoryId: json['category_id'] ?? 0,
+      prepTime: prepTime,
+      rating: 4.5 + (name.length % 5) * 0.1,
+      isSpicy: isSpicy,
+      isVegetarian: isVegetarian,
+      extras: extrasList,
+    );
+  }
 
   static const List<FoodItem> mockMenu = [
     // Starters
@@ -33,7 +140,7 @@ class FoodItem {
       description: "Creamy Italian burrata served over heirloom cherry tomatoes, wild arugula, drizzled with white truffle oil and an aged balsamic glaze.",
       price: 18.0,
       imageUrl: "https://images.unsplash.com/photo-1540420773420-3366772f4999?auto=format&fit=crop&w=600&q=80",
-      category: FoodCategory.starters,
+      categoryId: 1,
       prepTime: "12 min",
       rating: 4.8,
       isSpicy: false,
@@ -45,7 +152,7 @@ class FoodItem {
       description: "Pan-seared jumbo Atlantic scallops resting on a velvet cauliflower purée, topped with crispy pancetta crumbles and herb oil.",
       price: 24.0,
       imageUrl: "https://images.unsplash.com/photo-1532550907401-a500c9a57435?auto=format&fit=crop&w=600&q=80",
-      category: FoodCategory.starters,
+      categoryId: 1,
       prepTime: "15 min",
       rating: 4.9,
       isSpicy: false,
@@ -59,7 +166,7 @@ class FoodItem {
       description: "Grade A5 Wagyu ribeye grilled to perfection, glazed with garlic-herb butter, accompanied by roasted asparagus and truffle mash.",
       price: 85.0,
       imageUrl: "https://images.unsplash.com/photo-1546964124-0cce460f38ef?auto=format&fit=crop&w=600&q=80",
-      category: FoodCategory.mains,
+      categoryId: 3,
       prepTime: "25 min",
       rating: 5.0,
       isSpicy: false,
@@ -71,7 +178,7 @@ class FoodItem {
       description: "Handcrafted pasta pockets stuffed with Maine lobster meat in a rich, creamy saffron-brandy reduction sauce and fresh tarragon.",
       price: 42.0,
       imageUrl: "https://images.unsplash.com/photo-1559742811-822873691df8?auto=format&fit=crop&w=600&q=80",
-      category: FoodCategory.mains,
+      categoryId: 3,
       prepTime: "20 min",
       rating: 4.7,
       isSpicy: false,
@@ -83,7 +190,7 @@ class FoodItem {
       description: "Silken tofu simmered in a fiery fermented chili bean sauce with Sichuan peppercorns, scallions, and served with jasmine rice.",
       price: 28.0,
       imageUrl: "https://images.unsplash.com/photo-1563379091339-03b21ab4a4f8?auto=format&fit=crop&w=600&q=80",
-      category: FoodCategory.mains,
+      categoryId: 3,
       prepTime: "15 min",
       rating: 4.6,
       isSpicy: true,
@@ -97,7 +204,7 @@ class FoodItem {
       description: "Espresso-soaked ladyfingers, whipped mascarpone mousse, dusted with rich Belgian cocoa powder, and dark chocolate curls.",
       price: 14.0,
       imageUrl: "https://images.unsplash.com/photo-1571877227200-a0d98ea607e9?auto=format&fit=crop&w=600&q=80",
-      category: FoodCategory.desserts,
+      categoryId: 4,
       prepTime: "10 min",
       rating: 4.9,
       isSpicy: false,
@@ -109,7 +216,7 @@ class FoodItem {
       description: "Decadent dark chocolate cake with a molten fudge core, served hot with fresh raspberries and a scoop of vanilla bean gelato.",
       price: 16.0,
       imageUrl: "https://images.unsplash.com/photo-1563729784474-d77dbb933a9e?auto=format&fit=crop&w=600&q=80",
-      category: FoodCategory.desserts,
+      categoryId: 4,
       prepTime: "12 min",
       rating: 4.8,
       isSpicy: false,
@@ -123,7 +230,7 @@ class FoodItem {
       description: "A refreshing mocktail crafted with fresh pineapple juice, passionfruit purée, turmeric honey syrup, and topped with sparkling water and edible gold flake.",
       price: 12.0,
       imageUrl: "https://images.unsplash.com/photo-1513558161293-cdaf765ed2fd?auto=format&fit=crop&w=600&q=80",
-      category: FoodCategory.drinks,
+      categoryId: 2,
       prepTime: "5 min",
       rating: 4.9,
       isSpicy: false,
@@ -135,7 +242,7 @@ class FoodItem {
       description: "A full-bodied red wine with notes of dark blackberry, plum, toasted oak, and a velvety smooth dry finish.",
       price: 22.0,
       imageUrl: "https://images.unsplash.com/photo-1506377247377-2a5b3b417ebb?auto=format&fit=crop&w=600&q=80",
-      category: FoodCategory.drinks,
+      categoryId: 2,
       prepTime: "3 min",
       rating: 4.9,
       isSpicy: false,

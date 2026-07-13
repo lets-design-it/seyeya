@@ -131,6 +131,28 @@ class CustomerCreate(CustomerBase):
     loyalty_points: Optional[int] = 0
 
 
+class CustomerRegisterRequest(BaseModel):
+    full_name: str
+    email: EmailStr
+    phone_number: str
+    password: str
+    confirm_password: str
+    gender: Optional[str] = None
+    date_of_birth: Optional[date] = None
+    nationality: Optional[str] = None
+    address: Optional[str] = None
+    nin: Optional[str] = None
+    passport_number: Optional[str] = None
+
+    @field_validator("password")
+    @classmethod
+    def validate_password(cls, v):
+        if len(v) < 6:
+            raise ValueError("Password must be at least 6 characters")
+        return v
+
+
+
 class CustomerUpdate(BaseModel):
     full_name: Optional[str] = None
     phone_number: Optional[str] = None

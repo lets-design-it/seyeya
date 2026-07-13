@@ -8,68 +8,102 @@ class HotelTheme {
   }
 
   // Dynamic getters for colors based on theme
-  static Color get backgroundDark => _isDarkMode ? const Color(0xFF002B44) : const Color(0xFFF9FAFB);
-  static Color get backgroundCards => _isDarkMode ? const Color(0xFF003859) : const Color(0xFFFFFFFF);
-  static Color get primaryGold => const Color(0xFFD0B770); // Gold Accent #D0B770
-  static Color get goldAccent => const Color(0xFFD0B770);
-  static Color get goldDark => const Color(0xFFB09B5A); // Gold Hover/Dark
-  static Color get accentOrange => const Color(0xFFFF6B4A);
-  static Color get success => const Color(0xFF10B981);
-  static Color get textPrimary => _isDarkMode ? const Color(0xFFF8FAFC) : const Color(0xFF111827);
-  static Color get textSecondary => _isDarkMode ? const Color(0xFF94A3B8) : const Color(0xFF6B7280);
-  static Color get textMuted => _isDarkMode ? const Color(0xFF64748B) : const Color(0xFF9CA3AF);
-  
-  // Custom Card colors (glass effect)
-  static Color get glassBg => _isDarkMode ? const Color(0x24FFFFFF) : const Color(0xFFFFFFFF);
-  static Color get glassBorder => _isDarkMode ? const Color(0x2BFFFFFF) : const Color(0xFFE5E7EB);
+  static Color get backgroundDark =>
+    _isDarkMode
+        ? const Color(0xFF171717)
+        : const Color(0xFFF8F7F4);
 
+static Color get backgroundCards =>
+    _isDarkMode
+        ? const Color(0xFF232323)
+        : Colors.white;
+
+static Color get primaryGold =>
+    const Color(0xFFC8A95B);
+
+static Color get goldAccent =>
+    const Color(0xFFD8BB72);
+
+static Color get goldDark =>
+    const Color(0xFF8B5E3C);
+
+static Color get accentOrange =>
+    const Color(0xFFC96A39);
+
+static Color get success =>
+    const Color(0xFF22C55E);
+
+static Color get textPrimary =>
+    _isDarkMode
+        ? Colors.white
+        : const Color(0xFF1C1C1C);
+
+static Color get textSecondary =>
+    _isDarkMode
+        ? const Color(0xFFD9D9D9)
+        : const Color(0xFF555555);
+
+static Color get textMuted =>
+    _isDarkMode
+        ? const Color(0xFF9E9E9E)
+        : const Color(0xFF8A8A8A);
+  // Custom Card colors (glass effect)
+  static Color get glassBg =>
+    _isDarkMode
+        ? Colors.white.withOpacity(.06)
+        : Colors.white.withOpacity(.90);
+
+static Color get glassBorder =>
+    _isDarkMode
+        ? Colors.white.withOpacity(.10)
+        : const Color(0xFFE8E6E1);
   // Gradients
   static LinearGradient get bgGradient => _isDarkMode
-      ? const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            Color(0xFF003859), // Slate dark blue
-            Color(0xFF002033), // Deep dark navy
-            Color(0xFF001A29), // Deepest dark velvet
-          ],
-        )
-      : const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            Color(0xFFF9FAFB), // Background #F9FAFB
-            Color(0xFFF3F4F6), // Slate 100
-            Color(0xFFE5E7EB), // Borders #E5E7EB
-          ],
-        );
+    ? const LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [
+          Color(0xFF232323),
+          Color(0xFF1B1B1B),
+          Color(0xFF171717),
+        ],
+      )
+    : const LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [
+          Color(0xFFF8F7F4),
+          Color(0xFFF2EFE8),
+          Color(0xFFEAE5DB),
+        ],
+      );
 
   static LinearGradient get goldGradient => const LinearGradient(
-    colors: [
-      Color(0xFFD0B770), // primary
-      Color(0xFFB09B5A), // primary-dark
-    ],
     begin: Alignment.topLeft,
     end: Alignment.bottomRight,
+    colors: [
+      Color(0xFFC8A95B),
+      Color(0xFF8B5E3C),
+    ],
   );
 
   static LinearGradient get glassGradient => _isDarkMode
-      ? const LinearGradient(
-          colors: [
-            Color(0x24FFFFFF),
-            Color(0x0AFFFFFF),
-          ],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        )
-      : const LinearGradient(
-          colors: [
-            Color(0xFFFFFFFF),
-            Color(0xFFF8FAFC),
-          ],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        );
+    ? LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [
+          Colors.white.withOpacity(.06),
+          Colors.white.withOpacity(.03),
+        ],
+      )
+    : const LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [
+          Colors.white,
+          Color(0xFFF8F7F4),
+        ],
+      );
 
   static LinearGradient get orangeGradient => const LinearGradient(
     colors: [
@@ -93,12 +127,13 @@ class HotelTheme {
     return BoxDecoration(
       color: backgroundCards,
       borderRadius: BorderRadius.circular(radius),
-      border: Border.all(color: _isDarkMode ? const Color(0xFF1E293B) : const Color(0xFFE5E7EB), width: 1.0),
+      border: Border.all(color: _isDarkMode ? const Color(0xFF333333) : const Color(0xFFE5E7EB), width: 1.0),
       boxShadow: [
         BoxShadow(
-          color: Colors.black.withOpacity(_isDarkMode ? 0.3 : 0.05),
-          blurRadius: 10,
-          offset: const Offset(0, 4),
+          color: Colors.black.withOpacity(_isDarkMode ? .30 : .06),
+          blurRadius: 24,
+          spreadRadius: -2,
+          offset: const Offset(0,12),
         )
       ],
     );
@@ -112,29 +147,29 @@ class HotelTheme {
   static ThemeData get _darkTheme {
     return ThemeData(
       brightness: Brightness.dark,
-      scaffoldBackgroundColor: const Color(0xFF0B0F19),
+      scaffoldBackgroundColor: const Color(0xFF171717),
       primaryColor: primaryGold,
       colorScheme: ColorScheme.dark(
         primary: primaryGold,
         secondary: goldAccent,
-        surface: Color(0xFF161C2A),
+        surface: Color(0xFF232323),
       ),
-      fontFamily: 'Roboto',
+      fontFamily: 'Inter',
       textTheme: const TextTheme(
-        displayLarge: TextStyle(fontSize: 32, fontWeight: FontWeight.bold, color: Color(0xFFF8FAFC), letterSpacing: -0.5),
-        headlineLarge: TextStyle(fontSize: 24, fontWeight: FontWeight.bold, color: Color(0xFFF8FAFC)),
-        headlineMedium: TextStyle(fontSize: 20, fontWeight: FontWeight.w600, color: Color(0xFFF8FAFC)),
-        titleLarge: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: Color(0xFFF8FAFC)),
-        bodyLarge: TextStyle(fontSize: 16, color: Color(0xFFF8FAFC)),
-        bodyMedium: TextStyle(fontSize: 14, color: Color(0xFF94A3B8)),
-        bodySmall: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+        displayLarge: TextStyle(fontSize: 32, fontWeight: FontWeight.bold, color: Color(0xFFFFFFFF), letterSpacing: -0.5),
+        headlineLarge: TextStyle(fontSize: 24, fontWeight: FontWeight.bold, color: Color(0xFFFFFFFF)),
+        headlineMedium: TextStyle(fontSize: 20, fontWeight: FontWeight.w600, color: Color(0xFFFFFFFF)),
+        titleLarge: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: Color(0xFFFFFFFF)),
+        bodyLarge: TextStyle(fontSize: 16, color: Color(0xFFFFFFFF)),
+        bodyMedium: TextStyle(fontSize: 14, color: Color(0xFFCCCCCC)),
+        bodySmall: TextStyle(fontSize: 12, color: Color(0xFF888888)),
       ),
       iconTheme: IconThemeData(color: primaryGold),
       appBarTheme: const AppBarTheme(
         backgroundColor: Colors.transparent,
         elevation: 0,
         centerTitle: true,
-        titleTextStyle: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Color(0xFFF8FAFC)),
+        titleTextStyle: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Color(0xFFFFFFFF)),
       ),
     );
   }
@@ -142,7 +177,7 @@ class HotelTheme {
   static ThemeData get _lightTheme {
     return ThemeData(
       brightness: Brightness.light,
-      scaffoldBackgroundColor: const Color(0xFFF9FAFB),
+      scaffoldBackgroundColor: const Color(0xFFF8F7F4),
       primaryColor: primaryGold,
       colorScheme: ColorScheme.light(
         primary: primaryGold,
