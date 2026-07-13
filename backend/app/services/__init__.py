@@ -16,7 +16,7 @@ from app.repositories import (
 )
 from app.core.security import hash_password, verify_password, create_access_token, create_refresh_token
 from app.models import (
-    User, Customer, RestaurantOrder, OrderItem, MenuExtra, AccommodationReservation,
+    User, Customer, RestaurantOrder, OrderItem, MenuExtra, MenuChoice, MenuAccompaniment, AccommodationReservation,
     ConferenceReservation, ConferenceResourceBooking, ConferenceMealBooking, Payment,
     UserSession, ActivityLog, LoginLog, PasswordResetToken,
     Role, Permission, PermissionGroup, UserRole, RolePermission
@@ -37,7 +37,8 @@ class AuthService:
         email: str,
         password: str,
         phone_number: Optional[str] = None,
-        role_ids: Optional[List[int]] = None
+        role_ids: Optional[List[int]] = None,
+        is_staff: bool = False
     ) -> Tuple[User, str, str]:
         """Register a new user"""
         # Check if user already exists
@@ -49,7 +50,13 @@ class AuthService:
         password_hash = hash_password(password)
         
         # Create user
-        user = await self.user_repo.create_user(full_name, email, password_hash, phone_number)
+        user = await self.user_repo.create_user(
+            full_name=full_name,
+            email=email,
+            password_hash=password_hash,
+            phone_number=phone_number,
+            is_staff=is_staff
+        )
         
         # Assign roles if provided
         if role_ids:
@@ -203,6 +210,26 @@ class AuthService:
         await self.db.refresh(user)
         
         return user, access_token, new_refresh_token
+
+    async def logout_user(self, refresh_token: str) -> bool:
+        """Logout user by deactivating their session"""
+        result = await self.db.execute(
+            select(UserSession).where(
+                and_(
+                    UserSession.refresh_token == refresh_token,
+                    UserSession.is_active == True
+                )
+            )
+        )
+        session = result.scalar_one_or_none()
+        if not session:
+            return False
+        
+        session.is_active = False
+        session.revoked_at = datetime.utcnow()
+        self.db.add(session)
+        await self.db.commit()
+        return True
 
     async def request_password_reset(self, email: str) -> bool:
         """Request a password reset"""
@@ -518,13 +545,49 @@ class RestaurantOrderService:
                 if not menu_item:
                     raise ValueError(f"Menu item {item_data['menu_item_id']} not found")
                 
+                choice_id = item_data.get("choice_id")
+                choice_price = Decimal(0)
+                if choice_id:
+                    result = await self.db.execute(
+                        select(MenuChoice).where(
+                            and_(
+                                MenuChoice.choice_id == choice_id,
+                                MenuChoice.menu_item_id == menu_item.menu_item_id
+                            )
+                        )
+                    )
+                    choice = result.scalar_one_or_none()
+                    if not choice:
+                        raise ValueError(f"Choice {choice_id} not found or does not belong to menu item {menu_item.menu_item_id}")
+                    if choice.price:
+                        choice_price = choice.price
+
+                accompaniment_id = item_data.get("accompaniment_id")
+                accompaniment_price = Decimal(0)
+                if accompaniment_id:
+                    result = await self.db.execute(
+                        select(MenuAccompaniment).where(
+                            and_(
+                                MenuAccompaniment.accompaniment_id == accompaniment_id,
+                                MenuAccompaniment.menu_item_id == menu_item.menu_item_id
+                            )
+                        )
+                    )
+                    accompaniment = result.scalar_one_or_none()
+                    if not accompaniment:
+                        raise ValueError(f"Accompaniment {accompaniment_id} not found or does not belong to menu item {menu_item.menu_item_id}")
+                    if accompaniment.price:
+                        accompaniment_price = accompaniment.price
+
                 quantity = item_data.get("quantity", 1)
-                unit_price = menu_item.price
+                unit_price = menu_item.price + accompaniment_price + choice_price
                 total_price = unit_price * quantity
                 
                 order_item = OrderItem(
                     order_id=order.order_id,
                     menu_item_id=menu_item.menu_item_id,
+                    choice_id=choice_id,
+                    accompaniment_id=accompaniment_id,
                     quantity=quantity,
                     unit_price=unit_price,
                     total_price=total_price,
@@ -543,6 +606,19 @@ class RestaurantOrderService:
                             extra_qty = extra_data.get("quantity", 1)
                             extra_total = extra.price * extra_qty
                             total_price += extra_total
+                            
+                            # Also link to the order item
+                            from app.models import OrderItemExtra
+                            order_item_extra = OrderItemExtra(
+                                extra_id=extra.extra_id,
+                                quantity=extra_qty,
+                                unit_price=extra.price,
+                                total_price=extra_total
+                            )
+                            order_item.extras.append(order_item_extra)
+                
+                # Update total price of order item after adding extras
+                order_item.total_price = total_price
                 
                 self.db.add(order_item)
                 total += total_price
@@ -910,3 +986,8 @@ class RoleService:
     async def remove_user_role(self, user_id: int, role_id: int) -> bool:
         """Remove user role"""
         return await self.role_repo.remove_user_role(user_id, role_id)
+
+
+# Import new service
+from app.services.payment_method import PaymentMethodService
+from app.services.hotel_details import HotelDetailsService
