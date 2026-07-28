@@ -14,7 +14,7 @@ String get baseUrl {
   }
   try {
     if (Platform.isAndroid) {
-      return 'http://10.0.100.46:8000'; // Default Android emulator loopback
+      return 'http://10.0.100.10:8000'; // Default Android emulator loopback
     }
   } catch (e) {
     // query Platform might throw on web or other environments
@@ -23,6 +23,7 @@ String get baseUrl {
 }
 
 class UserProfile {
+  int? customerId;
   String name;
   String email;
   String phone;
@@ -37,6 +38,7 @@ class UserProfile {
   double? totalSpent;
 
   UserProfile({
+    this.customerId,
     required this.name,
     required this.email,
     required this.phone,
@@ -99,6 +101,36 @@ class AppState extends ChangeNotifier {
   bool emailOffersEnabled = false;
   bool biometricLoginEnabled = true;
   String appLanguage = "English (US)";
+  String _selectedCurrency = "UGX"; // Default is UGX
+  String get selectedCurrency => _selectedCurrency;
+
+  void updateCurrency(String currency) {
+    _selectedCurrency = currency;
+    notifyListeners();
+  }
+
+  double convertPrice(double priceInUsd) {
+    if (_selectedCurrency == "UGX") {
+      return priceInUsd * 3700;
+    }
+    return priceInUsd;
+  }
+
+  String formatPrice(double priceInUsd) {
+    final double converted = convertPrice(priceInUsd);
+    if (_selectedCurrency == "UGX") {
+      final RegExp reg = RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))');
+      final String Function(Match) mathFunc = (Match match) => '${match[1]},';
+      final String formatted = converted.round().toString().replaceAllMapped(reg, mathFunc);
+      return "UGX $formatted";
+    } else {
+      if (converted == converted.toInt()) {
+        return "\$${converted.toInt()}";
+      }
+      return "\$${converted.toStringAsFixed(2)}";
+    }
+  }
+
   bool _isDarkMode = false; // Default is light mode (false)
   bool get isDarkMode => _isDarkMode;
 
@@ -131,6 +163,7 @@ class AppState extends ChangeNotifier {
         }
 
         userProfile = UserProfile(
+          customerId: customerData?['customer_id'],
           name: userData['full_name'] ?? userProfile.name,
           email: userData['email'] ?? userProfile.email,
           phone: userData['phone_number'] ?? userProfile.phone,
@@ -147,6 +180,7 @@ class AppState extends ChangeNotifier {
               : null,
         );
         notifyListeners();
+        fetchFoodOrders();
       }
     } catch (e) {
       debugPrint("Failed to fetch user profile: $e");
@@ -379,15 +413,51 @@ class AppState extends ChangeNotifier {
     return cart.fold(0, (sum, item) => sum + item.quantity);
   }
 
-  void addToCart(FoodItem foodItem, {int quantity = 1, String? notes}) {
-    final existingIndex = cart.indexWhere((item) => item.foodItem.id == foodItem.id);
+  void addToCart(
+    FoodItem foodItem, {
+    int quantity = 1,
+    String? notes,
+    MenuChoice? selectedChoice,
+    MenuAccompaniment? selectedAccompaniment,
+    List<MenuExtra> selectedExtras = const [],
+  }) {
+    final existingIndex = cart.indexWhere((item) {
+      if (item.foodItem.id != foodItem.id) return false;
+      if (item.selectedChoice?.id != selectedChoice?.id) return false;
+      if (item.selectedAccompaniment?.id != selectedAccompaniment?.id) return false;
+      if (item.selectedExtras.length != selectedExtras.length) return false;
+      final itemExtraIds = item.selectedExtras.map((e) => e.id).toSet();
+      final targetExtraIds = selectedExtras.map((e) => e.id).toSet();
+      if (!itemExtraIds.containsAll(targetExtraIds)) return false;
+      if (item.notes != notes) return false;
+      return true;
+    });
+
     if (existingIndex >= 0) {
       cart[existingIndex].quantity += quantity;
-      if (notes != null) {
-        cart[existingIndex].notes = notes;
-      }
     } else {
-      cart.add(CartItem(foodItem: foodItem, quantity: quantity, notes: notes));
+      cart.add(CartItem(
+        foodItem: foodItem,
+        quantity: quantity,
+        notes: notes,
+        selectedChoice: selectedChoice,
+        selectedAccompaniment: selectedAccompaniment,
+        selectedExtras: selectedExtras,
+      ));
+    }
+    notifyListeners();
+  }
+
+  void incrementCartItem(CartItem cartItem) {
+    cartItem.quantity++;
+    notifyListeners();
+  }
+
+  void decrementCartItem(CartItem cartItem) {
+    if (cartItem.quantity > 1) {
+      cartItem.quantity--;
+    } else {
+      cart.remove(cartItem);
     }
     notifyListeners();
   }
@@ -472,27 +542,97 @@ class AppState extends ChangeNotifier {
   }
 
   // Food Order Actions
-  FoodOrder placeFoodOrder(String deliveryMethod, String destinationDetail) {
-    final orderRef = "FOOD-${_generateRandomRef()}";
+  Future<void> fetchFoodOrders() async {
+    if (_accessToken == null || userProfile.customerId == null) return;
     
-    final order = FoodOrder(
-      id: "order_${DateTime.now().millisecondsSinceEpoch}",
-      items: List.from(cart),
-      orderTime: DateTime.now(),
-      deliveryMethod: deliveryMethod,
-      destinationDetail: destinationDetail,
-      totalPrice: cartTotal,
-      orderReference: orderRef,
-      status: "Preparing",
-    );
+    final url = Uri.parse('$baseUrl/api/v1/restaurant/orders?customer_id=${userProfile.customerId}');
+    try {
+      final response = await http.get(
+        url,
+        headers: {
+          'Accept': 'application/json',
+          'Authorization': 'Bearer $_accessToken',
+        },
+      );
+      
+      if (response.statusCode == 200) {
+        final List<dynamic> ordersJson = jsonDecode(response.body);
+        foodOrders.clear();
+        for (var orderJson in ordersJson) {
+          foodOrders.add(FoodOrder.fromJson(orderJson, menu));
+        }
+        notifyListeners();
+      }
+    } catch (e) {
+      debugPrint("Error fetching food orders: $e");
+    }
+  }
 
-    foodOrders.add(order);
-    clearCart(); // Auto clear cart on success
+  Future<FoodOrder> placeFoodOrder(String deliveryMethod, String destinationDetail) async {
+    if (_accessToken == null) {
+      throw Exception("User is not authenticated");
+    }
     
-    // Simulate order progress
-    _simulateOrderStatusUpdate(order);
-    
-    return order;
+    final List<Map<String, dynamic>> itemsList = [];
+    for (var item in cart) {
+      final List<Map<String, dynamic>> extrasList = [];
+      for (var extra in item.selectedExtras) {
+        extrasList.add({
+          "extra_id": extra.id,
+          "quantity": 1,
+        });
+      }
+      itemsList.add({
+        "menu_item_id": int.parse(item.foodItem.id),
+        "quantity": item.quantity,
+        "special_notes": item.notes,
+        "choice_id": item.selectedChoice?.id,
+        "accompaniment_id": item.selectedAccompaniment?.id,
+        if (extrasList.isNotEmpty) "extras": extrasList,
+      });
+    }
+
+    final body = {
+      "customer_id": userProfile.customerId,
+      "seating_location": deliveryMethod == "Room Service" ? "Room Service" : "Table",
+      "delivery_option": "Premises",
+      "delivery_address": destinationDetail,
+      "items": itemsList,
+    };
+
+    final url = Uri.parse('$baseUrl/api/v1/restaurant/orders');
+    try {
+      final response = await http.post(
+        url,
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer $_accessToken',
+        },
+        body: jsonEncode(body),
+      );
+
+      if (response.statusCode == 200 || response.statusCode == 201) {
+        final orderJson = jsonDecode(response.body);
+        final newOrder = FoodOrder.fromJson(orderJson, menu);
+        
+        foodOrders.insert(0, newOrder);
+        clearCart();
+        notifyListeners();
+        return newOrder;
+      } else {
+        String detail = 'Failed to place order';
+        try {
+          final errBody = jsonDecode(response.body);
+          if (errBody['detail'] != null) {
+            detail = errBody['detail'].toString();
+          }
+        } catch (_) {}
+        throw Exception(detail);
+      }
+    } catch (e) {
+      debugPrint("Error placing food order: $e");
+      rethrow;
+    }
   }
 
   // Conference Booking Actions

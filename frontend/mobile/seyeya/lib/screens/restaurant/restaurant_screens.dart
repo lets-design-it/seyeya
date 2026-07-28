@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../theme/hotel_theme.dart';
 import '../../widgets/glass_widgets.dart';
 import '../../widgets/booking_success_dialog.dart';
+import '../../widgets/checkout_payment_sheet.dart';
 import '../../state/app_state.dart';
 import '../../models/food_item.dart';
 import '../main_navigation.dart';
@@ -432,7 +433,7 @@ class _RestaurantMenuScreenState extends State<RestaurantMenuScreen> {
                             ),
                           ),
                           Text(
-                            "\$32.00",
+                            state.formatPrice(32.00),
                             style: TextStyle(
                               fontSize: 18,
                               fontWeight: FontWeight.bold,
@@ -959,7 +960,7 @@ class _RestaurantMenuScreenState extends State<RestaurantMenuScreen> {
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      "\$${item.price.toStringAsFixed(2)}",
+                      state.formatPrice(item.price),
                       style: TextStyle(
                         fontSize: 18,
                         fontWeight: FontWeight.w800,
@@ -973,13 +974,6 @@ class _RestaurantMenuScreenState extends State<RestaurantMenuScreen> {
               InkWell(
                 onTap: () {
                   state.addToCart(item);
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text("Added ${item.name} to cart"),
-                      duration: const Duration(seconds: 1),
-                      backgroundColor: HotelTheme.backgroundCards,
-                    ),
-                  );
                 },
                 borderRadius: BorderRadius.circular(16),
                 child: Container(
@@ -1070,7 +1064,7 @@ class _RestaurantMenuScreenState extends State<RestaurantMenuScreen> {
                 child: Row(
                   children: [
                     Text(
-                      "\$${state.cartTotal.toStringAsFixed(2)}",
+                      state.formatPrice(state.cartTotal),
                       style: TextStyle(
                         color: HotelTheme.primaryGold,
                         fontWeight: FontWeight.bold,
@@ -1114,6 +1108,20 @@ class _FoodDetailScreenState extends State<FoodDetailScreen> {
   String _spiciness = "Medium"; // "Mild", "Medium", "Spicy"
   String _portion = "Regular"; // "Regular", "Large"
   final TextEditingController _notesController = TextEditingController();
+  MenuChoice? _selectedChoice;
+  MenuAccompaniment? _selectedAccompaniment;
+  final List<MenuExtra> _selectedExtras = [];
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.foodItem.choices.isNotEmpty) {
+      _selectedChoice = widget.foodItem.choices.first;
+    }
+    if (widget.foodItem.accompaniments.isNotEmpty) {
+      _selectedAccompaniment = widget.foodItem.accompaniments.first;
+    }
+  }
 
   @override
   void dispose() {
@@ -1121,12 +1129,84 @@ class _FoodDetailScreenState extends State<FoodDetailScreen> {
     super.dispose();
   }
 
+  Widget _buildHorizontalSelectableCard({
+    required String title,
+    required String? priceText,
+    required bool isSelected,
+    required VoidCallback onTap,
+    IconData? leadingIcon,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        margin: const EdgeInsets.only(right: 12),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        decoration: BoxDecoration(
+          color: isSelected ? HotelTheme.primaryGold.withOpacity(0.12) : Colors.white.withOpacity(0.03),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: isSelected ? HotelTheme.primaryGold : Colors.white.withOpacity(0.08),
+            width: 1.5,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (leadingIcon != null) ...[
+              Icon(
+                leadingIcon,
+                color: isSelected ? HotelTheme.primaryGold : Colors.white30,
+                size: 18,
+              ),
+              const SizedBox(width: 8),
+            ],
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.center,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  title,
+                  style: TextStyle(
+                    color: isSelected ? HotelTheme.primaryGold : HotelTheme.textPrimary,
+                    fontSize: 13,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                if (priceText != null) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    priceText,
+                    style: TextStyle(
+                      color: HotelTheme.primaryGold,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = AppStateProvider.of(context);
-    final basePrice = widget.foodItem.price * _quantity;
-    final portionMarkup = _portion == "Large" ? 8.0 * _quantity : 0.0;
-    final finalPrice = basePrice + portionMarkup;
+    double basePrice = widget.foodItem.price;
+    if (_selectedChoice != null) {
+      basePrice += _selectedChoice!.price;
+    }
+    if (_selectedAccompaniment != null) {
+      basePrice += _selectedAccompaniment!.price;
+    }
+    for (var extra in _selectedExtras) {
+      basePrice += extra.price;
+    }
+    final portionMarkup = _portion == "Large" ? 8.0 : 0.0;
+    final finalPrice = (basePrice + portionMarkup) * _quantity;
 
     return Scaffold(
       body: Stack(
@@ -1202,16 +1282,12 @@ class _FoodDetailScreenState extends State<FoodDetailScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Row(
-                        children: const [
-                          Icon(Icons.star, color: Colors.amber, size: 14),
-                          Icon(Icons.star, color: Colors.amber, size: 14),
-                          Icon(Icons.star, color: Colors.amber, size: 14),
-                          Icon(Icons.star, color: Colors.amber, size: 14),
-                          Icon(Icons.star, color: Colors.amber, size: 14),
-                          SizedBox(width: 6),
+                        children: [
+                          const Icon(Icons.star, color: Colors.amber, size: 16),
+                          const SizedBox(width: 6),
                           Text(
-                            "5.0 (Michelin Grade)",
-                            style: TextStyle(color: Colors.white70, fontSize: 11, fontWeight: FontWeight.bold),
+                            "${widget.foodItem.rating.toStringAsFixed(1)} Rating",
+                            style: TextStyle(color: HotelTheme.textSecondary, fontSize: 12, fontWeight: FontWeight.bold),
                           ),
                         ],
                       ),
@@ -1231,7 +1307,7 @@ class _FoodDetailScreenState extends State<FoodDetailScreen> {
                             ),
                           ),
                           Text(
-                            "\$${widget.foodItem.price.toStringAsFixed(2)}",
+                            state.formatPrice(widget.foodItem.price),
                             style: TextStyle(
                               fontSize: 24, 
                               fontWeight: FontWeight.bold, 
@@ -1240,91 +1316,23 @@ class _FoodDetailScreenState extends State<FoodDetailScreen> {
                           ),
                         ],
                       ),
-                      const SizedBox(height: 4),
-                      Text(
-                        "Fine Dining • African Fusion",
-                        style: TextStyle(color: HotelTheme.primaryGold.withOpacity(0.8), fontSize: 12, fontWeight: FontWeight.w600),
-                      ),
                       const SizedBox(height: 12),
                       Text(
                         widget.foodItem.description,
                         style: TextStyle(color: HotelTheme.textSecondary, height: 1.5, fontSize: 13),
                       ),
-                      const Divider(color: Colors.white10, height: 32),
-                      
-                      // 3. Preparation, Calories & Health Tags
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          _buildDetailMetricCard("⏱ Prep Time", "15 min"),
-                          _buildDetailMetricCard("🔥 Calories", "480 kcal"),
-                          _buildDetailMetricCard("🥩 Protein", "Organic"),
-                        ],
-                      ),
-                      const SizedBox(height: 24),
-
-                      // 4. Ingredients List
-                      Text("Gourmet Ingredients", style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: HotelTheme.textPrimary)),
-                      const SizedBox(height: 8),
-                      Text(
-                        "Fresh savannah-sourced produce, wild herbs, open-hearth grilling seasonings, organic seeds, and chef's signature infusion.",
-                        style: TextStyle(color: HotelTheme.textSecondary, fontSize: 12, height: 1.4),
-                      ),
-                      const Divider(color: Colors.white10, height: 32),
-                      
-                      // 5. Portion Selector
-                      Text("Select Portion", style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: HotelTheme.textPrimary)),
                       const SizedBox(height: 12),
                       Row(
-                        children: ["Regular", "Large"].map((opt) {
-                          final isSelected = _portion == opt;
-                          return GestureDetector(
-                            onTap: () => setState(() => _portion = opt),
-                            behavior: HitTestBehavior.opaque,
-                            child: Container(
-                              margin: const EdgeInsets.only(right: 28),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Container(
-                                    width: 20,
-                                    height: 20,
-                                    decoration: BoxDecoration(
-                                      shape: BoxShape.circle,
-                                      border: Border.all(
-                                        color: isSelected ? HotelTheme.primaryGold : HotelTheme.textMuted,
-                                        width: 2,
-                                      ),
-                                    ),
-                                    child: Center(
-                                      child: isSelected
-                                          ? Container(
-                                              width: 10,
-                                              height: 10,
-                                              decoration: BoxDecoration(
-                                                shape: BoxShape.circle,
-                                                color: HotelTheme.primaryGold,
-                                              ),
-                                            )
-                                          : null,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 10),
-                                  Text(
-                                    "$opt ${opt == 'Large' ? '(+\$8)' : ''}",
-                                    style: TextStyle(
-                                      color: isSelected ? HotelTheme.primaryGold : HotelTheme.textSecondary,
-                                      fontSize: 14,
-                                      fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          );
-                        }).toList(),
+                        children: [
+                          Icon(Icons.access_time_rounded, size: 14, color: HotelTheme.primaryGold),
+                          const SizedBox(width: 6),
+                          Text(
+                            "Preparation time: ${widget.foodItem.prepTime}",
+                            style: TextStyle(color: HotelTheme.textSecondary, fontSize: 12, fontWeight: FontWeight.w500),
+                          ),
+                        ],
                       ),
-                      const SizedBox(height: 24),
+                      const Divider(color: Colors.white10, height: 32),
 
                       // 6. Spice Level (if applicable)
                       if (widget.foodItem.isSpicy) ...[
@@ -1353,6 +1361,451 @@ class _FoodDetailScreenState extends State<FoodDetailScreen> {
                                         ),
                                       ),
                                     ),
+                                  ),
+                                ),
+                              ),
+                            );
+                          }).toList(),
+                        ),
+                        const SizedBox(height: 24),
+                      ],
+
+                      // Choices Section
+                      if (widget.foodItem.choices.isNotEmpty) ...[
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(8),
+                              decoration: BoxDecoration(
+                                color: HotelTheme.primaryGold.withOpacity(0.12),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Icon(
+                                Icons.tune_rounded,
+                                size: 16,
+                                color: HotelTheme.primaryGold,
+                              ),
+                            ),
+
+                            const SizedBox(width: 10),
+
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  "Customize Style",
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.bold,
+                                    color: HotelTheme.textPrimary,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  "Required • Select one",
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: HotelTheme.textSecondary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        Column(
+                          children: widget.foodItem.choices.map((choice) {
+                            final isSelected = _selectedChoice?.id == choice.id;
+                            return GestureDetector(
+                              onTap: () => setState(() => _selectedChoice = choice),
+                              child: AnimatedScale(
+                                scale: isSelected ? 1.015 : 1,
+                                duration: const Duration(milliseconds: 180),
+                                curve: Curves.easeOut,
+                                child: AnimatedContainer(
+                                duration: const Duration(milliseconds: 200),
+                                curve: Curves.easeOut,
+                                margin: const EdgeInsets.only(bottom: 10),
+                                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 18),
+                                decoration: BoxDecoration(
+                                  color: isSelected ? HotelTheme.primaryGold.withOpacity(0.12) : Colors.white.withOpacity(0.03),
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(
+                                    color: isSelected ? HotelTheme.primaryGold : Colors.white.withOpacity(0.08),
+                                    width: 1.5,
+                                  ),
+                                  boxShadow: isSelected ? [
+                                    BoxShadow(
+                                      color: HotelTheme.primaryGold.withOpacity(0.08),
+                                      blurRadius: 8,
+                                      offset: const Offset(0, 4),
+                                    )
+                                  ] : [],
+                                ),
+                                child: Row(
+                                  children: [
+                                    AnimatedContainer(
+                                      duration: const Duration(milliseconds: 200),
+                                      width: 22,
+                                      height: 22,
+                                      decoration: BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        border: Border.all(
+                                          color: isSelected
+                                              ? HotelTheme.primaryGold
+                                              : Colors.white.withOpacity(.35),
+                                          width: 2,
+                                        ),
+                                      ),
+                                      child: isSelected
+                                          ? Center(
+                                              child: Container(
+                                                width: 10,
+                                                height: 10,
+                                                decoration: BoxDecoration(
+                                                  shape: BoxShape.circle,
+                                                  color: HotelTheme.primaryGold,
+                                                ),
+                                              ),
+                                            )
+                                          : null,
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Expanded(
+                                      child: Text(
+                                        choice.name,
+                                        style: TextStyle(
+                                          color: isSelected ? HotelTheme.primaryGold : HotelTheme.textPrimary,
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                      ),
+                                    ),
+                                    if (choice.price > 0)
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 10,
+                                          vertical: 5,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: HotelTheme.primaryGold.withOpacity(0.12),
+                                          borderRadius: BorderRadius.circular(12),
+                                        ),
+                                        child: Text(
+                                          "+${state.formatPrice(choice.price)}",
+                                          style: TextStyle(
+                                            color: HotelTheme.primaryGold,
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
+                                      )
+                                  ],
+                                ),
+                              ),
+                              
+                            ),
+                            );
+                          }).toList(),
+                        ),
+                        const SizedBox(height: 24),
+                      ],
+
+                      // Accompaniments Section
+                      if (widget.foodItem.accompaniments.isNotEmpty) ...[
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(8),
+                              decoration: BoxDecoration(
+                                color: HotelTheme.primaryGold.withOpacity(0.12),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Icon(
+                                Icons.flatware_rounded,
+                                size: 16,
+                                color: HotelTheme.primaryGold,
+                              ),
+                            ),
+
+                            const SizedBox(width: 10),
+
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  "Select Side Dish",
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.bold,
+                                    color: HotelTheme.textPrimary,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  "Optional • Select one",
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: HotelTheme.textSecondary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          physics: const BouncingScrollPhysics(),
+                          child: Row(
+                            children: widget.foodItem.accompaniments.map((acc) {
+                              final isSelected = _selectedAccompaniment?.id == acc.id;
+
+                              return Padding(
+                                padding: const EdgeInsets.only(right: 12),
+                                child: GestureDetector(
+                                  onTap: () {
+                                    setState(() {
+                                      _selectedAccompaniment = acc;
+                                    });
+                                  },
+                                  child: AnimatedContainer(
+                                    duration: const Duration(milliseconds: 220),
+                                    width: 150,
+                                    padding: const EdgeInsets.all(14),
+                                    decoration: BoxDecoration(
+                                      color: isSelected
+                                          ? HotelTheme.primaryGold.withOpacity(0.12)
+                                          : Colors.white.withOpacity(0.03),
+                                      borderRadius: BorderRadius.circular(16),
+                                      border: Border.all(
+                                        color: isSelected
+                                            ? HotelTheme.primaryGold
+                                            : Colors.white.withOpacity(0.10),
+                                        width: isSelected ? 1.5 : 1,
+                                      ),
+                                      boxShadow: isSelected
+                                          ? [
+                                              BoxShadow(
+                                                color: HotelTheme.primaryGold.withOpacity(.15),
+                                                blurRadius: 12,
+                                                offset: const Offset(0, 5),
+                                              )
+                                            ]
+                                          : [],
+                                    ),
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+
+                                        // Row(
+                                        //   mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                        //   children: [
+                                        //     Icon(
+                                        //       Icons.restaurant_rounded,
+                                        //       size: 18,
+                                        //       color: isSelected
+                                        //           ? HotelTheme.primaryGold
+                                        //           : HotelTheme.textSecondary,
+                                        //     ),
+
+                                        //     if (isSelected)
+                                        //       Icon(
+                                        //         Icons.check_circle_rounded,
+                                        //         size: 18,
+                                        //         color: HotelTheme.primaryGold,
+                                        //       ),
+                                        //   ],
+                                        // ),
+                                        Text(
+                                          acc.name,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            color: isSelected
+                                                ? HotelTheme.primaryGold
+                                                : HotelTheme.textPrimary,
+                                            fontWeight: FontWeight.bold,
+                                            fontSize: 13,
+                                          ),
+                                        ),
+
+                                        const SizedBox(height: 6),
+
+                                        Text(
+                                          acc.price > 0
+                                              ? "+${state.formatPrice(acc.price)}"
+                                              : "Included",
+                                          style: TextStyle(
+                                            color: HotelTheme.primaryGold,
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              );
+                            }).toList(),
+                          ),
+                        ),
+                        const SizedBox(height: 24),
+                      ],
+
+                      // Extras Section
+                      if (widget.foodItem.extras.isNotEmpty) ...[
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(8),
+                              decoration: BoxDecoration(
+                                color: HotelTheme.primaryGold.withOpacity(0.12),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Icon(
+                                Icons.add_circle_outline_rounded,
+                                size: 16,
+                                color: HotelTheme.primaryGold,
+                              ),
+                            ),
+
+                            const SizedBox(width: 10),
+
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  "Add Toppings & Extras",
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.bold,
+                                    color: HotelTheme.textPrimary,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  "Optional • Select multiple",
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: HotelTheme.textSecondary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        Wrap(
+                          spacing: 10,
+                          runSpacing: 10,
+                          children: widget.foodItem.extras.map((extra) {
+                            final isSelected = _selectedExtras.any((e) => e.id == extra.id);
+
+                            return GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTap: () {
+                                setState(() {
+                                  if (isSelected) {
+                                    _selectedExtras.removeWhere((e) => e.id == extra.id);
+                                  } else {
+                                    _selectedExtras.add(extra);
+                                  }
+                                });
+                              },
+                              child: AnimatedScale(
+                                scale: isSelected ? 1.05 : 1,
+                                duration: const Duration(milliseconds: 180),
+                                curve: Curves.easeOut,
+                                child: AnimatedContainer(
+                                  duration: const Duration(milliseconds: 220),
+                                  curve: Curves.easeOut,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 16,
+                                    vertical: 10,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: isSelected
+                                        ? HotelTheme.primaryGold.withOpacity(0.15)
+                                        : Colors.white.withOpacity(0.03),
+                                    borderRadius: BorderRadius.circular(24),
+                                    border: Border.all(
+                                      color: isSelected
+                                          ? HotelTheme.primaryGold
+                                          : Colors.white.withOpacity(0.10),
+                                      width: isSelected ? 1.5 : 1,
+                                    ),
+                                    boxShadow: isSelected
+                                        ? [
+                                            BoxShadow(
+                                              color: HotelTheme.primaryGold.withOpacity(0.15),
+                                              blurRadius: 12,
+                                              offset: const Offset(0, 5),
+                                            ),
+                                          ]
+                                        : [],
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      AnimatedSwitcher(
+                                        duration: const Duration(milliseconds: 180),
+                                        child: isSelected
+                                            ? Icon(
+          Icons.check_circle_rounded,
+          key: const ValueKey(true),
+          size: 22,
+          color: HotelTheme.primaryGold,
+        )
+                                            : Icon(
+          Icons.circle_outlined,
+          key: const ValueKey(false),
+          size: 22,
+          color: Colors.white38,
+        ),
+                                      ),
+
+                                      if (isSelected)
+                                        const SizedBox(width: 6),
+
+                                      Text(
+                                        extra.name,
+                                        style: TextStyle(
+                                          color: isSelected
+                                              ? HotelTheme.primaryGold
+                                              : HotelTheme.textSecondary,
+                                          fontSize: 12,
+                                          fontWeight: isSelected
+                                              ? FontWeight.bold
+                                              : FontWeight.w500,
+                                        ),
+                                      ),
+
+                                      if (extra.price > 0) ...[
+                                        const SizedBox(width: 6),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 6,
+                                            vertical: 2,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: HotelTheme.primaryGold.withOpacity(.12),
+                                            borderRadius: BorderRadius.circular(8),
+                                          ),
+                                          child: Text(
+                                            "+${state.formatPrice(extra.price)}",
+                                            style: TextStyle(
+                                              color: HotelTheme.primaryGold,
+                                              fontSize: 10,
+                                              fontWeight: FontWeight.bold,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ],
                                   ),
                                 ),
                               ),
@@ -1429,17 +1882,17 @@ class _FoodDetailScreenState extends State<FoodDetailScreen> {
                     
                     final combinedNotes = specList.isEmpty ? null : specList.join(" | ");
 
-                    state.addToCart(widget.foodItem, quantity: _quantity, notes: combinedNotes);
-                    
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text("Added ${widget.foodItem.name} to cart"),
-                        backgroundColor: HotelTheme.backgroundCards,
-                      ),
+                    state.addToCart(
+                      widget.foodItem,
+                      quantity: _quantity,
+                      notes: combinedNotes,
+                      selectedChoice: _selectedChoice,
+                      selectedAccompaniment: _selectedAccompaniment,
+                      selectedExtras: List.from(_selectedExtras),
                     );
                     Navigator.pop(context);
                   },
-                  child: Text("Add to Dining Order • \$${finalPrice.toStringAsFixed(2)}"),
+                  child: Text("Add to Dining Order • ${state.formatPrice(finalPrice)}"),
                 ),
               ),
             ),
@@ -1625,7 +2078,7 @@ class _FoodCartScreenState extends State<FoodCartScreen> {
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
                                 Text("Items Subtotal", style: TextStyle(color: HotelTheme.textSecondary)),
-                                Text("\$${subtotal.toStringAsFixed(1)}", style: const TextStyle(fontWeight: FontWeight.bold)),
+                                Text(state.formatPrice(subtotal), style: const TextStyle(fontWeight: FontWeight.bold)),
                               ],
                             ),
                             const SizedBox(height: 12),
@@ -1633,7 +2086,7 @@ class _FoodCartScreenState extends State<FoodCartScreen> {
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
                                 Text("In-Room Delivery / Service Fee", style: TextStyle(color: HotelTheme.textSecondary)),
-                                Text("\$5.0", style: TextStyle(fontWeight: FontWeight.bold)),
+                                Text(state.formatPrice(5.0), style: const TextStyle(fontWeight: FontWeight.bold)),
                               ],
                             ),
                             const Divider(color: Colors.white10, height: 24),
@@ -1645,7 +2098,7 @@ class _FoodCartScreenState extends State<FoodCartScreen> {
                                   style: TextStyle(color: HotelTheme.textPrimary, fontWeight: FontWeight.bold, fontSize: 16),
                                 ),
                                 Text(
-                                  "\$${total.toStringAsFixed(1)}",
+                                  state.formatPrice(total),
                                   style: TextStyle(color: HotelTheme.primaryGold, fontWeight: FontWeight.bold, fontSize: 18),
                                 ),
                               ],
@@ -1671,47 +2124,95 @@ class _FoodCartScreenState extends State<FoodCartScreen> {
                       final destination = _destinationController.text.trim();
                       final finalDest = destination.isEmpty ? (_deliveryMethod == "Room Service" ? "402" : "Table 15") : destination;
 
-                      // Calculate summary breakdown for dialog
-                      final foodSummaryMap = <String, String>{};
-                      for (var item in state.cart) {
-                        foodSummaryMap[item.foodItem.name] = "${item.quantity}x (\$${item.totalPrice.toInt()})";
-                      }
-                      foodSummaryMap["Delivery Type"] = _deliveryMethod;
-                      foodSummaryMap["Destination"] = finalDest;
-                      foodSummaryMap["Service Charge"] = "\$$serviceCharge";
-
-                      // Place order
-                      final order = state.placeFoodOrder(_deliveryMethod, finalDest);
-                      foodSummaryMap["Order Reference"] = order.orderReference;
-                      foodSummaryMap["Total Cost"] = "\$${order.totalPrice + serviceCharge}";
-
-                      // Success modal
-                      showDialog(
+                      showModalBottomSheet(
                         context: context,
-                        barrierDismissible: false,
+                        isScrollControlled: true,
+                        backgroundColor: Colors.transparent,
                         builder: (context) {
-                          return BookingSuccessDialog(
-                            title: "Gastronomy Order Placed!",
-                            subtitle: "Our kitchen is prepping your gourmet selections.",
+                          return CheckoutPaymentSheet(
+                            totalAmount: total,
                             bookingType: 'food',
-                            details: foodSummaryMap,
-                             onViewBookings: () {
-                               Navigator.of(context).pushAndRemoveUntil(
-                                 MaterialPageRoute(builder: (context) => const MainNavigation(initialTab: 0)),
-                                 (route) => false,
-                               );
-                               Navigator.of(context).push(
-                                 MaterialPageRoute(builder: (context) => const ProfileScreen()),
-                               );
-                               Navigator.of(context).push(
-                                 MaterialPageRoute(builder: (context) => const BookingsHistoryScreen()),
-                               );
-                             },
+                            onConfirm: ({
+                              required String ordererName,
+                              required String ordererPhone,
+                              required String ordererEmail,
+                              required String paymentMethod,
+                              required Map<String, dynamic> paymentDetails,
+                            }) async {
+                              // Show loading dialog
+                              showDialog(
+                                context: context,
+                                barrierDismissible: false,
+                                builder: (context) => const Center(
+                                  child: CircularProgressIndicator(),
+                                ),
+                              );
+
+                              try {
+                                final order = await state.placeFoodOrder(_deliveryMethod, finalDest);
+                                
+                                if (!mounted) return;
+
+                                // Close loading dialog
+                                Navigator.pop(context);
+
+                                // Calculate summary breakdown for dialog
+                                final foodSummaryMap = <String, String>{};
+                                for (var item in order.items) {
+                                  foodSummaryMap[item.foodItem.name] = "${item.quantity}x (${state.formatPrice(item.totalPrice)})";
+                                }
+                                foodSummaryMap["Orderer"] = "$ordererName ($ordererPhone)";
+                                foodSummaryMap["Delivery Type"] = _deliveryMethod;
+                                foodSummaryMap["Destination"] = finalDest;
+                                foodSummaryMap["Service Charge"] = state.formatPrice(serviceCharge.toDouble());
+                                foodSummaryMap["Payment"] = paymentMethod.toUpperCase();
+                                foodSummaryMap["Order Reference"] = order.orderReference;
+                                foodSummaryMap["Total Cost"] = state.formatPrice(order.totalPrice + serviceCharge);
+
+                                // Success modal
+                                showDialog(
+                                  context: context,
+                                  barrierDismissible: false,
+                                  builder: (context) {
+                                    return BookingSuccessDialog(
+                                      title: "Gastronomy Order Placed!",
+                                      subtitle: "Our kitchen is prepping your gourmet selections.",
+                                      bookingType: 'food',
+                                      details: foodSummaryMap,
+                                      onViewBookings: () {
+                                        Navigator.of(context).pushAndRemoveUntil(
+                                          MaterialPageRoute(builder: (context) => const MainNavigation(initialTab: 0)),
+                                          (route) => false,
+                                        );
+                                        Navigator.of(context).push(
+                                          MaterialPageRoute(builder: (context) => const ProfileScreen()),
+                                        );
+                                        Navigator.of(context).push(
+                                          MaterialPageRoute(builder: (context) => const BookingsHistoryScreen()),
+                                        );
+                                      },
+                                    );
+                                  },
+                                );
+                              } catch (e) {
+                                if (!mounted) return;
+                                // Close loading dialog
+                                Navigator.pop(context);
+
+                                // Show error SnackBar
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text("Failed to place order: $e"),
+                                    backgroundColor: Colors.red[800],
+                                  ),
+                                );
+                              }
+                            },
                           );
                         },
                       );
                     },
-                    child: Text("Place Culinary Order • \$${total.toStringAsFixed(1)}"),
+                    child: Text("Place Culinary Order • ${state.formatPrice(total)}"),
                   ),
                 ),
               ),
@@ -1762,18 +2263,39 @@ class _FoodCartScreenState extends State<FoodCartScreen> {
                     item.foodItem.name,
                     style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: HotelTheme.textPrimary),
                   ),
+                  if (item.selectedChoice != null) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      "Choice: ${item.selectedChoice!.name}",
+                      style: TextStyle(color: HotelTheme.textSecondary, fontSize: 11),
+                    ),
+                  ],
+                  if (item.selectedAccompaniment != null) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      "Accompaniment: ${item.selectedAccompaniment!.name}",
+                      style: TextStyle(color: HotelTheme.textSecondary, fontSize: 11),
+                    ),
+                  ],
+                  if (item.selectedExtras.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      "Extras: ${item.selectedExtras.map((e) => e.name).join(', ')}",
+                      style: TextStyle(color: HotelTheme.textSecondary, fontSize: 11),
+                    ),
+                  ],
                   if (item.notes != null) ...[
                     const SizedBox(height: 2),
                     Text(
                       item.notes!,
                       style: TextStyle(color: HotelTheme.primaryGold, fontSize: 10, fontStyle: FontStyle.italic),
-                      maxLines: 1,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                     ),
                   ],
                   const SizedBox(height: 4),
                   Text(
-                    "\$${item.foodItem.price.toInt()} each",
+                    "${state.formatPrice(item.unitPrice)} each",
                     style: TextStyle(color: HotelTheme.textSecondary, fontSize: 11),
                   ),
                 ],
@@ -1783,7 +2305,7 @@ class _FoodCartScreenState extends State<FoodCartScreen> {
               children: [
                 IconButton(
                   icon: Icon(Icons.remove_circle_outline, color: HotelTheme.textSecondary, size: 20),
-                  onPressed: () => state.decrementQuantity(item.foodItem),
+                  onPressed: () => state.decrementCartItem(item),
                 ),
                 Text(
                   "${item.quantity}",
@@ -1791,7 +2313,7 @@ class _FoodCartScreenState extends State<FoodCartScreen> {
                 ),
                 IconButton(
                   icon: Icon(Icons.add_circle_outline, color: HotelTheme.primaryGold, size: 20),
-                  onPressed: () => state.addToCart(item.foodItem),
+                  onPressed: () => state.incrementCartItem(item),
                 ),
               ],
             ),

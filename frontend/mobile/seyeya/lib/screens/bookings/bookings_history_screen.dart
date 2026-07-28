@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../theme/hotel_theme.dart';
 import '../../widgets/glass_widgets.dart';
@@ -13,15 +14,31 @@ class BookingsHistoryScreen extends StatefulWidget {
 
 class _BookingsHistoryScreenState extends State<BookingsHistoryScreen> with SingleTickerProviderStateMixin {
   late TabController _tabController;
+  Timer? _pollingTimer;
 
   @override
   void initState() {
     super.initState();
     _tabController = TabController(length: 3, vsync: this);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final state = AppStateProvider.of(context);
+      state.fetchFoodOrders();
+    });
+    
+    // Poll the backend every 5 seconds for order status changes
+    _pollingTimer = Timer.periodic(const Duration(seconds: 5), (timer) {
+      if (mounted) {
+        final state = AppStateProvider.of(context);
+        if (state.isLoggedIn) {
+          state.fetchFoodOrders();
+        }
+      }
+    });
   }
 
   @override
   void dispose() {
+    _pollingTimer?.cancel();
     _tabController.dispose();
     super.dispose();
   }
@@ -199,7 +216,7 @@ class _BookingsHistoryScreenState extends State<BookingsHistoryScreen> with Sing
                       crossAxisAlignment: CrossAxisAlignment.end,
                       children: [
                         Text(
-                          "\$${res.totalPrice.toStringAsFixed(1)}",
+                          state.formatPrice(res.totalPrice),
                           style: TextStyle(color: HotelTheme.primaryGold, fontWeight: FontWeight.bold, fontSize: 18),
                         ),
                         Text("Total Charge", style: TextStyle(color: HotelTheme.textMuted, fontSize: 9)),
@@ -230,96 +247,136 @@ class _BookingsHistoryScreenState extends State<BookingsHistoryScreen> with Sing
       );
     }
 
-    return ListView.builder(
-      physics: const BouncingScrollPhysics(),
-      padding: const EdgeInsets.only(left: 16, right: 16, top: 12, bottom: 110),
-      itemCount: state.foodOrders.length,
-      itemBuilder: (context, index) {
-        final order = state.foodOrders[index];
-        final isDelivered = order.status == "Delivered";
+    return RefreshIndicator(
+      onRefresh: () => state.fetchFoodOrders(),
+      child: ListView.builder(
+        physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
+        padding: const EdgeInsets.only(left: 16, right: 16, top: 12, bottom: 110),
+        itemCount: state.foodOrders.length,
+        itemBuilder: (context, index) {
+          final order = state.foodOrders[index];
+          final isDelivered = order.status == "Delivered";
 
-        return Container(
-          margin: const EdgeInsets.only(bottom: 16),
-          child: GlassCard(
-            blur: 10,
-            radius: 20,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      "Delivery type: ${order.deliveryMethod}",
-                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: HotelTheme.textPrimary),
-                    ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: isDelivered ? HotelTheme.success.withOpacity(0.15) : HotelTheme.primaryGold.withOpacity(0.15),
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: isDelivered ? HotelTheme.success.withOpacity(0.3) : HotelTheme.primaryGold.withOpacity(0.3)),
+          return Container(
+            margin: const EdgeInsets.only(bottom: 16),
+            child: GlassCard(
+              blur: 10,
+              radius: 20,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        "Delivery type: ${order.deliveryMethod}",
+                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: HotelTheme.textPrimary),
                       ),
-                      child: Text(
-                        order.status.toUpperCase(),
-                        style: TextStyle(
-                          color: isDelivered ? HotelTheme.success : HotelTheme.primaryGold,
-                          fontSize: 10,
-                          fontWeight: FontWeight.bold,
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: isDelivered ? HotelTheme.success.withOpacity(0.15) : HotelTheme.primaryGold.withOpacity(0.15),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: isDelivered ? HotelTheme.success.withOpacity(0.3) : HotelTheme.primaryGold.withOpacity(0.3)),
                         ),
-                      ),
-                    ),
-                  ],
-                ),
-                const Divider(color: Colors.white10, height: 20),
-                ...order.items.map((item) {
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: 6.0),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Expanded(
-                          child: Text(
-                            "${item.quantity}x  ${item.foodItem.name}",
-                            style: TextStyle(color: HotelTheme.textPrimary, fontSize: 13),
+                        child: Text(
+                          order.status.toUpperCase(),
+                          style: TextStyle(
+                            color: isDelivered ? HotelTheme.success : HotelTheme.primaryGold,
+                            fontSize: 10,
+                            fontWeight: FontWeight.bold,
                           ),
                         ),
-                        Text(
-                          "\$${item.totalPrice.toInt()}",
-                          style: TextStyle(color: HotelTheme.textSecondary, fontSize: 13),
-                        ),
-                      ],
-                    ),
-                  );
-                }),
-                const Divider(color: Colors.white10, height: 20),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text("ORDER REF: ${order.orderReference}", style: TextStyle(color: HotelTheme.textMuted, fontSize: 11, fontWeight: FontWeight.bold)),
-                        Text("Destination: ${order.destinationDetail}", style: TextStyle(color: HotelTheme.textSecondary, fontSize: 11)),
-                      ],
-                    ),
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        Text(
-                          "\$${(order.totalPrice + 5.0).toStringAsFixed(1)}",
-                          style: TextStyle(color: HotelTheme.primaryGold, fontWeight: FontWeight.bold, fontSize: 16),
-                        ),
-                        Text("Total (inc. svc)", style: TextStyle(color: HotelTheme.textMuted, fontSize: 9)),
-                      ],
-                    ),
-                  ],
-                ),
+                      ),
+                    ],
+                  ),
+                  const Divider(color: Colors.white10, height: 20),
+                  ...order.items.map((item) {
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 8.0),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  "${item.quantity}x  ${item.foodItem.name}",
+                                  style: TextStyle(color: HotelTheme.textPrimary, fontSize: 13, fontWeight: FontWeight.bold),
+                                ),
+                              ),
+                              Text(
+                                state.formatPrice(item.totalPrice),
+                                style: TextStyle(color: HotelTheme.textSecondary, fontSize: 13),
+                              ),
+                            ],
+                          ),
+                          if (item.selectedChoice != null)
+                            Padding(
+                              padding: const EdgeInsets.only(left: 20.0, top: 2.0),
+                              child: Text(
+                                "Choice: ${item.selectedChoice!.name}",
+                                style: TextStyle(color: HotelTheme.textSecondary, fontSize: 11),
+                              ),
+                            ),
+                          if (item.selectedAccompaniment != null)
+                            Padding(
+                              padding: const EdgeInsets.only(left: 20.0, top: 2.0),
+                              child: Text(
+                                "Accompaniment: ${item.selectedAccompaniment!.name}",
+                                style: TextStyle(color: HotelTheme.textSecondary, fontSize: 11),
+                              ),
+                            ),
+                          if (item.selectedExtras.isNotEmpty)
+                            Padding(
+                              padding: const EdgeInsets.only(left: 20.0, top: 2.0),
+                              child: Text(
+                                "Extras: ${item.selectedExtras.map((e) => e.name).join(', ')}",
+                                style: TextStyle(color: HotelTheme.textSecondary, fontSize: 11),
+                              ),
+                            ),
+                          if (item.notes != null)
+                            Padding(
+                              padding: const EdgeInsets.only(left: 20.0, top: 2.0),
+                              child: Text(
+                                "Notes: ${item.notes}",
+                                style: TextStyle(color: HotelTheme.primaryGold, fontSize: 10, fontStyle: FontStyle.italic),
+                              ),
+                            ),
+                        ],
+                      ),
+                    );
+                  }),
+                  const Divider(color: Colors.white10, height: 20),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text("ORDER REF: ${order.orderReference}", style: TextStyle(color: HotelTheme.textMuted, fontSize: 11, fontWeight: FontWeight.bold)),
+                          Text("Destination: ${order.destinationDetail}", style: TextStyle(color: HotelTheme.textSecondary, fontSize: 11)),
+                        ],
+                      ),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Text(
+                            state.formatPrice(order.totalPrice + 5.0),
+                            style: TextStyle(color: HotelTheme.primaryGold, fontWeight: FontWeight.bold, fontSize: 16),
+                          ),
+                          Text("Total (inc. svc)", style: TextStyle(color: HotelTheme.textMuted, fontSize: 9)),
+                        ],
+                      ),
+                    ],
+                  ),
               ],
             ),
           ),
         );
-      },
+        },
+      ),
     );
   }
 
@@ -438,7 +495,7 @@ class _BookingsHistoryScreenState extends State<BookingsHistoryScreen> with Sing
                       crossAxisAlignment: CrossAxisAlignment.end,
                       children: [
                         Text(
-                          "\$${res.totalPrice.toInt()}",
+                          state.formatPrice(res.totalPrice),
                           style: TextStyle(color: HotelTheme.primaryGold, fontWeight: FontWeight.bold, fontSize: 18),
                         ),
                         Text("Total Charge", style: TextStyle(color: HotelTheme.textMuted, fontSize: 9)),

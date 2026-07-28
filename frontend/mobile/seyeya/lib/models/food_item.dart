@@ -58,7 +58,59 @@ class MenuExtra {
       id: json['extra_id'] ?? 0,
       menuItemId: json['menu_item_id'] ?? 0,
       name: json['extra_name'] ?? '',
-      price: double.tryParse(json['price']?.toString() ?? '0') ?? 0.0,
+      price: (double.tryParse(json['price']?.toString() ?? '0') ?? 0.0) / 3700.0,
+      isAvailable: json['is_available'] ?? true,
+    );
+  }
+}
+
+class MenuChoice {
+  final int id;
+  final int menuItemId;
+  final String name;
+  final double price;
+  final bool isAvailable;
+
+  MenuChoice({
+    required this.id,
+    required this.menuItemId,
+    required this.name,
+    required this.price,
+    required this.isAvailable,
+  });
+
+  factory MenuChoice.fromJson(Map<String, dynamic> json) {
+    return MenuChoice(
+      id: json['choice_id'] ?? 0,
+      menuItemId: json['menu_item_id'] ?? 0,
+      name: json['choice_name'] ?? '',
+      price: (double.tryParse(json['price']?.toString() ?? '0') ?? 0.0) / 3700.0,
+      isAvailable: json['is_available'] ?? true,
+    );
+  }
+}
+
+class MenuAccompaniment {
+  final int id;
+  final int menuItemId;
+  final String name;
+  final double price;
+  final bool isAvailable;
+
+  MenuAccompaniment({
+    required this.id,
+    required this.menuItemId,
+    required this.name,
+    required this.price,
+    required this.isAvailable,
+  });
+
+  factory MenuAccompaniment.fromJson(Map<String, dynamic> json) {
+    return MenuAccompaniment(
+      id: json['accompaniment_id'] ?? 0,
+      menuItemId: json['menu_item_id'] ?? 0,
+      name: json['accompaniment_name'] ?? '',
+      price: (double.tryParse(json['price']?.toString() ?? '0') ?? 0.0) / 3700.0,
       isAvailable: json['is_available'] ?? true,
     );
   }
@@ -76,6 +128,8 @@ class FoodItem {
   final bool isSpicy;
   final bool isVegetarian;
   final List<MenuExtra> extras;
+  final List<MenuChoice> choices;
+  final List<MenuAccompaniment> accompaniments;
 
   const FoodItem({
     required this.id,
@@ -89,6 +143,8 @@ class FoodItem {
     required this.isSpicy,
     required this.isVegetarian,
     this.extras = const [],
+    this.choices = const [],
+    this.accompaniments = const [],
   });
 
   factory FoodItem.fromJson(Map<String, dynamic> json) {
@@ -99,7 +155,7 @@ class FoodItem {
 
     double price = 0.0;
     if (json['price'] != null) {
-      price = double.tryParse(json['price'].toString()) ?? 0.0;
+      price = (double.tryParse(json['price'].toString()) ?? 0.0) / 3700.0;
     }
 
     String prepTime = "15 min";
@@ -110,6 +166,16 @@ class FoodItem {
     List<MenuExtra> extrasList = [];
     if (json['extras'] != null) {
       extrasList = (json['extras'] as List).map((e) => MenuExtra.fromJson(e)).toList();
+    }
+
+    List<MenuChoice> choicesList = [];
+    if (json['choices'] != null) {
+      choicesList = (json['choices'] as List).map((e) => MenuChoice.fromJson(e)).toList();
+    }
+
+    List<MenuAccompaniment> accompanimentsList = [];
+    if (json['accompaniments'] != null) {
+      accompanimentsList = (json['accompaniments'] as List).map((e) => MenuAccompaniment.fromJson(e)).toList();
     }
 
     String img = json['image_url'] ?? '';
@@ -129,6 +195,8 @@ class FoodItem {
       isSpicy: isSpicy,
       isVegetarian: isVegetarian,
       extras: extrasList,
+      choices: choicesList,
+      accompaniments: accompanimentsList,
     );
   }
 
@@ -255,14 +323,38 @@ class CartItem {
   final FoodItem foodItem;
   int quantity;
   String? notes;
+  final MenuChoice? selectedChoice;
+  final MenuAccompaniment? selectedAccompaniment;
+  final List<MenuExtra> selectedExtras;
 
   CartItem({
     required this.foodItem,
     this.quantity = 1,
     this.notes,
+    this.selectedChoice,
+    this.selectedAccompaniment,
+    this.selectedExtras = const [],
   });
 
-  double get totalPrice => foodItem.price * quantity;
+  double get unitPrice {
+    double price = foodItem.price;
+    if (selectedChoice != null) {
+      price += selectedChoice!.price;
+    }
+    if (selectedAccompaniment != null) {
+      price += selectedAccompaniment!.price;
+    }
+    for (var extra in selectedExtras) {
+      price += extra.price;
+    }
+    // Check for portion markup in notes
+    if (notes != null && notes!.contains("Portion: Large")) {
+      price += 8.0;
+    }
+    return price;
+  }
+
+  double get totalPrice => unitPrice * quantity;
 }
 
 class FoodOrder {
@@ -285,4 +377,85 @@ class FoodOrder {
     required this.orderReference,
     this.status = "Preparing",
   });
+
+  factory FoodOrder.fromJson(Map<String, dynamic> json, List<FoodItem> menuItems) {
+    final List<dynamic> itemsJson = json['items'] ?? [];
+    final List<CartItem> cartItems = [];
+    
+    for (var itemJson in itemsJson) {
+      final int menuItemId = itemJson['menu_item_id'] ?? 0;
+      FoodItem? matchedFoodItem;
+      try {
+        matchedFoodItem = menuItems.firstWhere((item) => item.id == menuItemId.toString());
+      } catch (_) {
+        matchedFoodItem = FoodItem(
+          id: menuItemId.toString(),
+          name: "Dish #$menuItemId",
+          description: "",
+          price: (double.tryParse(itemJson['unit_price']?.toString() ?? '0') ?? 0.0) / 3700.0,
+          imageUrl: "https://images.unsplash.com/photo-1546964124-0cce460f38ef?auto=format&fit=crop&w=600&q=80",
+          categoryId: 0,
+          prepTime: "15 min",
+          rating: 4.5,
+          isSpicy: false,
+          isVegetarian: false,
+        );
+      }
+      
+      MenuChoice? choice;
+      if (itemJson['choice_id'] != null) {
+        try {
+          choice = matchedFoodItem.choices.firstWhere((c) => c.id == itemJson['choice_id']);
+        } catch (_) {}
+      }
+      
+      MenuAccompaniment? accompaniment;
+      if (itemJson['accompaniment_id'] != null) {
+        try {
+          accompaniment = matchedFoodItem.accompaniments.firstWhere((a) => a.id == itemJson['accompaniment_id']);
+        } catch (_) {}
+      }
+
+      final List<MenuExtra> extras = [];
+      if (itemJson['extras'] != null) {
+        for (var extraJson in itemJson['extras']) {
+          final int extraId = extraJson['extra_id'] ?? 0;
+          try {
+            final ext = matchedFoodItem.extras.firstWhere((e) => e.id == extraId);
+            extras.add(ext);
+          } catch (_) {}
+        }
+      }
+      
+      cartItems.add(CartItem(
+        foodItem: matchedFoodItem,
+        quantity: itemJson['quantity'] ?? 1,
+        notes: itemJson['special_notes'],
+        selectedChoice: choice,
+        selectedAccompaniment: accompaniment,
+        selectedExtras: extras,
+      ));
+    }
+    
+    String status = "Preparing";
+    final backendStatus = json['order_status'] ?? 'Pending';
+    if (backendStatus == 'Ready') {
+      status = "Out for Delivery";
+    } else if (backendStatus == 'Delivered') {
+      status = "Delivered";
+    } else if (backendStatus == 'Cancelled') {
+      status = "Cancelled";
+    }
+    
+    return FoodOrder(
+      id: (json['order_id'] ?? '').toString(),
+      items: cartItems,
+      orderTime: json['created_at'] != null ? DateTime.tryParse(json['created_at']) ?? DateTime.now() : DateTime.now(),
+      deliveryMethod: json['delivery_option'] == 'Remote' ? 'Delivery' : 'Room Service',
+      destinationDetail: json['delivery_address'] ?? '',
+      totalPrice: (double.tryParse(json['total_amount']?.toString() ?? '0') ?? 0.0) / 3700.0,
+      orderReference: json['order_number'] ?? '',
+      status: status,
+    );
+  }
 }

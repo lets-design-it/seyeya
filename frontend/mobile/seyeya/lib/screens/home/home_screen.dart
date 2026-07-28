@@ -173,16 +173,22 @@ class HomeScreen extends StatelessWidget {
                 Stack(
                   clipBehavior: Clip.none,
                   children: [
-                    _buildHeaderSection(context, state),
+                    Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _buildHeaderSection(context, state),
+                        const SizedBox(height: 60),
+                      ],
+                    ),
                     Positioned(
-                      bottom: -60,
+                      bottom: 0,
                       left: 0,
                       right: 0,
                       child: _buildQuickServices(context),
                     ),
                   ],
                 ),
-                const SizedBox(height: 72), // Rhythm spacing matching overlap depth (70px + space)
+                const SizedBox(height: 12), // Rhythm spacing matching overlap depth (70px + space)
 
                 // 2. Stay of the Week Section
                 _buildStayOfTheWeekSection(context, state),
@@ -570,6 +576,7 @@ class HomeScreen extends StatelessWidget {
   }
 
   Widget _buildFeaturedRoomCard(BuildContext context, Room room) {
+    final state = AppStateProvider.of(context);
     return AnimatedCard(
       onTap: () {
         Navigator.push(
@@ -666,7 +673,7 @@ class HomeScreen extends StatelessWidget {
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       Text(
-                        "\$${room.pricePerNight.toInt()} / night",
+                        "${state.formatPrice(room.pricePerNight)} / night",
                         style: TextStyle(
                           fontSize: 18,
                           fontWeight: FontWeight.bold,
@@ -832,6 +839,7 @@ class HomeScreen extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 16.0),
             itemCount: items.length > 5 ? 5 : items.length,
             itemBuilder: (context, index) {
+              final state = AppStateProvider.of(context);
               final food = items[index];
               return Container(
                 width: 160,
@@ -843,62 +851,79 @@ class HomeScreen extends StatelessWidget {
                       MaterialPageRoute(builder: (context) => FoodDetailScreen(foodItem: food)),
                     );
                   },
-                  child: Container(
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(22),
-                      image: DecorationImage(
-                        image: NetworkImage(food.imageUrl),
-                        fit: BoxFit.cover,
-                      ),
-                    ),
-                    child: Container(
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(22),
-                        gradient: LinearGradient(
-                          colors: [
-                            Colors.black.withOpacity(0.75),
-                            Colors.black.withOpacity(0.1),
-                          ],
-                          begin: Alignment.bottomCenter,
-                          end: Alignment.topCenter,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(22),
+                    child: Stack(
+                      children: [
+                        Positioned.fill(
+                          child: Image.network(
+                            food.imageUrl,
+                            fit: BoxFit.cover,
+                            errorBuilder: (context, error, stackTrace) {
+                              return Container(
+                                color: Colors.white.withOpacity(0.05),
+                                child: Center(
+                                  child: Icon(
+                                    Icons.restaurant_menu_outlined,
+                                    color: HotelTheme.primaryGold,
+                                    size: 32,
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
                         ),
-                      ),
-                      padding: const EdgeInsets.all(12),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisAlignment: MainAxisAlignment.end,
-                        children: [
-                          Row(
-                            children: const [
-                              Icon(Icons.star, color: Colors.amber, size: 10),
-                              Icon(Icons.star, color: Colors.amber, size: 10),
-                              Icon(Icons.star, color: Colors.amber, size: 10),
-                              Icon(Icons.star, color: Colors.amber, size: 10),
-                              Icon(Icons.star, color: Colors.amber, size: 10),
-                            ],
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            food.name,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontWeight: FontWeight.bold,
-                              fontSize: 13,
+                        Positioned.fill(
+                          child: Container(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                colors: [
+                                  Colors.black.withOpacity(0.75),
+                                  Colors.black.withOpacity(0.1),
+                                ],
+                                begin: Alignment.bottomCenter,
+                                end: Alignment.topCenter,
+                              ),
                             ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            "\$${food.price.toStringAsFixed(2)}",
-                            style: TextStyle(
-                              color: HotelTheme.primaryGold,
-                              fontWeight: FontWeight.bold,
-                              fontSize: 12,
+                            padding: const EdgeInsets.all(12),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisAlignment: MainAxisAlignment.end,
+                              children: [
+                                Row(
+                                  children: const [
+                                    Icon(Icons.star, color: Colors.amber, size: 10),
+                                    Icon(Icons.star, color: Colors.amber, size: 10),
+                                    Icon(Icons.star, color: Colors.amber, size: 10),
+                                    Icon(Icons.star, color: Colors.amber, size: 10),
+                                    Icon(Icons.star, color: Colors.amber, size: 10),
+                                  ],
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  food.name,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 13,
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  state.formatPrice(food.price),
+                                  style: TextStyle(
+                                    color: HotelTheme.primaryGold,
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
@@ -1024,7 +1049,7 @@ class HomeScreen extends StatelessWidget {
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            "\$${room.pricePerNight.toInt()} / night",
+                            "${state.formatPrice(room.pricePerNight)} / night",
                             style: TextStyle(
                               color: HotelTheme.primaryGold,
                               fontWeight: FontWeight.bold,

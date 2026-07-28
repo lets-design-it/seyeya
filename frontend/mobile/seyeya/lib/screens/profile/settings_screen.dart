@@ -69,6 +69,64 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
+  void _showCurrencySelector(BuildContext context, AppState state) {
+    final currencies = ["UGX", "USD"];
+    
+    showDialog(
+      context: context,
+      builder: (context) {
+        return Dialog(
+          backgroundColor: Colors.transparent,
+          child: GlassCard(
+            blur: 20,
+            radius: 24,
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  "Select Currency",
+                  style: TextStyle(color: HotelTheme.textPrimary, fontSize: 16, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 16),
+                const Divider(color: Colors.white10),
+                ...currencies.map((curr) {
+                  final isSelected = state.selectedCurrency == curr;
+                  return InkWell(
+                    onTap: () {
+                      state.updateCurrency(curr);
+                      Navigator.of(context).pop();
+                    },
+                    borderRadius: BorderRadius.circular(10),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 12.0, horizontal: 8.0),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            curr == "UGX" ? "UGX (Ugandan Shilling)" : "USD (US Dollar)",
+                            style: TextStyle(
+                              color: isSelected ? HotelTheme.primaryGold : HotelTheme.textPrimary,
+                              fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                              fontSize: 14,
+                            ),
+                          ),
+                          if (isSelected)
+                            Icon(Icons.check, color: HotelTheme.primaryGold, size: 18),
+                        ],
+                      ),
+                    ),
+                  );
+                }),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = AppStateProvider.of(context);
@@ -175,6 +233,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ],
                     ),
                     onTap: () => _showLanguageSelector(context, state),
+                  ),
+                  const Divider(color: Colors.white10, height: 1),
+                  _buildInteractiveTile(
+                    title: "App Currency",
+                    subtitle: "Default display currency for pricing and reservations",
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          state.selectedCurrency,
+                          style: TextStyle(color: HotelTheme.primaryGold, fontWeight: FontWeight.bold, fontSize: 13),
+                        ),
+                        const SizedBox(width: 4),
+                        Icon(Icons.arrow_forward_ios_rounded, color: HotelTheme.textMuted, size: 12),
+                      ],
+                    ),
+                    onTap: () => _showCurrencySelector(context, state),
                   ),
                 ],
               ),

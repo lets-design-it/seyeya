@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../theme/hotel_theme.dart';
 import '../../widgets/glass_widgets.dart';
 import '../../widgets/booking_success_dialog.dart';
+import '../../widgets/checkout_payment_sheet.dart';
 import '../../state/app_state.dart';
 import '../../models/conference_room.dart';
 import '../main_navigation.dart';
@@ -257,8 +258,8 @@ class _ConferenceListScreenState extends State<ConferenceListScreen> {
                         Column(
                           crossAxisAlignment: CrossAxisAlignment.end,
                           children: [
-                            Text(
-                              "\$${room.hourlyRate.toInt()}",
+                             Text(
+                              AppStateProvider.of(context).formatPrice(room.hourlyRate),
                               style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold, color: HotelTheme.primaryGold),
                             ),
                             Text("/ hour", style: TextStyle(color: HotelTheme.textMuted, fontSize: 9)),
@@ -572,7 +573,7 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
                 const SizedBox(height: 20),
 
                 // Add-on Amenities checklist
-                Text("Add-on Facilities (+\$15/hr each)", style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: HotelTheme.textPrimary)),
+                Text("Add-on Facilities (+${state.formatPrice(15.0)}/hr each)", style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: HotelTheme.textPrimary)),
                 const SizedBox(height: 10),
                 ...widget.room.amenities.map((amenity) {
                   final hasAmenity = _selectedAmenities.contains(amenity);
@@ -615,8 +616,8 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text("Space rent (\$${widget.room.hourlyRate.toInt()} x $_durationHours hrs)", style: TextStyle(color: HotelTheme.textSecondary)),
-                          Text("\$${roomCharge.toInt()}", style: const TextStyle(fontWeight: FontWeight.bold)),
+                          Text("Space rent (${state.formatPrice(widget.room.hourlyRate)} x $_durationHours hrs)", style: TextStyle(color: HotelTheme.textSecondary)),
+                          Text(state.formatPrice(roomCharge), style: const TextStyle(fontWeight: FontWeight.bold)),
                         ],
                       ),
                       if (_selectedAmenities.isNotEmpty) ...[
@@ -624,8 +625,8 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Text("Amenities fee (${_selectedAmenities.length} x \$15 x $_durationHours hrs)", style: TextStyle(color: HotelTheme.textSecondary)),
-                            Text("\$${amenityCharge.toInt()}", style: const TextStyle(fontWeight: FontWeight.bold)),
+                            Text("Amenities fee (${_selectedAmenities.length} x ${state.formatPrice(15.0)} x $_durationHours hrs)", style: TextStyle(color: HotelTheme.textSecondary)),
+                            Text(state.formatPrice(amenityCharge), style: const TextStyle(fontWeight: FontWeight.bold)),
                           ],
                         ),
                       ],
@@ -635,7 +636,7 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
                         children: [
                           Text("Hall Booking Total", style: TextStyle(color: HotelTheme.textPrimary, fontWeight: FontWeight.bold, fontSize: 15)),
                           Text(
-                            "\$${grandTotal.toInt()}",
+                            state.formatPrice(grandTotal),
                             style: TextStyle(color: HotelTheme.primaryGold, fontWeight: FontWeight.bold, fontSize: 17),
                           ),
                         ],
@@ -657,51 +658,74 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
                 padding: const EdgeInsets.all(16.0),
                 child: GoldButton(
                   onTap: () {
-                    // 1. Save Reservation in global state
-                    final reservation = state.bookConference(
-                      widget.room,
-                      _selectedDate,
-                      _startTime,
-                      _durationHours,
-                      _selectedLayout,
-                      _selectedAmenities,
-                    );
-
-                    // 2. Open Success overlay modal
-                    showDialog(
+                    showModalBottomSheet(
                       context: context,
-                      barrierDismissible: false,
+                      isScrollControlled: true,
+                      backgroundColor: Colors.transparent,
                       builder: (context) {
-                        return BookingSuccessDialog(
-                          title: "Venue Reserved!",
-                          subtitle: "Your conference hall is booked and confirmed.",
+                        return CheckoutPaymentSheet(
+                          totalAmount: grandTotal,
                           bookingType: 'conference',
-                          details: {
-                            "Hall Name": reservation.conferenceRoom.name,
-                            "Reserved Date": "${reservation.date.day}/${reservation.date.month}/${reservation.date.year}",
-                            "Start Time": reservation.startTime.format(context),
-                            "Duration": "${reservation.durationHours} hours",
-                            "Seating Layout": reservation.setupLayout,
-                            "Booking Ref": reservation.bookingReference,
-                            "Total Charges": "\$${reservation.totalPrice.toInt()}",
-                          },
-                          onViewBookings: () {
-                            Navigator.of(context).pushAndRemoveUntil(
-                              MaterialPageRoute(builder: (context) => const MainNavigation(initialTab: 0)),
-                              (route) => false,
+                          onConfirm: ({
+                            required String ordererName,
+                            required String ordererPhone,
+                            required String ordererEmail,
+                            required String paymentMethod,
+                            required Map<String, dynamic> paymentDetails,
+                          }) async {
+                            // 1. Save Reservation in global state
+                            final reservation = state.bookConference(
+                              widget.room,
+                              _selectedDate,
+                              _startTime,
+                              _durationHours,
+                              _selectedLayout,
+                              _selectedAmenities,
                             );
-                            Navigator.of(context).push(
-                              MaterialPageRoute(builder: (context) => const ProfileScreen()),
-                            );
-                            Navigator.of(context).push(
-                              MaterialPageRoute(builder: (context) => const BookingsHistoryScreen()),
+
+                            if (!mounted) return;
+
+                            // 2. Open Success overlay modal
+                            showDialog(
+                              context: context,
+                              barrierDismissible: false,
+                              builder: (context) {
+                                return BookingSuccessDialog(
+                                  title: "Venue Reserved!",
+                                  subtitle: "Your conference hall is booked and confirmed.",
+                                  bookingType: 'conference',
+                                  details: {
+                                    "Orderer": "$ordererName ($ordererPhone)",
+                                    "Hall Name": reservation.conferenceRoom.name,
+                                    "Reserved Date": "${reservation.date.day}/${reservation.date.month}/${reservation.date.year}",
+                                    "Start Time": reservation.startTime.format(context),
+                                    "Duration": "${reservation.durationHours} hours",
+                                    "Seating Layout": reservation.setupLayout,
+                                    "Booking Ref": reservation.bookingReference,
+                                    "Payment": paymentMethod.toUpperCase(),
+                                    "Total Charges": state.formatPrice(reservation.totalPrice),
+                                  },
+                                  onViewBookings: () {
+                                    Navigator.of(context).pushAndRemoveUntil(
+                                      MaterialPageRoute(builder: (context) => const MainNavigation(initialTab: 0)),
+                                      (route) => false,
+                                    );
+                                    Navigator.of(context).push(
+                                      MaterialPageRoute(builder: (context) => const ProfileScreen()),
+                                    );
+                                    Navigator.of(context).push(
+                                      MaterialPageRoute(builder: (context) => const BookingsHistoryScreen()),
+                                    );
+                                  },
+                                );
+                              },
                             );
                           },
                         );
                       },
                     );
                   },
-                  child: Text("Reserve Hall Now • \$${grandTotal.toInt()}"),
+                  child: Text("Reserve Hall Now • ${state.formatPrice(grandTotal)}"),
                 ),
               ),
             ),

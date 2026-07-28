@@ -476,7 +476,7 @@ class RestaurantOrderResponse(BaseModel):
     customer_id: Optional[int] = None
     order_number: str
     seating_location: Optional[str] = None
-    delivery_option: str
+    delivery_option: Optional[str] = None
     total_amount: Decimal
     amount_paid: Decimal
     balance_due: Decimal

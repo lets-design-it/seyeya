@@ -551,8 +551,9 @@ class ProfileScreen extends StatelessWidget {
     required String title,
     required String subtitle,
     required VoidCallback onTap,
-    Color titleColor = Colors.white,
+    Color? titleColor,
   }) {
+    final effectiveTitleColor = titleColor ?? HotelTheme.textPrimary;
     return InteractiveCard(
       onTap: onTap,
       scaleFactor: 0.98,
@@ -566,7 +567,7 @@ class ProfileScreen extends StatelessWidget {
                 color: Colors.white.withOpacity(0.02),
                 borderRadius: BorderRadius.circular(12),
               ),
-              child: Icon(icon, color: titleColor == HotelTheme.accentOrange ? HotelTheme.accentOrange : HotelTheme.primaryGold, size: 20),
+              child: Icon(icon, color: effectiveTitleColor == HotelTheme.accentOrange ? HotelTheme.accentOrange : HotelTheme.primaryGold, size: 20),
             ),
             const SizedBox(width: 16),
             Expanded(
@@ -576,7 +577,7 @@ class ProfileScreen extends StatelessWidget {
                   Text(
                     title,
                     style: TextStyle(
-                      color: titleColor,
+                      color: effectiveTitleColor,
                       fontSize: 14,
                       fontWeight: FontWeight.w600,
                     ),

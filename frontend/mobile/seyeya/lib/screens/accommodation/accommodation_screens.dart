@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../theme/hotel_theme.dart';
 import '../../widgets/glass_widgets.dart';
 import '../../widgets/booking_success_dialog.dart';
+import '../../widgets/checkout_payment_sheet.dart';
 import '../../state/app_state.dart';
 import '../../models/room.dart';
 import '../main_navigation.dart';
@@ -402,7 +403,7 @@ class _RoomsListScreenState extends State<RoomsListScreen> {
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     Text(
-                      "Max Price: \$${_maxPrice.toInt()}",
+                      "Max Price: ${AppStateProvider.of(context).formatPrice(_maxPrice)}",
                       style: TextStyle(fontSize: 12, color: HotelTheme.textSecondary),
                     ),
                     Expanded(
@@ -551,7 +552,7 @@ class _RoomsListScreenState extends State<RoomsListScreen> {
                           ],
                         ),
                         Text(
-                          "\$${room.pricePerNight.toInt()}/night",
+                          "${AppStateProvider.of(context).formatPrice(room.pricePerNight)}/night",
                           style: TextStyle(
                             color: HotelTheme.primaryGold,
                             fontWeight: FontWeight.w900,
@@ -762,10 +763,10 @@ class _RoomsListScreenState extends State<RoomsListScreen> {
                               BorderRadius.circular(14),
                         ),
                         child: Text(
-                          "\$${room.pricePerNight.toInt()}/n",
+                          "${AppStateProvider.of(context).formatPrice(room.pricePerNight)}/night",
                           style: const TextStyle(
                             color: Colors.black,
-                            fontSize: 11,
+                            fontSize: 10,
                             fontWeight:
                                 FontWeight.bold,
                           ),
@@ -841,6 +842,7 @@ class _RoomDetailScreenState extends State<RoomDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final state = AppStateProvider.of(context);
     final images = _getGalleryImages();
     return Scaffold(
       body: Stack(
@@ -1023,7 +1025,7 @@ class _RoomDetailScreenState extends State<RoomDetailScreen> {
                             crossAxisAlignment: CrossAxisAlignment.end,
                             children: [
                               Text(
-                                "\$${widget.room.pricePerNight.toInt()}",
+                                state.formatPrice(widget.room.pricePerNight),
                                 style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold, color: HotelTheme.primaryGold),
                               ),
                               Text("/ night", style: TextStyle(color: HotelTheme.textSecondary, fontSize: 11)),
@@ -1117,7 +1119,7 @@ class _RoomDetailScreenState extends State<RoomDetailScreen> {
                         children: [
                           Text("Est. Total", style: TextStyle(color: HotelTheme.textSecondary, fontSize: 11)),
                           Text(
-                            "\$${widget.room.pricePerNight.toInt()}",
+                            state.formatPrice(widget.room.pricePerNight),
                             style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: HotelTheme.textPrimary),
                           ),
                           Text("Per night", style: TextStyle(color: HotelTheme.textMuted, fontSize: 10)),
@@ -1255,52 +1257,80 @@ class _RoomBookingScreenState extends State<RoomBookingScreen> {
   Future<void> _executeBooking(AppState state) async {
     if (!_validateBooking()) return;
 
-    setState(() => _isLoading = true);
+    final double rate = widget.room.pricePerNight;
+    final int numNights = _checkOutDate.difference(_checkInDate).inDays;
+    final double totalPrice = rate * (numNights <= 0 ? 1 : numNights);
 
-    try {
-      final reservation = state.bookRoom(widget.room, _checkInDate, _checkOutDate, _guests);
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (context) {
+        return CheckoutPaymentSheet(
+          totalAmount: totalPrice,
+          bookingType: 'room',
+          onConfirm: ({
+            required String ordererName,
+            required String ordererPhone,
+            required String ordererEmail,
+            required String paymentMethod,
+            required Map<String, dynamic> paymentDetails,
+          }) async {
+            setState(() => _isLoading = true);
 
-      // Open Success modal overlay
-      showDialog(
-        context: context,
-        barrierDismissible: false,
-        builder: (context) {
-          return BookingSuccessDialog(
-            title: "Booking Success!",
-            subtitle: "Your stay has been successfully reserved.",
-            bookingType: 'room',
-            details: {
-              "Room Tier": reservation.room.name,
-              "Check-In": "${reservation.checkIn.day}/${reservation.checkIn.month}/${reservation.checkIn.year}",
-              "Check-Out": "${reservation.checkOut.day}/${reservation.checkOut.month}/${reservation.checkOut.year}",
-              "Guests": "${reservation.guests} pax",
-              "Booking Ref": reservation.bookingReference,
-              "Total Charged": "\$${reservation.totalPrice.toStringAsFixed(1)}",
-            },
-            onViewBookings: () {
-              Navigator.of(context).pushAndRemoveUntil(
-                MaterialPageRoute(builder: (context) => const MainNavigation(initialTab: 4)),
-                (route) => false,
+            try {
+              final reservation = state.bookRoom(widget.room, _checkInDate, _checkOutDate, _guests);
+
+              if (!mounted) return;
+
+              // Open Success modal overlay
+              showDialog(
+                context: context,
+                barrierDismissible: false,
+                builder: (context) {
+                  return BookingSuccessDialog(
+                    title: "Booking Success!",
+                    subtitle: "Your stay has been successfully reserved.",
+                    bookingType: 'room',
+                    details: {
+                      "Orderer": "$ordererName ($ordererPhone)",
+                      "Room Tier": reservation.room.name,
+                      "Check-In": "${reservation.checkIn.day}/${reservation.checkIn.month}/${reservation.checkIn.year}",
+                      "Check-Out": "${reservation.checkOut.day}/${reservation.checkOut.month}/${reservation.checkOut.year}",
+                      "Guests": "${reservation.guests} pax",
+                      "Booking Ref": reservation.bookingReference,
+                      "Payment": paymentMethod.toUpperCase(),
+                      "Total Charged": state.formatPrice(reservation.totalPrice),
+                    },
+                    onViewBookings: () {
+                      Navigator.of(context).pushAndRemoveUntil(
+                        MaterialPageRoute(builder: (context) => const MainNavigation(initialTab: 4)),
+                        (route) => false,
+                      );
+                      Navigator.of(context).push(
+                        MaterialPageRoute(builder: (context) => const BookingsHistoryScreen()),
+                      );
+                    },
+                  );
+                },
               );
-              Navigator.of(context).push(
-                MaterialPageRoute(builder: (context) => const BookingsHistoryScreen()),
+            } catch (e) {
+              if (!mounted) return;
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text('Booking failed: ${e.toString()}'),
+                  backgroundColor: Colors.red,
+                ),
               );
-            },
-          );
-        },
-      );
-    } catch (e) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Booking failed: ${e.toString()}'),
-          backgroundColor: Colors.red,
-        ),
-      );
-    } finally {
-      if (mounted) {
-        setState(() => _isLoading = false);
-      }
-    }
+            } finally {
+              if (mounted) {
+                setState(() => _isLoading = false);
+              }
+            }
+          },
+        );
+      },
+    );
   }
 
   Future<void> _selectCheckIn(BuildContext context) async {
@@ -1729,6 +1759,7 @@ class _RoomBookingScreenState extends State<RoomBookingScreen> {
   }
 
   Widget _buildPaymentStep(double basePrice, double taxCharge, double serviceCharge, double grandTotal, int finalDays) {
+    final state = AppStateProvider.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1785,7 +1816,7 @@ class _RoomBookingScreenState extends State<RoomBookingScreen> {
                     "Room (${widget.room.name}) x $finalDays nights",
                     style: TextStyle(color: HotelTheme.textSecondary, fontSize: 14),
                   ),
-                  Text("\$${basePrice.toInt()}", style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                  Text(state.formatPrice(basePrice), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
                 ],
               ),
               const SizedBox(height: 16),
@@ -1793,7 +1824,7 @@ class _RoomBookingScreenState extends State<RoomBookingScreen> {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text("Taxes (12% standard hotel tax)", style: TextStyle(color: HotelTheme.textSecondary, fontSize: 14)),
-                  Text("\$${taxCharge.toStringAsFixed(1)}", style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                  Text(state.formatPrice(taxCharge), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
                 ],
               ),
               const SizedBox(height: 16),
@@ -1801,7 +1832,7 @@ class _RoomBookingScreenState extends State<RoomBookingScreen> {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text("Service Fee & Facility Charges", style: TextStyle(color: HotelTheme.textSecondary, fontSize: 14)),
-                  const Text("\$25.0", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                  Text(state.formatPrice(25.0), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
                 ],
               ),
               const Divider(color: Colors.white12, height: 32),
@@ -1813,7 +1844,7 @@ class _RoomBookingScreenState extends State<RoomBookingScreen> {
                     style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16, letterSpacing: 0.5),
                   ),
                   Text(
-                    "\$${grandTotal.toStringAsFixed(1)}",
+                    state.formatPrice(grandTotal),
                     style: TextStyle(color: HotelTheme.primaryGold, fontWeight: FontWeight.w900, fontSize: 24),
                   ),
                 ],
