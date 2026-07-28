@@ -10,12 +10,44 @@ from app.db.database import get_db
 from app.core.security import get_current_user
 from app.schemas import (
     ConferenceReservationCreate, ConferenceReservationResponse, ConferenceReservationUpdate,
-    ConferenceHallResponse, ConferenceResourceResponse, ConferenceMealPackageResponse
+    ConferenceHallResponse, ConferenceResourceResponse, ConferenceMealPackageResponse,
+    ConferenceHallCreate
 )
 from app.repositories import ConferenceRepository
 from app.models import ConferenceHall, ConferenceResource, ConferenceMealPackage, ConferenceResourceBooking, ConferenceMealBooking
 
 router = APIRouter(prefix="/api/v1/conference", tags=["conference"])
+
+
+@router.post("/halls", response_model=ConferenceHallResponse, status_code=status.HTTP_201_CREATED)
+async def create_hall(
+    request: ConferenceHallCreate,
+    db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(get_current_user)
+):
+    """Create a new conference hall"""
+    repo = ConferenceRepository(db)
+    hall = await repo.create_hall(
+        hall_name=request.hall_name,
+        capacity=request.capacity,
+        hourly_rate=request.hourly_rate,
+        half_day_rate=request.half_day_rate,
+        full_day_rate=request.full_day_rate,
+        description=request.description,
+        amenities=request.amenities
+    )
+    return hall
+
+
+@router.get("/reservations", response_model=List[ConferenceReservationResponse])
+async def list_reservations(
+    db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(get_current_user)
+):
+    """Get all conference reservations"""
+    repo = ConferenceRepository(db)
+    reservations = await repo.get_all_reservations()
+    return reservations
 
 
 @router.get("/halls", response_model=List[ConferenceHallResponse])
@@ -122,7 +154,8 @@ async def create_reservation(
             customer_id=request.customer_id,
             hall_id=request.hall_id,
             event_name=request.event_name,
-            event_date=request.event_date,
+            event_start_date=request.event_start_date,
+            event_end_date=request.event_end_date,
             start_time=request.start_time,
             end_time=request.end_time,
             num_participants=request.num_participants,
@@ -174,6 +207,19 @@ async def create_reservation(
         await db.commit()
         await db.refresh(reservation)
         
+        # Trigger notification event
+        try:
+            from app.services.notifications import NotificationService
+            notif_service = NotificationService(db)
+            await notif_service.create_event(
+                event_type="Reservation Created",
+                reference_type="ConferenceReservation",
+                reference_id=str(reservation.conference_res_id)
+            )
+        except Exception as e:
+            # Prevent notification issues from failing the reservation endpoint
+            pass
+            
         return reservation
     except Exception as e:
         raise HTTPException(
@@ -218,6 +264,7 @@ async def update_reservation(
             detail="Reservation not found"
         )
     
+    old_status = reservation.reservation_status
     if request.reservation_status:
         reservation.reservation_status = request.reservation_status
     
@@ -232,4 +279,17 @@ async def update_reservation(
     await db.commit()
     await db.refresh(reservation)
     
+    # Trigger notification if cancelled
+    if request.reservation_status == "Cancelled" and old_status != "Cancelled":
+        try:
+            from app.services.notifications import NotificationService
+            notif_service = NotificationService(db)
+            await notif_service.create_event(
+                event_type="Reservation Cancelled",
+                reference_type="ConferenceReservation",
+                reference_id=str(reservation.conference_res_id)
+            )
+        except Exception as e:
+            pass
+            
     return reservation

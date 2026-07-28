@@ -3,6 +3,7 @@ Service layer for business logic
 """
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, and_
+from sqlalchemy.orm import selectinload
 from datetime import datetime, date, timedelta, timezone
 from decimal import Decimal
 from typing import Optional, Tuple, List
@@ -86,6 +87,19 @@ class AuthService:
         self.db.add(session)
         await self.db.commit()
         
+        # Trigger notification event
+        try:
+            from app.services.notifications import NotificationService
+            notif_service = NotificationService(self.db)
+            await notif_service.create_event(
+                event_type="Account Created",
+                reference_type="User",
+                reference_id=str(user.user_id),
+                triggered_by=user.user_id
+            )
+        except Exception as e:
+            pass
+            
         return user, access_token, refresh_token
     
     async def login_user(self, email: str, password: str, ip_address: Optional[str] = None, user_agent: Optional[str] = None) -> Tuple[User, str, str]:
@@ -243,7 +257,20 @@ class AuthService:
         pwd_reset_repo = PasswordResetRepository(self.db)
         await pwd_reset_repo.create_token(user_id=user.user_id, token=token, expires_at=expires_at)
         
-        send_password_reset_email(email=user.email, full_name=user.full_name, reset_token=token)
+        # Trigger notification event
+        try:
+            from app.services.notifications import NotificationService
+            notif_service = NotificationService(self.db)
+            await notif_service.create_event(
+                event_type="Password Reset Request",
+                reference_type="User",
+                reference_id=str(user.user_id),
+                triggered_by=user.user_id
+            )
+        except Exception as e:
+            # Fallback to old email send if notif service fails
+            send_password_reset_email(email=user.email, full_name=user.full_name, reset_token=token)
+            
         return True
 
     async def confirm_password_reset(self, token: str, new_password: str) -> bool:
@@ -265,6 +292,20 @@ class AuthService:
         self.db.add(user)
         
         await pwd_reset_repo.mark_used(token_obj)
+        
+        # Trigger notification event
+        try:
+            from app.services.notifications import NotificationService
+            notif_service = NotificationService(self.db)
+            await notif_service.create_event(
+                event_type="Password Changed",
+                reference_type="User",
+                reference_id=str(user.user_id),
+                triggered_by=user.user_id
+            )
+        except Exception as e:
+            pass
+            
         return True
 
 
@@ -292,7 +333,9 @@ class CustomerService:
         total_spent: Decimal = Decimal(0),
         visit_count: int = 0,
         loyalty_points: int = 0,
-        is_active: bool = True
+        is_active: bool = True,
+        is_child: bool = False,
+        parent_id: Optional[int] = None
     ) -> Customer:
         """Create a new customer"""
         existing_customer = await self.repo.get_by_email_or_phone(email=email, phone_number=phone_number)
@@ -357,7 +400,9 @@ class CustomerService:
             total_spent=total_spent,
             visit_count=visit_count,
             loyalty_points=loyalty_points,
-            is_active=is_active
+            is_active=is_active,
+            is_child=is_child,
+            parent_id=parent_id
         )
         return customer
     
@@ -408,9 +453,25 @@ class CustomerService:
             "customer_id": cust.customer_id,
             "customer_code": cust.customer_code,
             "full_name": cust.full_name,
+            "email": cust.email,
+            "phone_number": cust.phone_number,
+            "gender": cust.gender,
+            "date_of_birth": cust.date_of_birth,
+            "nationality": cust.nationality,
+            "address": cust.address,
+            "nin": cust.nin,
+            "passport_number": cust.passport_number,
+            "customer_type": cust.customer_type,
+            "is_contract_client": cust.is_contract_client,
+            "is_active": cust.is_active,
+            "is_child": cust.is_child,
+            "parent_id": cust.parent_id,
             "total_spent": cust.total_spent,
             "visit_count": cust.visit_count,
             "loyalty_points": cust.loyalty_points,
+            "user_id": cust.user_id,
+            "created_at": cust.created_at,
+            "updated_at": cust.updated_at,
             "num_restaurant_orders": orders_count,
             "num_accommodation_reservations": acc_count,
             "num_conference_reservations": conf_count,
@@ -529,13 +590,18 @@ class RestaurantOrderService:
         self.order_repo = RestaurantOrderRepository(db)
         self.menu_repo = MenuRepository(db)
     
-    async def create_order(self, customer_id: Optional[int] = None, items_data: Optional[list] = None, delivery_option: str = "Premises") -> RestaurantOrder:
+    async def create_order(self, customer_id: Optional[int] = None, items_data: Optional[list] = None, delivery_option: str = "Premises", delivery_lat: Optional[Decimal] = None, delivery_lng: Optional[Decimal] = None, delivery_charge: Optional[Decimal] = None, delivery_address: Optional[str] = None, preferred_time: Optional[datetime] = None, special_instr: Optional[str] = None) -> RestaurantOrder:
         """Create a new restaurant order"""
         # Generate unique order number
         order_number = f"ORD-{datetime.utcnow().strftime('%Y')}-{str(uuid.uuid4())[:8].upper()}"
         
         order = await self.order_repo.create_order(order_number, customer_id)
         order.delivery_option = delivery_option
+        order.delivery_address = delivery_address
+        order.delivery_lat = delivery_lat
+        order.delivery_lng = delivery_lng
+        order.preferred_time = preferred_time
+        order.special_instr = special_instr
         
         # Add items to order
         if items_data:
@@ -623,11 +689,32 @@ class RestaurantOrderService:
                 self.db.add(order_item)
                 total += total_price
             
+            # Delivery fee is handled directly from the request payload
+            charge = Decimal(0)
+            if delivery_option == "Delivery":
+                if delivery_charge is not None:
+                    charge = delivery_charge
+                
+                order.delivery_charge = charge
+                
             order.sub_total = total
-            order.total_amount = total
+            order.total_amount = total + charge
         
         self.db.add(order)
         await self.db.commit()
+        
+        # Trigger notification event
+        try:
+            from app.services.notifications import NotificationService
+            notif_service = NotificationService(self.db)
+            await notif_service.create_event(
+                event_type="Order Placed",
+                reference_type="RestaurantOrder",
+                reference_id=str(order.order_id)
+            )
+        except Exception as e:
+            pass
+            
         return await self.get_order(order.order_id)
     
     async def get_order(self, order_id: int) -> Optional[RestaurantOrder]:
@@ -643,6 +730,44 @@ class RestaurantOrderService:
         order.order_status = new_status
         self.db.add(order)
         await self.db.commit()
+        
+        # Trigger notification event
+        try:
+            from app.services.notifications import NotificationService
+            notif_service = NotificationService(self.db)
+            event_type = f"Order {new_status}"
+            if new_status == "Processing":
+                event_type = "Order Being Prepared"
+            elif new_status == "Ready":
+                event_type = "Order Ready"
+            elif new_status in ["Completed", "Delivered"]:
+                event_type = "Order Delivered"
+            elif new_status == "Cancelled":
+                event_type = "Order Cancelled"
+                
+            await notif_service.create_event(
+                event_type=event_type,
+                reference_type="RestaurantOrder",
+                reference_id=str(order_id)
+            )
+        except Exception as e:
+            pass
+            
+        return await self.get_order(order_id)
+
+    async def cancel_order(self, order_id: int, reason: Optional[str] = None) -> Optional[RestaurantOrder]:
+        """Cancel (soft delete) a restaurant order"""
+        order = await self.order_repo.get_by_id(order_id)
+        if not order:
+            return None
+            
+        order.order_status = "Cancelled"
+        order.cancelled_at = datetime.utcnow()
+        if reason:
+            order.cancel_reason = reason
+            
+        self.db.add(order)
+        await self.db.commit()
         return await self.get_order(order_id)
 
     async def get_customer_orders(self, customer_id: int, skip: int = 0, limit: int = 50) -> List[RestaurantOrder]:
@@ -653,7 +778,12 @@ class RestaurantOrderService:
         """Get all restaurant orders"""
         result = await self.db.execute(
             select(RestaurantOrder)
-            .options(selectinload(RestaurantOrder.items))
+            .options(
+                selectinload(RestaurantOrder.items).selectinload(OrderItem.extras),
+                selectinload(RestaurantOrder.items).selectinload(OrderItem.choice),
+                selectinload(RestaurantOrder.items).selectinload(OrderItem.accompaniment),
+                selectinload(RestaurantOrder.items).selectinload(OrderItem.menu_item)
+            )
             .offset(skip)
             .limit(limit)
         )
@@ -677,6 +807,18 @@ class AccommodationService:
             num_nights, rate_per_night, total_amount, reservation_code
         )
         
+        # Trigger notification event
+        try:
+            from app.services.notifications import NotificationService
+            notif_service = NotificationService(self.db)
+            await notif_service.create_event(
+                event_type="Reservation Created",
+                reference_type="AccommodationReservation",
+                reference_id=str(reservation.reservation_id)
+            )
+        except Exception as e:
+            pass
+            
         return reservation
     
     async def get_reservation(self, reservation_id: int) -> Optional[AccommodationReservation]:
@@ -826,6 +968,20 @@ class PaymentService:
         self.db.add(payment)
         await self.db.commit()
         await self.db.refresh(payment)
+        
+        # Trigger notification event
+        try:
+            from app.services.notifications import NotificationService
+            notif_service = NotificationService(self.db)
+            await notif_service.create_event(
+                event_type="Payment Successful",
+                reference_type="Payment",
+                reference_id=str(payment.payment_id),
+                triggered_by=verified_by
+            )
+        except Exception as e:
+            pass
+            
         return payment
 
 
@@ -883,6 +1039,20 @@ class UserService:
             if existing:
                 raise ValueError("User with this email already exists")
                 
+        # Update roles if role_ids are supplied
+        if "role_ids" in updates:
+            role_ids = updates.pop("role_ids")
+            if role_ids is not None:
+                current_role_ids = [r.role_id for r in user.roles]
+                if set(current_role_ids) != set(role_ids):
+                    # Clear roles and flush to avoid unique constraint conflict on insert
+                    user.roles = []
+                    await self.db.flush()
+                    # Re-assign new roles
+                    for role_id in role_ids:
+                        user_role = UserRole(user_id=user_id, role_id=role_id)
+                        user.roles.append(user_role)
+
         for field, value in updates.items():
             if value is not None:
                 if field == "password":
