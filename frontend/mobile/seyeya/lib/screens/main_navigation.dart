@@ -188,9 +188,10 @@ class _MainNavigationState extends State<MainNavigation> {
       child: Scaffold(
         backgroundColor: Colors.transparent,
         extendBody: true,
-        extendBodyBehindAppBar: true,
-        appBar: AppBar(
-          backgroundColor: Colors.transparent,
+        appBar: _currentIndex == 0
+            ? null
+            : AppBar(
+                backgroundColor: Colors.transparent,
           elevation: 0,
           scrolledUnderElevation: 0,
           toolbarHeight: 78,

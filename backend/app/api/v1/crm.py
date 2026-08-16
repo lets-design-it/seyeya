@@ -17,7 +17,6 @@ from app.services import CustomerService, RestaurantOrderService, AuthService
 router = APIRouter(prefix="/api/v1/crm", tags=["crm"])
 
 
-<<<<<<< HEAD
 @router.post("/register", response_model=TokenResponse)
 async def register_customer(
     request: CustomerRegisterRequest,
@@ -127,10 +126,7 @@ async def update_own_customer_profile(
     return customer
 
 
-@router.post("/customers", response_model=CustomerResponse)
-=======
 @router.post("/customers", response_model=CustomerResponse, status_code=status.HTTP_201_CREATED)
->>>>>>> main
 async def create_customer(
     request: CustomerCreate,
     db: AsyncSession = Depends(get_db),

@@ -23,18 +23,21 @@ class _BookingsHistoryScreenState extends State<BookingsHistoryScreen> with Sing
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final state = AppStateProvider.of(context);
       state.fetchFoodOrders();
+      state.fetchRoomReservations();
     });
     
-    // Poll the backend every 5 seconds for order status changes
+    // Poll the backend every 5 seconds for order and reservation status changes
     _pollingTimer = Timer.periodic(const Duration(seconds: 5), (timer) {
       if (mounted) {
         final state = AppStateProvider.of(context);
         if (state.isLoggedIn) {
           state.fetchFoodOrders();
+          state.fetchRoomReservations();
         }
       }
     });
   }
+
 
   @override
   void dispose() {
@@ -154,9 +157,10 @@ class _BookingsHistoryScreenState extends State<BookingsHistoryScreen> with Sing
                         border: Border.all(color: HotelTheme.success.withOpacity(0.3)),
                       ),
                       child: Text(
-                        "RESERVED",
+                        res.status.toUpperCase(),
                         style: TextStyle(color: HotelTheme.success, fontSize: 10, fontWeight: FontWeight.bold),
                       ),
+
                     ),
                   ],
                 ),

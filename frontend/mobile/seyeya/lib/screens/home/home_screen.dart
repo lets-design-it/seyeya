@@ -876,8 +876,8 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                 child: AnimatedContainer(
                   duration: const Duration(milliseconds: 250),
                   curve: Curves.easeInOut,
-                  width: 82,
-                  padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 6),
+                  width: 72,
+                  padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
                   decoration: BoxDecoration(
                     color: isSelected ? primaryColor : primaryColor.withOpacity(0.12),
                     borderRadius: BorderRadius.circular(16),
@@ -934,7 +934,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
 
   // ================= 4. ELEVATED ROOM CARDS WITH SKELETON LOADER =================
   Widget _buildPopularSpacesSection(BuildContext context, AppState state, Color primaryColor) {
-    final rooms = state.rooms;
+    final rooms = state.rooms.take(2).toList();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,

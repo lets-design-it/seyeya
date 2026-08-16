@@ -5,7 +5,7 @@ const isLocal = typeof window !== 'undefined' &&
 
 // Global Axios client instance ready for backend connection
 export const api = axios.create({
-  baseURL: isLocal ? 'http://localhost:8000/api/v1' : 'https://api.seyeyalodge.com/v1',
+  baseURL: isLocal ? 'http://127.0.0.1:8000/api/v1' : 'https://api.seyeyalodge.com/v1',
   headers: {
     'Content-Type': 'application/json',
   },

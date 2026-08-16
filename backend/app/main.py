@@ -30,28 +30,81 @@ async def lifespan(app: FastAPI):
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     
-    # Seed default conference resources & meal packages if empty
+    # Seed default conference halls, resources & meal packages if empty
     from sqlalchemy.orm import sessionmaker
     from sqlalchemy.ext.asyncio import AsyncSession
     from sqlalchemy import func, select
     from decimal import Decimal
-    from app.models import ConferenceResource, ConferenceMealPackage
+    from app.models import ConferenceHall, ConferenceResource, ConferenceMealPackage
     
     async_session = sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
     async with async_session() as session:
-        res_count = await session.execute(select(func.count(ConferenceResource.resource_id)))
-        if res_count.scalar_one() == 0:
+        hall_count = await session.execute(select(func.count(ConferenceHall.hall_id)))
+        if hall_count.scalar_one() == 0:
+            h1 = ConferenceHall(
+                hall_name="Royal Opal Grand Ballroom",
+                capacity=350,
+                hourly_rate=Decimal("250.00"),
+                half_day_rate=Decimal("900.00"),
+                full_day_rate=Decimal("1500.00"),
+                description="A colossal, majestic hall perfect for keynote conferences, award banquets, and major symposiums.",
+                amenities="Concert PA & Sound, Dual Laser Projectors, Configurable Stage, Dimmable LED RGB Lighting, Dedicated Wi-Fi",
+                is_active=True
+            )
+            h2 = ConferenceHall(
+                hall_name="The Obsidian Executive Boardroom",
+                capacity=20,
+                hourly_rate=Decimal("75.00"),
+                half_day_rate=Decimal("250.00"),
+                full_day_rate=Decimal("450.00"),
+                description="Designed for high-profile executive decisions. Features ergonomic seating, oak conference table, and 4K display panels.",
+                amenities="Ultra HD Display, Video Conferencing System, Smart Whiteboard, Privacy Glass, Catering Service",
+                is_active=True
+            )
+            h3 = ConferenceHall(
+                hall_name="Sapphire Seminar Studio",
+                capacity=60,
+                hourly_rate=Decimal("110.00"),
+                half_day_rate=Decimal("400.00"),
+                full_day_rate=Decimal("700.00"),
+                description="A flexible seminar room ideal for mid-sized interactive workshops, academic training, and collaborative focus groups.",
+                amenities="4K Short-throw Projector, Wireless Mics, Moveable Acoustic Dividers, Self-service Coffee Station",
+                is_active=True
+            )
+            session.add_all([h1, h2, h3])
+            await session.commit()
+
+        res_stmt = await session.execute(select(ConferenceResource))
+        existing_res = res_stmt.scalars().all()
+        if not existing_res:
             session.add_all([
-                ConferenceResource(resource_name="Sound PA System", daily_rate=Decimal("300000"), quantity=5, is_available=True),
-                ConferenceResource(resource_name="HD Projector Display", daily_rate=Decimal("150000"), quantity=5, is_available=True),
+                ConferenceResource(resource_name="Concert Sound & PA System", daily_rate=Decimal("50.00"), quantity=5, is_available=True),
+                ConferenceResource(resource_name="Dual 4K Laser Projector", daily_rate=Decimal("40.00"), quantity=4, is_available=True),
+                ConferenceResource(resource_name="Smart Interactive Whiteboard", daily_rate=Decimal("30.00"), quantity=6, is_available=True),
+                ConferenceResource(resource_name="Podium & Presentation Stage", daily_rate=Decimal("25.00"), quantity=3, is_available=True),
+                ConferenceResource(resource_name="Dedicated High-Speed Router", daily_rate=Decimal("20.00"), quantity=8, is_available=True),
             ])
-        
-        meal_count = await session.execute(select(func.count(ConferenceMealPackage.package_id)))
-        if meal_count.scalar_one() == 0:
+            await session.commit()
+        else:
+            for r in existing_res:
+                if r.daily_rate > Decimal("1000"):
+                    r.daily_rate = (r.daily_rate / Decimal("3700")).quantize(Decimal("0.01"))
+            await session.commit()
+
+        meal_stmt = await session.execute(select(ConferenceMealPackage))
+        existing_meals = meal_stmt.scalars().all()
+        if not existing_meals:
             session.add_all([
-                ConferenceMealPackage(package_name="Standard Breakfast", price_per_person=Decimal("25000"), description="Breakfast Buffet", is_active=True),
-                ConferenceMealPackage(package_name="Executive Full Day", price_per_person=Decimal("55000"), description="Full Day Executive Catering", is_active=True),
+                ConferenceMealPackage(package_name="Gourmet Coffee & Tea Break", price_per_person=Decimal("12.00"), description="Freshly brewed Ugandan coffee, teas, pastries, and fruit slices.", min_participants=10, is_active=True),
+                ConferenceMealPackage(package_name="Executive Buffet Lunch", price_per_person=Decimal("25.00"), description="Sumptuous 3-course international & local buffet with fresh juice bar.", min_participants=15, is_active=True),
+                ConferenceMealPackage(package_name="Royal Gala Banquet Dinner", price_per_person=Decimal("40.00"), description="5-course plated luxury dinner with champagne toast.", min_participants=20, is_active=True),
             ])
+            await session.commit()
+        else:
+            for m in existing_meals:
+                if m.price_per_person > Decimal("1000"):
+                    m.price_per_person = (m.price_per_person / Decimal("3700")).quantize(Decimal("0.01"))
+            await session.commit()
             
         # Seed Room Categories & Units with Child Data
         from app.models import (

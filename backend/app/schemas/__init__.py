@@ -548,14 +548,10 @@ class RestaurantOrderResponse(BaseModel):
     customer_id: Optional[int] = None
     order_number: str
     seating_location: Optional[str] = None
-<<<<<<< HEAD
     delivery_option: Optional[str] = None
-=======
-    delivery_option: str
-    delivery_distance_km: Decimal
-    price_per_km_used: Decimal
-    delivery_charge: Decimal
->>>>>>> main
+    delivery_distance_km: Optional[Decimal] = None
+    price_per_km_used: Optional[Decimal] = None
+    delivery_charge: Optional[Decimal] = None
     total_amount: Decimal
     amount_paid: Decimal
     balance_due: Decimal
@@ -635,7 +631,12 @@ class RoomCategoryResponse(BaseModel):
     category_name: str
     description: Optional[str] = None
     base_rate_usd: Decimal
-    is_active: bool
+    is_active: Optional[bool] = True
+    available_count: Optional[int] = 0
+    image_url: Optional[str] = None
+    max_occupancy: Optional[int] = 2
+    room_size: Optional[str] = "45 m²"
+    amenities: Optional[List[str]] = []
     
     class Config:
         from_attributes = True
@@ -856,8 +857,14 @@ class RoomUpdate(BaseModel):
 
 
 class GuestReservationDetail(BaseModel):
-    customer_id: int
+    guest_name: str
+    phone_number: Optional[str] = None
+    nationality: Optional[str] = None
+    passport_number: Optional[str] = None
+    nin: Optional[str] = None
+    is_primary: bool = False
     is_child: bool = False
+    customer_id: Optional[int] = None
 
 
 class AccommodationReservationCreate(BaseModel):
@@ -868,6 +875,7 @@ class AccommodationReservationCreate(BaseModel):
     num_adults: int = 1
     num_children: int = 0
     special_requests: Optional[str] = None
+    total_amount: Optional[Decimal] = None
     guests: List[GuestReservationDetail] = []
 
 
