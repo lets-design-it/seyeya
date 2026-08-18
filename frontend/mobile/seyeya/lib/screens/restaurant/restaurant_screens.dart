@@ -1,16 +1,966 @@
 import 'dart:async';
+import 'dart:math' as math;
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../theme/hotel_theme.dart';
 import '../../widgets/glass_widgets.dart';
 import '../../widgets/booking_success_dialog.dart';
 import '../../widgets/checkout_payment_sheet.dart';
+import '../../widgets/location_picker_sheet.dart';
 import '../../state/app_state.dart';
 import '../../models/food_item.dart';
 import '../main_navigation.dart';
 import '../profile/profile_screen.dart';
 import '../bookings/bookings_history_screen.dart';
 
+// ============================================================================
+// LUXURY DINING DESIGN SYSTEM TOKENS
+// ============================================================================
+class DiningTheme {
+  static const Color background = Color(0xFF0F172A); // Deep Obsidian
+  static const Color surface = Color(0xFF1E293B);    // Elevated Slate Surface
+  static const Color surfaceElevated = Color(0xFF334155);
+  static const Color primaryGold = Color(0xFFD4AF37); // Luxury Warm Gold
+  static const Color accentEmerald = Color(0xFF10B981);
+  static const Color textPrimary = Color(0xFFF8FAFC);
+  static const Color textMuted = Color(0xFF94A3B8);
+  static const Color borderLight = Color(0x1AFFFFFF);
+
+  static const TextStyle titleLarge = TextStyle(
+    color: textPrimary,
+    fontSize: 22,
+    fontWeight: FontWeight.w700,
+    letterSpacing: -0.5,
+  );
+
+  static const TextStyle titleMedium = TextStyle(
+    color: textPrimary,
+    fontSize: 16,
+    fontWeight: FontWeight.w600,
+    letterSpacing: -0.3,
+  );
+
+  static const TextStyle bodySmall = TextStyle(
+    color: textMuted,
+    fontSize: 12,
+    fontWeight: FontWeight.w400,
+  );
+}
+
+// ============================================================================
+// LOCATION SERVICE - IMPROVED
+// ============================================================================
+class LocationService {
+  static const double EARTH_RADIUS_KM = 6371.0;
+  
+  // Haversine formula for accurate distance calculation
+  static double calculateDistanceKm(double lat1, double lon1, double lat2, double lon2) {
+    final lat1Rad = _toRadians(lat1);
+    final lon1Rad = _toRadians(lon1);
+    final lat2Rad = _toRadians(lat2);
+    final lon2Rad = _toRadians(lon2);
+    
+    final dLat = lat2Rad - lat1Rad;
+    final dLon = lon2Rad - lon1Rad;
+    
+    final a = math.pow(math.sin(dLat / 2), 2) +
+              math.cos(lat1Rad) * math.cos(lat2Rad) *
+              math.pow(math.sin(dLon / 2), 2);
+    
+    final c = 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a));
+    return EARTH_RADIUS_KM * c;
+  }
+  
+  static double _toRadians(double degrees) => degrees * math.pi / 180.0;
+  
+  // Estimate delivery time based on distance and average speed
+  static Duration estimateDeliveryTime(double distanceKm, {double speedKmh = 30}) {
+    final hours = distanceKm / speedKmh;
+    return Duration(minutes: (hours * 60).round());
+  }
+  
+  // Format distance for display
+  static String formatDistance(double km) {
+    if (km < 1) {
+      return '${(km * 1000).round()} m';
+    }
+    return '${km.toStringAsFixed(1)} km';
+  }
+  
+  // Parse coordinates from various formats
+  static Map<String, double>? extractCoordinates(String text) {
+    if (text.isEmpty) return null;
+    
+    // Clean up the text
+    final clean = text.replaceAll(RegExp(r'\s+'), ' ');
+    
+    // Try different coordinate formats
+    final patterns = [
+      // Decimal degrees: 0.123, 0.456 or 0.123°N, 0.456°E
+      _CoordinatePattern(
+        regex: RegExp(r'([-+]?\d*\.?\d+)\s*°?\s*([NSEW]?)\s*[,;]\s*([-+]?\d*\.?\d+)\s*°?\s*([NSEW]?)'),
+        parse: (m) {
+          double lat = double.tryParse(m.group(1)!) ?? 0.0;
+          String latDir = (m.group(2) ?? '').toUpperCase();
+          double lng = double.tryParse(m.group(3)!) ?? 0.0;
+          String lngDir = (m.group(4) ?? '').toUpperCase();
+          
+          if (latDir == 'S') lat = -lat;
+          if (lngDir == 'W') lng = -lng;
+          
+          return {'lat': lat, 'lng': lng};
+        }
+      ),
+      // DMS format: 12°34'56"N, 123°45'67"E
+      _CoordinatePattern(
+        regex: RegExp(r'(\d+)°\s*(\d+)\x27?\s*(\d+)"?\s*([NSEW])\s*[,;]\s*(\d+)°\s*(\d+)\x27?\s*(\d+)"?\s*([NSEW])'),
+        parse: (m) {
+          double lat = _dmsToDecimal(
+            int.parse(m.group(1)!),
+            int.parse(m.group(2)!),
+            int.parse(m.group(3)!),
+            m.group(4)!
+          );
+          double lng = _dmsToDecimal(
+            int.parse(m.group(5)!),
+            int.parse(m.group(6)!),
+            int.parse(m.group(7)!),
+            m.group(8)!
+          );
+          return {'lat': lat, 'lng': lng};
+        }
+      ),
+      // Simple number pairs: 0.123, 0.456
+      _CoordinatePattern(
+        regex: RegExp(r'([-+]?\d*\.?\d+)\s*[,;]\s*([-+]?\d*\.?\d+)'),
+        parse: (m) {
+          double lat = double.tryParse(m.group(1)!) ?? 0.0;
+          double lng = double.tryParse(m.group(2)!) ?? 0.0;
+          return {'lat': lat, 'lng': lng};
+        }
+      ),
+    ];
+    
+    for (final pattern in patterns) {
+      final match = pattern.regex.firstMatch(clean);
+      if (match != null) {
+        try {
+          final result = pattern.parse(match);
+          if (result != null) {
+            final lat = result['lat']!;
+            final lng = result['lng']!;
+            // Validate coordinates
+            if (lat.abs() <= 90.0 && lng.abs() <= 180.0 && (lat != 0.0 || lng != 0.0)) {
+              return result;
+            }
+          }
+        } catch (_) {}
+      }
+    }
+    return null;
+  }
+  
+  static double _dmsToDecimal(int degrees, int minutes, int seconds, String direction) {
+    double decimal = degrees + minutes / 60.0 + seconds / 3600.0;
+    if (direction == 'S' || direction == 'W') {
+      decimal = -decimal;
+    }
+    return decimal;
+  }
+}
+
+class _CoordinatePattern {
+  final RegExp regex;
+  final Map<String, double> Function(RegExpMatch) parse;
+  
+  _CoordinatePattern({required this.regex, required this.parse});
+}
+
+// ============================================================================
+// DELIVERY ZONE MANAGER
+// ============================================================================
+class DeliveryZoneManager {
+  static const List<DeliveryZone> DEFAULT_ZONES = [
+    DeliveryZone(
+      id: 'zone_central',
+      name: 'Central',
+      radiusKm: 5.0,
+      baseFee: 5000,
+      pricePerKm: 1000,
+      minOrderAmount: 30000,
+      etaMinutes: 15,
+    ),
+    DeliveryZone(
+      id: 'zone_extended',
+      name: 'Extended',
+      radiusKm: 10.0,
+      baseFee: 10000,
+      pricePerKm: 1500,
+      minOrderAmount: 50000,
+      etaMinutes: 30,
+    ),
+    DeliveryZone(
+      id: 'zone_premium',
+      name: 'Premium',
+      radiusKm: 20.0,
+      baseFee: 20000,
+      pricePerKm: 2000,
+      minOrderAmount: 100000,
+      etaMinutes: 45,
+    ),
+  ];
+
+  static DeliveryZone? getDeliveryZone(
+    double lat, 
+    double lng, 
+    double restaurantLat, 
+    double restaurantLng,
+    {List<DeliveryZone>? zones}
+  ) {
+    final distance = LocationService.calculateDistanceKm(
+      lat, lng, restaurantLat, restaurantLng
+    );
+    
+    final availableZones = zones ?? DEFAULT_ZONES;
+    for (final zone in availableZones) {
+      if (distance <= zone.radiusKm) {
+        return zone.copyWith(actualDistance: distance);
+      }
+    }
+    return null;
+  }
+  
+  static bool isDeliverable(
+    double lat, 
+    double lng, 
+    double restaurantLat, 
+    double restaurantLng,
+    {List<DeliveryZone>? zones}
+  ) {
+    return getDeliveryZone(lat, lng, restaurantLat, restaurantLng, zones: zones) != null;
+  }
+}
+
+class DeliveryZone {
+  final String id;
+  final String name;
+  final double radiusKm;
+  final double baseFee;
+  final double pricePerKm;
+  final double minOrderAmount;
+  final int etaMinutes;
+  final double? actualDistance;
+  
+  const DeliveryZone({
+    required this.id,
+    required this.name,
+    required this.radiusKm,
+    required this.baseFee,
+    required this.pricePerKm,
+    required this.minOrderAmount,
+    required this.etaMinutes,
+    this.actualDistance,
+  });
+  
+  double calculateFee() {
+    if (actualDistance == null) return baseFee;
+    return baseFee + (actualDistance! * pricePerKm);
+  }
+  
+  DeliveryZone copyWith({double? actualDistance}) {
+    return DeliveryZone(
+      id: id,
+      name: name,
+      radiusKm: radiusKm,
+      baseFee: baseFee,
+      pricePerKm: pricePerKm,
+      minOrderAmount: minOrderAmount,
+      etaMinutes: etaMinutes,
+      actualDistance: actualDistance ?? this.actualDistance,
+    );
+  }
+}
+
+// ============================================================================
+// RECENT LOCATIONS SERVICE
+// ============================================================================
+class RecentLocationsService {
+  static final List<Map<String, dynamic>> _locations = [];
+  
+  static Future<void> saveLocation(Map<String, dynamic> location) async {
+    _locations.removeWhere((loc) => 
+      loc['address'] == location['address'] ||
+      (loc['lat'] == location['lat'] && loc['lng'] == location['lng'])
+    );
+    
+    _locations.insert(0, {
+      'address': location['address'] ?? 'Unknown',
+      'lat': location['lat'] ?? 0.0,
+      'lng': location['lng'] ?? 0.0,
+      'timestamp': DateTime.now().toIso8601String(),
+    });
+    
+    if (_locations.length > 20) {
+      _locations.removeRange(20, _locations.length);
+    }
+  }
+  
+  static Future<List<Map<String, dynamic>>> getLocations() async {
+    return List<Map<String, dynamic>>.from(_locations);
+  }
+  
+  static Future<void> clearLocations() async {
+    _locations.clear();
+  }
+}
+
+// ============================================================================
+// LOCATION AUTOCOMPLETE FIELD - IMPROVED
+// ============================================================================
+class LocationAutocompleteField extends StatefulWidget {
+  final TextEditingController controller;
+  final Function(String, Map<String, double>) onLocationSelected;
+  final String? hintText;
+  final List<Map<String, dynamic>>? suggestions;
+  
+  const LocationAutocompleteField({
+    super.key,
+    required this.controller,
+    required this.onLocationSelected,
+    this.hintText = "Search for delivery location...",
+    this.suggestions,
+  });
+
+  @override
+  State<LocationAutocompleteField> createState() => _LocationAutocompleteFieldState();
+}
+
+class _LocationAutocompleteFieldState extends State<LocationAutocompleteField> {
+  final LayerLink _layerLink = LayerLink();
+  OverlayEntry? _overlayEntry;
+  bool _isOverlayVisible = false;
+  List<Map<String, dynamic>> _currentSuggestions = [];
+  Timer? _debounceTimer;
+  
+  // Mock locations - replace with actual API calls
+  final List<Map<String, dynamic>> _mockLocations = [
+    {
+      'name': 'Seyeya Courts',
+      'address': 'Kampala, Uganda',
+      'lat': 0.313,
+      'lng': 32.581,
+      'type': 'Hotel',
+    },
+    {
+      'name': 'Kampala City Center',
+      'address': 'Kampala, Uganda',
+      'lat': 0.315,
+      'lng': 32.582,
+      'type': 'City Center',
+    },
+    {
+      'name': 'Naguru Estate',
+      'address': 'Kampala, Uganda',
+      'lat': 0.340,
+      'lng': 32.590,
+      'type': 'Residential',
+    },
+    {
+      'name': 'Muyenga',
+      'address': 'Kampala, Uganda',
+      'lat': 0.300,
+      'lng': 32.610,
+      'type': 'Residential',
+    },
+    {
+      'name': 'Kisaasi',
+      'address': 'Kampala, Uganda',
+      'lat': 0.360,
+      'lng': 32.600,
+      'type': 'Residential',
+    },
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.addListener(_onSearchChanged);
+    _loadRecentLocations();
+  }
+
+  void _loadRecentLocations() async {
+    final recent = await RecentLocationsService.getLocations();
+    if (mounted) {
+      setState(() {
+        _currentSuggestions = recent.map((loc) => {
+          'name': loc['address'].split(',').first,
+          'address': loc['address'],
+          'lat': loc['lat'],
+          'lng': loc['lng'],
+          'type': 'Recent',
+        }).toList();
+      });
+    }
+  }
+
+  void _onSearchChanged() {
+    _debounceTimer?.cancel();
+    _debounceTimer = Timer(const Duration(milliseconds: 300), () {
+      final query = widget.controller.text;
+      if (query.length > 1) {
+        _searchLocations(query);
+      } else {
+        _hideOverlay();
+        // Show recent locations when query is short
+        if (_currentSuggestions.isNotEmpty && query.isEmpty) {
+          _showOverlay(_currentSuggestions);
+        }
+      }
+    });
+  }
+
+  void _searchLocations(String query) {
+    // Combine mock locations with recent locations
+    final allLocations = [
+      ..._mockLocations,
+      ..._currentSuggestions,
+    ];
+    
+    final results = allLocations.where((loc) {
+      final name = (loc['name'] ?? '').toLowerCase();
+      final address = (loc['address'] ?? '').toLowerCase();
+      final q = query.toLowerCase();
+      return name.contains(q) || address.contains(q);
+    }).toList();
+    
+    // Remove duplicates by address
+    final uniqueResults = <Map<String, dynamic>>[];
+    final seen = <String>{};
+    for (final result in results) {
+      final key = result['address'] ?? result['name'];
+      if (!seen.contains(key)) {
+        seen.add(key);
+        uniqueResults.add(result);
+      }
+    }
+    
+    if (uniqueResults.isNotEmpty) {
+      _showOverlay(uniqueResults);
+    } else {
+      _hideOverlay();
+    }
+  }
+
+  void _showOverlay(List<Map<String, dynamic>> results) {
+    if (_isOverlayVisible) {
+      _overlayEntry?.remove();
+      _overlayEntry = null;
+      _isOverlayVisible = false;
+    }
+    
+    _isOverlayVisible = true;
+    _overlayEntry = _createOverlayEntry(results);
+    Overlay.of(context).insert(_overlayEntry!);
+  }
+
+  OverlayEntry _createOverlayEntry(List<Map<String, dynamic>> results) {
+    final RenderBox renderBox = context.findRenderObject() as RenderBox;
+    final size = renderBox.size;
+    final offset = renderBox.localToGlobal(Offset.zero);
+
+    return OverlayEntry(
+      builder: (context) => Positioned(
+        left: offset.dx + 14,
+        top: offset.dy + size.height + 8,
+        width: size.width - 28,
+        child: Material(
+          elevation: 8,
+          borderRadius: BorderRadius.circular(12),
+          color: DiningTheme.surface,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 250),
+            child: ListView(
+              padding: EdgeInsets.zero,
+              shrinkWrap: true,
+              children: results.take(8).map((location) => ListTile(
+                dense: true,
+                leading: Icon(
+                  location['type'] == 'Recent' ? Icons.history : Icons.location_on,
+                  color: DiningTheme.primaryGold,
+                  size: 18,
+                ),
+                title: Text(
+                  location['name'] ?? location['address'] ?? 'Unknown',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w500,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                subtitle: Text(
+                  location['address'] ?? '',
+                  style: const TextStyle(
+                    color: DiningTheme.textMuted,
+                    fontSize: 11,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                trailing: location['type'] == 'Recent'
+                    ? IconButton(
+                        icon: const Icon(Icons.close, color: Colors.white38, size: 16),
+                        onPressed: () {
+                          _removeRecentLocation(location);
+                        },
+                      )
+                    : null,
+                onTap: () {
+                  widget.controller.text = location['address'] ?? location['name'] ?? '';
+                  widget.onLocationSelected(
+                    location['address'] ?? location['name'] ?? '',
+                    {'lat': location['lat'] ?? 0.0, 'lng': location['lng'] ?? 0.0}
+                  );
+                  _hideOverlay();
+                  
+                  // Save to recent locations
+                  RecentLocationsService.saveLocation({
+                    'address': location['address'] ?? location['name'] ?? '',
+                    'lat': location['lat'] ?? 0.0,
+                    'lng': location['lng'] ?? 0.0,
+                  });
+                },
+              )).toList(),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _removeRecentLocation(Map<String, dynamic> location) async {
+    _loadRecentLocations();
+  }
+
+  void _hideOverlay() {
+    if (_isOverlayVisible) {
+      _overlayEntry?.remove();
+      _overlayEntry = null;
+      _isOverlayVisible = false;
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_onSearchChanged);
+    _debounceTimer?.cancel();
+    _hideOverlay();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return CompositedTransformTarget(
+      link: _layerLink,
+      child: TextField(
+        controller: widget.controller,
+        style: const TextStyle(color: Colors.white, fontSize: 13),
+        decoration: InputDecoration(
+          hintText: widget.hintText,
+          hintStyle: const TextStyle(color: Colors.white38, fontSize: 12),
+          border: InputBorder.none,
+          prefixIcon: const Icon(Icons.search, color: DiningTheme.primaryGold, size: 20),
+          suffixIcon: widget.controller.text.isNotEmpty
+              ? IconButton(
+                  icon: const Icon(Icons.close, color: Colors.white38, size: 18),
+                  onPressed: () {
+                    widget.controller.clear();
+                    _hideOverlay();
+                  },
+                )
+              : null,
+        ),
+        onTap: () {
+          if (widget.controller.text.isEmpty && _currentSuggestions.isNotEmpty) {
+            _showOverlay(_currentSuggestions);
+          }
+        },
+        onChanged: (_) => _onSearchChanged(),
+      ),
+    );
+  }
+}
+
+// ============================================================================
+// DELIVERY TRACKING WIDGET - IMPROVED
+// ============================================================================
+enum DeliveryStatus {
+  preparing,
+  ready,
+  outForDelivery,
+  arrived,
+  delivered;
+  
+  String get displayName {
+    switch (this) {
+      case DeliveryStatus.preparing:
+        return 'Preparing';
+      case DeliveryStatus.ready:
+        return 'Ready';
+      case DeliveryStatus.outForDelivery:
+        return 'Out for Delivery';
+      case DeliveryStatus.arrived:
+        return 'Arrived';
+      case DeliveryStatus.delivered:
+        return 'Delivered';
+    }
+  }
+  
+  IconData get icon {
+    switch (this) {
+      case DeliveryStatus.preparing:
+        return Icons.restaurant;
+      case DeliveryStatus.ready:
+        return Icons.check_circle_outline;
+      case DeliveryStatus.outForDelivery:
+        return Icons.delivery_dining;
+      case DeliveryStatus.arrived:
+        return Icons.location_on;
+      case DeliveryStatus.delivered:
+        return Icons.celebration;
+    }
+  }
+  
+  Color get color {
+    switch (this) {
+      case DeliveryStatus.preparing:
+        return Colors.orange;
+      case DeliveryStatus.ready:
+        return DiningTheme.primaryGold;
+      case DeliveryStatus.outForDelivery:
+        return Colors.blue;
+      case DeliveryStatus.arrived:
+        return DiningTheme.accentEmerald;
+      case DeliveryStatus.delivered:
+        return DiningTheme.accentEmerald;
+    }
+  }
+}
+
+class DeliveryTrackingWidget extends StatefulWidget {
+  final String orderId;
+  final double restaurantLat;
+  final double restaurantLng;
+  final double destinationLat;
+  final double destinationLng;
+  final Function(DeliveryStatus)? onStatusChange;
+  
+  const DeliveryTrackingWidget({
+    super.key,
+    required this.orderId,
+    required this.restaurantLat,
+    required this.restaurantLng,
+    required this.destinationLat,
+    required this.destinationLng,
+    this.onStatusChange,
+  });
+
+  @override
+  State<DeliveryTrackingWidget> createState() => _DeliveryTrackingWidgetState();
+}
+
+class _DeliveryTrackingWidgetState extends State<DeliveryTrackingWidget> with SingleTickerProviderStateMixin {
+  DeliveryStatus _currentStatus = DeliveryStatus.preparing;
+  double _progress = 0.0;
+  Timer? _updateTimer;
+  late AnimationController _pulseController;
+  
+  // Simulated delivery timeline
+  final Map<DeliveryStatus, double> _statusProgress = {
+    DeliveryStatus.preparing: 0.0,
+    DeliveryStatus.ready: 0.2,
+    DeliveryStatus.outForDelivery: 0.5,
+    DeliveryStatus.arrived: 0.8,
+    DeliveryStatus.delivered: 1.0,
+  };
+  
+  @override
+  void initState() {
+    super.initState();
+    _pulseController = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 2),
+    )..repeat(reverse: true);
+    
+    _simulateDeliveryProgress();
+  }
+  
+  void _simulateDeliveryProgress() {
+    final totalSteps = _statusProgress.length;
+    int currentStep = 0;
+    final durationPerStep = const Duration(seconds: 4);
+    
+    _updateTimer = Timer.periodic(durationPerStep, (timer) {
+      setState(() {
+        currentStep++;
+        if (currentStep >= totalSteps) {
+          _currentStatus = DeliveryStatus.delivered;
+          _progress = 1.0;
+          timer.cancel();
+          widget.onStatusChange?.call(_currentStatus);
+        } else {
+          _currentStatus = _statusProgress.keys.toList()[currentStep];
+          _progress = _statusProgress[_currentStatus]!;
+          widget.onStatusChange?.call(_currentStatus);
+        }
+      });
+    });
+  }
+  
+  @override
+  void dispose() {
+    _updateTimer?.cancel();
+    _pulseController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final distance = LocationService.calculateDistanceKm(
+      widget.restaurantLat,
+      widget.restaurantLng,
+      widget.destinationLat,
+      widget.destinationLng,
+    );
+    final eta = LocationService.estimateDeliveryTime(distance);
+    
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: DiningTheme.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: DiningTheme.borderLight),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Header
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    Icons.delivery_dining,
+                    color: DiningTheme.primaryGold,
+                    size: 20,
+                  ),
+                  const SizedBox(width: 8),
+                  const Text(
+                    'Delivery Status',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 14,
+                    ),
+                  ),
+                ],
+              ),
+              _buildStatusChip(_currentStatus),
+            ],
+          ),
+          
+          const SizedBox(height: 12),
+          
+          // Progress bar
+          Stack(
+            children: [
+              Container(
+                height: 6,
+                decoration: BoxDecoration(
+                  color: Colors.white24,
+                  borderRadius: BorderRadius.circular(3),
+                ),
+              ),
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 500),
+                height: 6,
+                width: _progress * MediaQuery.of(context).size.width * 0.8,
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [
+                      DiningTheme.primaryGold,
+                      DiningTheme.accentEmerald,
+                    ],
+                  ),
+                  borderRadius: BorderRadius.circular(3),
+                ),
+              ),
+            ],
+          ),
+          
+          const SizedBox(height: 12),
+          
+          // Milestones
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              _buildMilestone('🍳', 'Preparing', _progress >= 0.1),
+              _buildMilestone('✅', 'Ready', _progress >= 0.2),
+              _buildMilestone('🚗', 'On the way', _progress >= 0.5),
+              _buildMilestone('📍', 'Arrived', _progress >= 0.8),
+              _buildMilestone('🎉', 'Delivered', _progress >= 1.0),
+            ],
+          ),
+          
+          const SizedBox(height: 12),
+          
+          // Status message & details
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: DiningTheme.background,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    AnimatedBuilder(
+                      animation: _pulseController,
+                      builder: (context, child) {
+                        return Icon(
+                          _currentStatus.icon,
+                          color: _currentStatus.color.withOpacity(0.5 + 0.5 * _pulseController.value),
+                          size: 16,
+                        );
+                      },
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        _getStatusMessage(_currentStatus),
+                        style: const TextStyle(
+                          color: DiningTheme.textPrimary,
+                          fontSize: 13,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                if (_currentStatus != DeliveryStatus.delivered) ...[
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      const Icon(Icons.route, color: DiningTheme.textMuted, size: 14),
+                      const SizedBox(width: 4),
+                      Text(
+                        'Distance: ${LocationService.formatDistance(distance)}',
+                        style: const TextStyle(color: DiningTheme.textMuted, fontSize: 12),
+                      ),
+                      const SizedBox(width: 12),
+                      const Icon(Icons.access_time, color: DiningTheme.textMuted, size: 14),
+                      const SizedBox(width: 4),
+                      Text(
+                        'ETA: ${eta.inMinutes} min',
+                        style: const TextStyle(color: DiningTheme.textMuted, fontSize: 12),
+                      ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+  
+  Widget _buildMilestone(String icon, String label, bool isActive) {
+    return Column(
+      children: [
+        AnimatedContainer(
+          duration: const Duration(milliseconds: 300),
+          padding: const EdgeInsets.all(4),
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: isActive ? _currentStatus.color.withOpacity(0.2) : Colors.transparent,
+            border: Border.all(
+              color: isActive ? _currentStatus.color : Colors.white24,
+              width: isActive ? 2 : 1,
+            ),
+          ),
+          child: Opacity(
+            opacity: isActive ? 1.0 : 0.4,
+            child: Text(
+              icon,
+              style: TextStyle(
+                fontSize: isActive ? 20 : 16,
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          label,
+          style: TextStyle(
+            color: isActive ? Colors.white : Colors.white38,
+            fontSize: 9,
+            fontWeight: isActive ? FontWeight.bold : FontWeight.normal,
+          ),
+        ),
+      ],
+    );
+  }
+  
+  Widget _buildStatusChip(DeliveryStatus status) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        color: status.color.withOpacity(0.15),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: status.color.withOpacity(0.4)),
+      ),
+      child: Text(
+        status.displayName,
+        style: TextStyle(
+          color: status.color,
+          fontSize: 11,
+          fontWeight: FontWeight.bold,
+        ),
+      ),
+    );
+  }
+  
+  String _getStatusMessage(DeliveryStatus status) {
+    switch (status) {
+      case DeliveryStatus.preparing:
+        return 'Our kitchen is preparing your delicious meal...';
+      case DeliveryStatus.ready:
+        return 'Your order is ready and packaged for delivery!';
+      case DeliveryStatus.outForDelivery:
+        return 'Your order is on the way! Estimated arrival in ${LocationService.estimateDeliveryTime(
+          LocationService.calculateDistanceKm(
+            widget.restaurantLat,
+            widget.restaurantLng,
+            widget.destinationLat,
+            widget.destinationLng,
+          )
+        ).inMinutes} minutes.';
+      case DeliveryStatus.arrived:
+        return 'Your order has arrived at the destination!';
+      case DeliveryStatus.delivered:
+        return '🎉 Your order has been delivered! Enjoy your meal!';
+    }
+  }
+}
+
+// ============================================================================
+// DATA MODELS
+// ============================================================================
 class PromotionalPackage {
   final String id;
   final String title;
@@ -40,8 +990,10 @@ const List<PromotionalPackage> _promotionalPackages = [
     subtitle: "5-Course Gourmet Candlelight Experience",
     tag: "VALENTINE'S SPECIAL",
     priceText: "\$180 / Couple",
-    description: "Includes champagne toast, imported oysters, wagyu steak, live violin performance, and chocolate fondue dessert.",
-    imageUrl: "https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?auto=format&fit=crop&w=800&q=80",
+    description:
+        "Includes champagne toast, imported oysters, wagyu steak, live violin performance, and chocolate fondue dessert.",
+    imageUrl:
+        "https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?auto=format&fit=crop&w=800&q=80",
     highlights: ["5-Course Dinner", "Champagne Bottle", "Live Music", "Private Cabana"],
   ),
   PromotionalPackage(
@@ -50,8 +1002,10 @@ const List<PromotionalPackage> _promotionalPackages = [
     subtitle: "Festive Buffet & Premium Wine Pairing",
     tag: "FESTIVE PROMO",
     priceText: "\$120 / Person",
-    description: "Traditional roasted turkey with trimmings, fresh lobster bar, artisan cheeses, christmas pudding & free-flow house wines.",
-    imageUrl: "https://images.unsplash.com/photo-1544025162-d76694265947?auto=format&fit=crop&w=800&q=80",
+    description:
+        "Traditional roasted turkey with trimmings, fresh lobster bar, artisan cheeses, christmas pudding & free-flow house wines.",
+    imageUrl:
+        "https://images.unsplash.com/photo-1544025162-d76694265947?auto=format&fit=crop&w=800&q=80",
     highlights: ["Roasted Turkey", "Seafood Bar", "Wine Pairing", "Festive Choir"],
   ),
   PromotionalPackage(
@@ -60,8 +1014,10 @@ const List<PromotionalPackage> _promotionalPackages = [
     subtitle: "Oceanfront Rooftop Party & Dinner",
     tag: "NEW YEAR SPECIAL",
     priceText: "\$220 / Person",
-    description: "Multi-station gourmet dining, fireworks view over the ocean, live DJ performance, and complimentary midnight champagne.",
-    imageUrl: "https://images.unsplash.com/photo-1555396273-367ea4eb4db5?auto=format&fit=crop&w=800&q=80",
+    description:
+        "Multi-station gourmet dining, fireworks view over the ocean, live DJ performance, and complimentary midnight champagne.",
+    imageUrl:
+        "https://images.unsplash.com/photo-1555396273-367ea4eb4db5?auto=format&fit=crop&w=800&q=80",
     highlights: ["Ocean View Fireworks", "Live DJ Set", "Midnight Toast", "Seafood Buffet"],
   ),
   PromotionalPackage(
@@ -70,22 +1026,13 @@ const List<PromotionalPackage> _promotionalPackages = [
     subtitle: "Romantic Beachfront Barbecue Grill",
     tag: "WEEKEND EXCLUSIVE",
     priceText: "\$95 / Person",
-    description: "Savor grilled jumbo prawns, tender lamb chops, and unlimited craft cocktails right on the beach at sunset.",
-    imageUrl: "https://images.unsplash.com/photo-1550966871-3ed3cdb5ed0c?auto=format&fit=crop&w=800&q=80",
+    description:
+        "Savor grilled jumbo prawns, tender lamb chops, and unlimited craft cocktails right on the beach at sunset.",
+    imageUrl:
+        "https://images.unsplash.com/photo-1550966871-3ed3cdb5ed0c?auto=format&fit=crop&w=800&q=80",
     highlights: ["Beach Barbecue", "Craft Cocktails", "Sunset Views", "Live Acoustic"],
   ),
 ];
-
-// ==========================================
-// 1. RESTAURANT MENU SCREEN
-// ==========================================
-class RestaurantMenuScreen extends StatefulWidget {
-
-  const RestaurantMenuScreen({super.key});
-
-  @override
-  State<RestaurantMenuScreen> createState() => _RestaurantMenuScreenState();
-}
 
 enum DietaryPreference { all, vegetarian, vegan, glutenFree, keto, spicy }
 
@@ -106,7 +1053,18 @@ class _DebouncedSearch {
   }
 }
 
-class _RestaurantMenuScreenState extends State<RestaurantMenuScreen> with AutomaticKeepAliveClientMixin {
+// ============================================================================
+// 1. RESTAURANT MENU SCREEN
+// ============================================================================
+class RestaurantMenuScreen extends StatefulWidget {
+  const RestaurantMenuScreen({super.key});
+
+  @override
+  State<RestaurantMenuScreen> createState() => _RestaurantMenuScreenState();
+}
+
+class _RestaurantMenuScreenState extends State<RestaurantMenuScreen>
+    with AutomaticKeepAliveClientMixin {
   @override
   bool get wantKeepAlive => true;
 
@@ -115,26 +1073,14 @@ class _RestaurantMenuScreenState extends State<RestaurantMenuScreen> with Automa
   bool _showFilters = false;
   bool _onlyVegetarian = false;
   bool _onlySpicy = false;
-  DietaryPreference? _selectedDietaryPref;
-  DietaryPreference get selectedDietaryPref => _selectedDietaryPref ??= DietaryPreference.all;
-  RangeValues? _priceRangeValues;
-  RangeValues get priceRangeValues => _priceRangeValues ??= const RangeValues(0, 100000);
-  List<FoodItem>? _recentlyViewedItems;
-  List<FoodItem> get recentlyViewedItems => _recentlyViewedItems ??= [];
+  DietaryPreference _selectedDietaryPref = DietaryPreference.all;
+  RangeValues _priceRangeValues = const RangeValues(0, 1000000);
+  final List<FoodItem> _recentlyViewedItems = [];
+
   final TextEditingController _searchController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
-  final FocusNode _searchFocusNode = FocusNode();
   late final _DebouncedSearch _searchDebouncer;
-  double _scrollOffset = 0.0;
   Timer? _pollingTimer;
-
-  bool _isGridView = true;
-
-  void _onPriceRangeChanged(RangeValues values) {
-    setState(() {
-      _priceRangeValues = values;
-    });
-  }
 
   @override
   void initState() {
@@ -148,24 +1094,17 @@ class _RestaurantMenuScreenState extends State<RestaurantMenuScreen> with Automa
         }
       },
     );
-    _scrollController.addListener(() {
-      if (mounted) {
-        setState(() {
-          _scrollOffset = _scrollController.offset;
-        });
-      }
-    });
+
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       final state = AppStateProvider.of(context);
       await state.fetchMenu();
-      if (state.categories.isNotEmpty) {
+      if (state.categories.isNotEmpty && mounted) {
         setState(() {
           _selectedCategory = state.categories.first;
         });
       }
     });
 
-    // Poll the backend every 5 seconds for database changes
     _pollingTimer = Timer.periodic(const Duration(seconds: 5), (timer) {
       if (mounted) {
         AppStateProvider.of(context).fetchMenu(showLoadingSpinner: false);
@@ -177,3164 +1116,20 @@ class _RestaurantMenuScreenState extends State<RestaurantMenuScreen> with Automa
   void dispose() {
     _pollingTimer?.cancel();
     _searchDebouncer.dispose();
-    _searchFocusNode.dispose();
     _searchController.dispose();
     _scrollController.dispose();
     super.dispose();
   }
 
-  @override
-  Widget build(BuildContext context) {
-    super.build(context);
-    final state = AppStateProvider.of(context);
-
-    if (_selectedCategory == null && state.categories.isNotEmpty) {
-      _selectedCategory = state.categories.first;
-    }
-
-    // Filtering items
-    final filteredMenu = state.menu.where((item) {
-      final matchesCategory = _selectedCategory == null || item.categoryId == _selectedCategory!.id;
-      final matchesSearch = item.name.toLowerCase().contains(_searchQuery.toLowerCase()) ||
-                            item.description.toLowerCase().contains(_searchQuery.toLowerCase());
-      final matchesVegetarian = !_onlyVegetarian || item.isVegetarian;
-      final matchesSpicy = !_onlySpicy || item.isSpicy;
-      final matchesPrice = item.price >= priceRangeValues.start && item.price <= priceRangeValues.end;
-      bool matchesDietary = true;
-      if (selectedDietaryPref == DietaryPreference.vegetarian) matchesDietary = item.isVegetarian;
-      if (selectedDietaryPref == DietaryPreference.vegan) matchesDietary = item.isVegetarian;
-      if (selectedDietaryPref == DietaryPreference.spicy) matchesDietary = item.isSpicy;
-
-      return matchesCategory && matchesSearch && matchesVegetarian && matchesSpicy && matchesPrice && matchesDietary;
-    }).toList();
-
-    final recommendedItems = filteredMenu.isNotEmpty
-        ? filteredMenu.take(5).toList()
-        : state.menu.take(5).toList();
-
-    return Semantics(
-      label: 'Restaurant Menu',
-      child: Scaffold(
-        backgroundColor: const Color(0xFFF8FAFC),
-        body: SafeArea(
-          bottom: false,
-          child: Stack(
-            children: [
-              RefreshIndicator(
-                color: const Color(0xFF10B981),
-                backgroundColor: Colors.white,
-                onRefresh: () async {
-                  await state.fetchMenu(showLoadingSpinner: false);
-                  if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text('Menu refreshed!'),
-                        duration: Duration(seconds: 1),
-                        backgroundColor: Color(0xFF10B981),
-                      ),
-                    );
-                  }
-                },
-                child: CustomScrollView(
-                  controller: _scrollController,
-                  physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
-                  slivers: [
-                    // ===== 1. MODERN HEADER =====
-                    SliverToBoxAdapter(
-                      child: _buildModernHeader(context, state),
-                    ),
-
-                    // ===== 2. SEARCH BAR =====
-                    SliverToBoxAdapter(
-                      child: _buildModernSearchBar(),
-                    ),
-
-                    // ===== 3. HORIZONTAL RECOMMENDED PROMOTIONAL PACKAGES (UNAFFECTED BY MENU CATEGORIES) =====
-                    if (!state.isLoadingMenu && _searchQuery.isEmpty)
-                      SliverToBoxAdapter(
-                        child: _buildModernRecommendedDishSection(state),
-                      ),
-
-
-
-                    // ===== 4. EXPANDABLE FILTER PANEL (IF OPEN) =====
-                    if (_showFilters)
-                      SliverToBoxAdapter(
-                        child: _buildEnhancedFilterPanel(),
-                      ),
-
-                    // ===== 5. CATEGORY MENU CHIPS =====
-                    SliverToBoxAdapter(
-                      child: _buildModernCategorySection(state),
-                    ),
-
-                    // ===== 6. LOADING SHIMMER =====
-                    if (state.isLoadingMenu)
-                      SliverToBoxAdapter(
-                        child: _buildMenuShimmer(),
-                      ),
-
-                    // ===== 7. SECTION TITLE =====
-                    if (!state.isLoadingMenu)
-                      SliverToBoxAdapter(
-                        child: Padding(
-                          padding: const EdgeInsets.fromLTRB(24, 8, 24, 14),
-                          child: Row(
-                            children: const [
-                              Icon(Icons.restaurant_menu_rounded, size: 22, color: Color(0xFF10B981)),
-                              SizedBox(width: 8),
-                              Text(
-                                "Gourmet Menu Items",
-                                style: TextStyle(
-                                  fontSize: 20,
-                                  fontWeight: FontWeight.bold,
-                                  color: Color(0xFF1F2937),
-                                  letterSpacing: -0.5,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-
-                    // ===== 8. EMPTY STATE OR LIST VIEW ONLY (NO GRID TOGGLE) =====
-                    if (filteredMenu.isEmpty && !state.isLoadingMenu)
-                      SliverToBoxAdapter(
-                        child: _buildEmptyState("No gourmet dishes found.", "🍽️", state),
-                      )
-                    else
-                      _buildModernListView(filteredMenu, state),
-                  ],
-
-                ),
-              ),
-
-              // FLOATING CART BAR
-              if (state.cartCount > 0)
-                Positioned(
-                  bottom: 110,
-                  left: 16,
-                  right: 16,
-                  child: _buildEnhancedCartBar(state),
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-
-  Widget _buildModernHeader(BuildContext context, AppState state) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(24, 16, 24, 12),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: const [
-              Text(
-                "SEYEYA DINING",
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.bold,
-                  color: Color(0xFF10B981),
-                  letterSpacing: 1.2,
-                ),
-              ),
-              SizedBox(height: 2),
-              Text(
-                "Fine Dining & Cuisine",
-                style: TextStyle(
-                  fontSize: 22,
-                  fontWeight: FontWeight.w800,
-                  color: Color(0xFF0F172A),
-                  letterSpacing: -0.5,
-                ),
-              ),
-            ],
-          ),
-          Row(
-            children: [
-              // Notification Bell Icon
-              GestureDetector(
-                onTap: () {
-                  HapticFeedback.lightImpact();
-                  _showNotificationsSheet(context);
-                },
-                child: Container(
-                  width: 42,
-                  height: 42,
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: const Color(0xFFE2E8F0)),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withOpacity(0.04),
-                        blurRadius: 10,
-                        offset: const Offset(0, 4),
-                      ),
-                    ],
-                  ),
-                  child: Stack(
-                    alignment: Alignment.center,
-                    children: [
-                      const Icon(
-                        Icons.notifications_none_rounded,
-                        color: Color(0xFF0F172A),
-                        size: 20,
-                      ),
-                      Positioned(
-                        top: 10,
-                        right: 10,
-                        child: Container(
-                          width: 7,
-                          height: 7,
-                          decoration: const BoxDecoration(
-                            color: Color(0xFFEF4444),
-                            shape: BoxShape.circle,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              // Cart Button
-              GestureDetector(
-                onTap: () {
-                  HapticFeedback.lightImpact();
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(builder: (context) => const FoodCartScreen()),
-                  );
-                },
-                child: Container(
-                  width: 42,
-                  height: 42,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF0F172A),
-                    borderRadius: BorderRadius.circular(14),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withOpacity(0.12),
-                        blurRadius: 10,
-                        offset: const Offset(0, 4),
-                      ),
-                    ],
-                  ),
-                  child: Stack(
-                    alignment: Alignment.center,
-                    children: [
-                      const Icon(
-                        Icons.shopping_bag_outlined,
-                        color: Colors.white,
-                        size: 20,
-                      ),
-                      if (state.cartCount > 0)
-                        Positioned(
-                          top: 6,
-                          right: 6,
-                          child: Container(
-                            padding: const EdgeInsets.all(4),
-                            decoration: const BoxDecoration(
-                              color: Color(0xFF10B981),
-                              shape: BoxShape.circle,
-                            ),
-                            child: Text(
-                              '${state.cartCount}',
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 9,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildModernSearchBar() {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
-      child: Row(
-        children: [
-          // Search Field
-          Expanded(
-            child: Container(
-              height: 48,
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: const Color(0xFFE2E8F0)),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withOpacity(0.03),
-                    blurRadius: 10,
-                    offset: const Offset(0, 2),
-                  ),
-                ],
-              ),
-              padding: const EdgeInsets.symmetric(horizontal: 14),
-              child: Row(
-                children: [
-                  const Icon(Icons.search_rounded, color: Color(0xFF94A3B8), size: 20),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: TextField(
-                      controller: _searchController,
-                      onChanged: (val) => _searchDebouncer(val),
-                      style: const TextStyle(color: Color(0xFF0F172A), fontSize: 14),
-                      decoration: const InputDecoration(
-                        hintText: "Search gourmet dishes, drinks...",
-                        hintStyle: TextStyle(color: Color(0xFF94A3B8), fontSize: 13),
-                        border: InputBorder.none,
-                        isDense: true,
-                      ),
-                    ),
-                  ),
-                  if (_searchController.text.isNotEmpty)
-                    GestureDetector(
-                      onTap: () {
-                        _searchController.clear();
-                        setState(() => _searchQuery = "");
-                      },
-                      child: const Icon(Icons.close_rounded, color: Color(0xFF94A3B8), size: 18),
-                    ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(width: 10),
-          // Filter Button
-          GestureDetector(
-            onTap: () => setState(() => _showFilters = !_showFilters),
-            child: Container(
-              width: 48,
-              height: 48,
-              decoration: BoxDecoration(
-                color: _showFilters ? const Color(0xFF10B981) : Colors.white,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(
-                  color: _showFilters ? const Color(0xFF10B981) : const Color(0xFFE2E8F0),
-                ),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withOpacity(0.03),
-                    blurRadius: 10,
-                    offset: const Offset(0, 2),
-                  ),
-                ],
-              ),
-              child: Icon(
-                Icons.tune_rounded,
-                color: _showFilters ? Colors.white : const Color(0xFF0F172A),
-                size: 20,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildModernCategorySection(AppState state) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        physics: const BouncingScrollPhysics(),
-        child: Row(
-          children: [
-            // "All" Category Pill
-            Padding(
-              padding: const EdgeInsets.only(right: 8),
-              child: GestureDetector(
-                onTap: () => setState(() => _selectedCategory = null),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: _selectedCategory == null ? const Color(0xFF0F172A) : Colors.white,
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(
-                      color: _selectedCategory == null ? const Color(0xFF0F172A) : const Color(0xFFE2E8F0),
-                    ),
-                  ),
-                  child: Text(
-                    "All Menu",
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: _selectedCategory == null ? FontWeight.bold : FontWeight.w500,
-                      color: _selectedCategory == null ? Colors.white : const Color(0xFF64748B),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            ...state.categories.map((cat) {
-              final isSelected = _selectedCategory?.id == cat.id;
-              return Padding(
-                padding: const EdgeInsets.only(right: 8),
-                child: GestureDetector(
-                  onTap: () => setState(() => _selectedCategory = cat),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                    decoration: BoxDecoration(
-                      color: isSelected ? const Color(0xFF0F172A) : Colors.white,
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(
-                        color: isSelected ? const Color(0xFF0F172A) : const Color(0xFFE2E8F0),
-                      ),
-                    ),
-                    child: Text(
-                      cat.name,
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
-                        color: isSelected ? Colors.white : const Color(0xFF64748B),
-                      ),
-                    ),
-                  ),
-                ),
-              );
-            }).toList(),
-          ],
-        ),
-      ),
-    );
-  }
-
-
-  Widget _buildViewToggleButton(IconData icon, bool isGrid) {
-    return GestureDetector(
-      onTap: () => setState(() => _isGridView = isGrid),
-      child: Container(
-        padding: const EdgeInsets.all(8),
-        decoration: BoxDecoration(
-          color: _isGridView == isGrid ? const Color(0xFF0F172A) : Colors.transparent,
-          borderRadius: BorderRadius.circular(10),
-        ),
-        child: Icon(
-          icon,
-          color: _isGridView == isGrid ? Colors.white : const Color(0xFF94A3B8),
-          size: 18,
-        ),
-      ),
-    );
-  }
-
-  Widget _buildModernRecommendedDishSection(AppState state) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 24),
-            child: Row(
-              children: const [
-                Icon(Icons.auto_awesome_rounded, size: 20, color: Color(0xFF10B981)),
-                SizedBox(width: 8),
-                Text(
-                  "Recommended Packages",
-                  style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                    color: Color(0xFF1F2937),
-                    letterSpacing: -0.5,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 12),
-          SizedBox(
-            height: 250,
-            child: ListView.builder(
-              padding: const EdgeInsets.symmetric(horizontal: 20),
-              scrollDirection: Axis.horizontal,
-              physics: const BouncingScrollPhysics(),
-              itemCount: _promotionalPackages.length,
-              itemBuilder: (context, index) {
-                final promo = _promotionalPackages[index];
-                return Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 6),
-                  child: _buildModernPackageCard(promo, state),
-                );
-              },
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildModernPackageCard(PromotionalPackage package, AppState state) {
-    return GestureDetector(
-      onTap: () {
-        HapticFeedback.lightImpact();
-        _showPackageDetailModal(context, package, state);
-      },
-      child: Container(
-        width: 260,
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(20),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withOpacity(0.04),
-              blurRadius: 12,
-              offset: const Offset(0, 4),
-            ),
-          ],
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Stack(
-              children: [
-                ClipRRect(
-                  borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
-                  child: Image.network(
-                    package.imageUrl,
-                    height: 130,
-                    width: 260,
-                    fit: BoxFit.cover,
-                    errorBuilder: (context, error, stackTrace) => Container(
-                      height: 130,
-                      width: 260,
-                      color: const Color(0xFFE5E7EB),
-                      child: const Icon(Icons.restaurant, color: Colors.grey, size: 36),
-                    ),
-                  ),
-                ),
-                Positioned(
-                  top: 10,
-                  left: 10,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF10B981),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(Icons.auto_awesome, color: Colors.white, size: 12),
-                        const SizedBox(width: 4),
-                        Text(
-                          package.tag,
-                          style: const TextStyle(
-                            fontSize: 9,
-                            fontWeight: FontWeight.bold,
-                            color: Colors.white,
-                            letterSpacing: 0.5,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            Padding(
-              padding: const EdgeInsets.all(12.0),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    package.title,
-                    style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.bold,
-                      color: Color(0xFF1F2937),
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    package.subtitle,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: Color(0xFF6B7280), fontSize: 11),
-                  ),
-                  const SizedBox(height: 8),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        package.priceText,
-                        style: const TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.bold,
-                          color: Color(0xFF10B981),
-                        ),
-                      ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF0F172A),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: const Text(
-                          "View Offer",
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 10,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  void _showPackageDetailModal(BuildContext context, PromotionalPackage package, AppState state) {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (context) => Container(
-        padding: const EdgeInsets.all(24),
-        decoration: const BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Center(
-              child: Container(
-                width: 40,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: Colors.grey[300],
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-            ),
-            const SizedBox(height: 16),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(16),
-              child: Image.network(
-                package.imageUrl,
-                height: 180,
-                width: double.infinity,
-                fit: BoxFit.cover,
-              ),
-            ),
-            const SizedBox(height: 16),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-              decoration: BoxDecoration(
-                color: const Color(0xFF10B981).withOpacity(0.12),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Text(
-                package.tag,
-                style: const TextStyle(
-                  color: Color(0xFF10B981),
-                  fontSize: 11,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-            ),
-            const SizedBox(height: 8),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Expanded(
-                  child: Text(
-                    package.title,
-                    style: const TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.bold,
-                      color: Color(0xFF0F172A),
-                    ),
-                  ),
-                ),
-                Text(
-                  package.priceText,
-                  style: const TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.bold,
-                    color: Color(0xFF10B981),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 4),
-            Text(
-              package.subtitle,
-              style: const TextStyle(
-                fontSize: 13,
-                color: Color(0xFF64748B),
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-            const SizedBox(height: 12),
-            Text(
-              package.description,
-              style: const TextStyle(
-                fontSize: 13,
-                color: Color(0xFF334155),
-                height: 1.4,
-              ),
-            ),
-            const SizedBox(height: 16),
-            const Text(
-              "Package Highlights:",
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.bold,
-                color: Color(0xFF0F172A),
-              ),
-            ),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: package.highlights.map((h) => Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFF1F5F9),
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(Icons.check_circle_rounded, size: 14, color: Color(0xFF10B981)),
-                    const SizedBox(width: 4),
-                    Text(
-                      h,
-                      style: const TextStyle(fontSize: 12, color: Color(0xFF334155), fontWeight: FontWeight.w500),
-                    ),
-                  ],
-                ),
-              )).toList(),
-            ),
-            const SizedBox(height: 24),
-            SizedBox(
-              width: double.infinity,
-              height: 50,
-              child: ElevatedButton(
-                onPressed: () {
-                  Navigator.pop(context);
-                  HapticFeedback.mediumImpact();
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text('Reservation request sent for ${package.title}!'),
-                      backgroundColor: const Color(0xFF10B981),
-                      behavior: SnackBarBehavior.floating,
-                    ),
-                  );
-                },
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF0F172A),
-                  foregroundColor: Colors.white,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                ),
-                child: const Text(
-                  "RESERVE THIS PACKAGE",
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.bold,
-                    letterSpacing: 0.5,
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-
-
-  Widget _buildModernFeaturedFoodCard(FoodItem item, AppState state) {
-    return GestureDetector(
-      onTap: () {
-        HapticFeedback.lightImpact();
-        _trackRecentlyViewed(item);
-        Navigator.push(
-          context,
-          MaterialPageRoute(builder: (context) => FoodDetailScreen(foodItem: item)),
-        );
-      },
-      child: Container(
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(20),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withOpacity(0.04),
-              blurRadius: 20,
-              offset: const Offset(0, 8),
-              spreadRadius: -4,
-            ),
-          ],
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Stack(
-              children: [
-                ClipRRect(
-                  borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
-                  child: Image.network(
-                    item.imageUrl.isNotEmpty
-                        ? item.imageUrl
-                        : "https://images.unsplash.com/photo-1544025162-d76694265947?auto=format&fit=crop&w=800&q=80",
-                    height: 200,
-                    width: double.infinity,
-                    fit: BoxFit.cover,
-                    errorBuilder: (context, error, stackTrace) => Container(
-                      height: 200,
-                      color: const Color(0xFFE5E7EB),
-                      child: const Icon(Icons.restaurant, color: Colors.grey, size: 40),
-                    ),
-                  ),
-                ),
-                Positioned(
-                  top: 12,
-                  left: 12,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF10B981),
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: const [
-                        Icon(Icons.star_rounded, color: Colors.white, size: 12),
-                        SizedBox(width: 4),
-                        Text(
-                          "Chef's Choice",
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.bold,
-                            color: Colors.white,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                Positioned(
-                  bottom: 12,
-                  left: 12,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: Colors.black.withOpacity(0.65),
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(Icons.star_rounded, color: Color(0xFFF59E0B), size: 14),
-                        const SizedBox(width: 4),
-                        Text(
-                          item.rating.toStringAsFixed(1),
-                          style: const TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.bold,
-                            color: Colors.white,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            Padding(
-              padding: const EdgeInsets.all(16.0),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Expanded(
-                        child: Text(
-                          item.name,
-                          style: const TextStyle(
-                            fontSize: 18,
-                            fontWeight: FontWeight.bold,
-                            color: Color(0xFF1F2937),
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      Text(
-                        state.formatPrice(item.price),
-                        style: const TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.bold,
-                          color: Color(0xFF10B981),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    item.description,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: Color(0xFF6B7280), fontSize: 13, height: 1.3),
-                  ),
-                  const SizedBox(height: 12),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Row(
-                        children: [
-                          if (item.isVegetarian) ...[
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFDCFCE7),
-                                borderRadius: BorderRadius.circular(6),
-                              ),
-                              child: const Text(
-                                "Vegetarian",
-                                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF166534)),
-                              ),
-                            ),
-                            const SizedBox(width: 6),
-                          ],
-                          if (item.isSpicy) ...[
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFFEE2E2),
-                                borderRadius: BorderRadius.circular(6),
-                              ),
-                              child: const Text(
-                                "Spicy",
-                                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF991B1B)),
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                      ElevatedButton.icon(
-                        onPressed: () {
-                          HapticFeedback.mediumImpact();
-                          state.addToCart(item);
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text('Added ${item.name} to cart!'),
-                              backgroundColor: const Color(0xFF10B981),
-                              duration: const Duration(seconds: 1),
-                            ),
-                          );
-                        },
-                        icon: const Icon(Icons.add_shopping_cart_rounded, size: 14, color: Colors.white),
-                        label: const Text(
-                          "Add to Cart",
-                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.white),
-                        ),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF10B981),
-                          elevation: 0,
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildModernGridView(List<FoodItem> items, AppState state) {
-    return SliverPadding(
-      padding: const EdgeInsets.fromLTRB(24, 8, 24, 100),
-      sliver: SliverGrid(
-        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: 2,
-          mainAxisSpacing: 16,
-          crossAxisSpacing: 16,
-          childAspectRatio: 0.64,
-        ),
-        delegate: SliverChildBuilderDelegate(
-          (context, index) {
-            final item = items[index];
-            return _buildModernGridCard(item, state);
-          },
-          childCount: items.length,
-        ),
-      ),
-    );
-  }
-
-  Widget _buildModernGridCard(FoodItem item, AppState state) {
-    return GestureDetector(
-      onTap: () {
-        HapticFeedback.lightImpact();
-        _trackRecentlyViewed(item);
-        Navigator.push(
-          context,
-          MaterialPageRoute(builder: (context) => FoodDetailScreen(foodItem: item)),
-        );
-      },
-      child: Container(
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(16),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withOpacity(0.04),
-              blurRadius: 10,
-              offset: const Offset(0, 4),
-            ),
-          ],
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ClipRRect(
-              borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
-              child: Stack(
-                children: [
-                  Image.network(
-                    item.imageUrl.isNotEmpty
-                        ? item.imageUrl
-                        : "https://images.unsplash.com/photo-1544025162-d76694265947?auto=format&fit=crop&w=600&q=80",
-                    height: 115,
-                    width: double.infinity,
-                    fit: BoxFit.cover,
-                    errorBuilder: (context, error, stackTrace) => Container(
-                      height: 115,
-                      color: const Color(0xFFE5E7EB),
-                      child: const Icon(Icons.restaurant, color: Colors.grey, size: 32),
-                    ),
-                  ),
-                  if (item.isVegetarian || item.isSpicy)
-                    Positioned(
-                      top: 8,
-                      left: 8,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: Colors.black.withOpacity(0.6),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Text(
-                          item.isVegetarian ? "Veg" : "Spicy",
-                          style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.all(10.0),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    item.name,
-                    style: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.bold,
-                      color: Color(0xFF1F2937),
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    item.description,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: Color(0xFF6B7280), fontSize: 10, height: 1.2),
-                  ),
-                  const SizedBox(height: 8),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      Expanded(
-                        child: Text(
-                          state.formatPrice(item.price),
-                          style: const TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.bold,
-                            color: Color(0xFF10B981),
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      GestureDetector(
-                        onTap: () {
-                          HapticFeedback.mediumImpact();
-                          state.addToCart(item);
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text('Added ${item.name} to cart!'),
-                              backgroundColor: const Color(0xFF10B981),
-                              duration: const Duration(seconds: 1),
-                            ),
-                          );
-                        },
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF10B981),
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          child: const Text(
-                            "+ Add",
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontSize: 10,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildModernListView(List<FoodItem> items, AppState state) {
-    return SliverPadding(
-      padding: const EdgeInsets.only(bottom: 160),
-      sliver: SliverList(
-        delegate: SliverChildBuilderDelegate(
-          (context, index) {
-            final item = items[index];
-            return Padding(
-              padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
-              child: _buildModernListCard(item, state),
-            );
-          },
-          childCount: items.length,
-        ),
-      ),
-    );
-  }
-
-
-  Widget _buildModernListCard(FoodItem item, AppState state) {
-    return GestureDetector(
-      onTap: () {
-        HapticFeedback.lightImpact();
-        _trackRecentlyViewed(item);
-        Navigator.push(
-          context,
-          MaterialPageRoute(builder: (context) => FoodDetailScreen(foodItem: item)),
-        );
-      },
-      child: Container(
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(16),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withOpacity(0.04),
-              blurRadius: 10,
-              offset: const Offset(0, 4),
-            ),
-          ],
-        ),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            ClipRRect(
-              borderRadius: const BorderRadius.horizontal(left: Radius.circular(16)),
-              child: Image.network(
-                item.imageUrl.isNotEmpty
-                    ? item.imageUrl
-                    : "https://images.unsplash.com/photo-1544025162-d76694265947?auto=format&fit=crop&w=600&q=80",
-                height: 120,
-                width: 120,
-                fit: BoxFit.cover,
-                errorBuilder: (context, error, stackTrace) => Container(
-                  height: 120,
-                  width: 120,
-                  color: const Color(0xFFE5E7EB),
-                  child: const Icon(Icons.restaurant, color: Colors.grey, size: 32),
-                ),
-              ),
-            ),
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.all(12.0),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Expanded(
-                          child: Text(
-                            item.name,
-                            style: const TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.bold,
-                              color: Color(0xFF1F2937),
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        Text(
-                          state.formatPrice(item.price),
-                          style: const TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.bold,
-                            color: Color(0xFF10B981),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      item.description,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: Color(0xFF6B7280), fontSize: 12, height: 1.2),
-                    ),
-                    const SizedBox(height: 10),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Row(
-                          children: [
-                            if (item.isVegetarian)
-                              const Padding(
-                                padding: EdgeInsets.only(right: 6),
-                                child: Text("🌱 Veg", style: TextStyle(fontSize: 11, color: Color(0xFF166534))),
-                              ),
-                            if (item.isSpicy)
-                              const Text("🌶️ Spicy", style: TextStyle(fontSize: 11, color: Color(0xFF991B1B))),
-                          ],
-                        ),
-                        GestureDetector(
-                          onTap: () {
-                            HapticFeedback.mediumImpact();
-                            state.addToCart(item);
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text('Added ${item.name} to cart!'),
-                                backgroundColor: const Color(0xFF10B981),
-                                duration: const Duration(seconds: 1),
-                              ),
-                            );
-                          },
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF10B981),
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: const Text(
-                              "+ Add",
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontSize: 11,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  void _showNotificationsSheet(BuildContext context) {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (context) => DraggableScrollableSheet(
-        initialChildSize: 0.65,
-        maxChildSize: 0.85,
-        minChildSize: 0.4,
-        builder: (context, scrollController) => Container(
-          decoration: const BoxDecoration(
-            color: Color(0xFF0F172A),
-            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-          ),
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: const [
-              Center(
-                child: SizedBox(
-                  width: 40,
-                  height: 4,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: Colors.white24,
-                      borderRadius: BorderRadius.all(Radius.circular(2)),
-                    ),
-                  ),
-                ),
-              ),
-              SizedBox(height: 16),
-              Text(
-                "Notifications",
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.white),
-              ),
-              SizedBox(height: 12),
-              ListTile(
-                leading: Icon(Icons.restaurant_menu, color: Color(0xFF10B981)),
-                title: Text("Chef's Special Ready!", style: TextStyle(color: Colors.white, fontSize: 14)),
-                subtitle: Text("Your order is prepared and ready.", style: TextStyle(color: Colors.white60, fontSize: 12)),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildImmersiveHero(BuildContext context, AppState state) {
-
-    final topInset = MediaQuery.of(context).padding.top;
-
-    return SizedBox(
-      height: 380,
-      width: double.infinity,
-      child: Stack(
-        children: [
-          // 1. Background Image with Parallax Scale
-          AnimatedBuilder(
-            animation: _scrollController,
-            builder: (context, child) {
-              return Transform.scale(
-                scale: 1 + (_scrollOffset / 1000).clamp(0.0, 0.3),
-                child: child,
-              );
-            },
-            child: Image.network(
-              "https://images.unsplash.com/photo-1600565193348-f74bd3c7ccdf",
-              fit: BoxFit.cover,
-              height: 380,
-              width: double.infinity,
-              errorBuilder: (context, error, stackTrace) => Container(
-                height: 380,
-                color: Colors.grey[900],
-                child: const Icon(Icons.restaurant, color: Colors.amber, size: 64),
-              ),
-            ),
-          ),
-
-          // 2. Dark Gradient Overlay for Maximum Legibility
-          Container(
-            height: 380,
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: [
-                  Colors.black.withOpacity(0.90),
-                  Colors.black.withOpacity(0.35),
-                  Colors.black.withOpacity(0.80),
-                ],
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-              ),
-            ),
-          ),
-
-          // 3. Header Controls, Status & Embedded Search Bar
-          Positioned.fill(
-            child: Padding(
-              padding: EdgeInsets.only(
-                top: topInset + 12,
-                left: 20,
-                right: 20,
-                bottom: 20,
-              ),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  // Row 1: Logo (Left), User Profile Avatar & Notification Bell (Right)
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Image.asset(
-                        'assets/images/logo_no_tagline.png',
-                        height: 42,
-                        fit: BoxFit.contain,
-                      ),
-
-                      Row(
-                        children: [
-                          // User Profile Avatar
-                          GestureDetector(
-                            onTap: () {
-                              HapticFeedback.lightImpact();
-                              Navigator.push(
-                                context,
-                                MaterialPageRoute(builder: (context) => const ProfileScreen()),
-                              );
-                            },
-                            child: Container(
-                              width: 40,
-                              height: 40,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                border: Border.all(color: Colors.white.withOpacity(0.9), width: 1.5),
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: Colors.black.withOpacity(0.2),
-                                    blurRadius: 8,
-                                  ),
-                                ],
-                              ),
-                              child: ClipOval(
-                                child: Image.network(
-                                  state.userProfile.profilePicUrl,
-                                  fit: BoxFit.cover,
-                                  errorBuilder: (context, error, stackTrace) => Container(
-                                    color: Colors.white24,
-                                    child: const Icon(Icons.person, color: Colors.white, size: 22),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-
-                          const SizedBox(width: 10),
-
-                          // Notification Bell Icon
-                          GestureDetector(
-                            onTap: () {
-                              HapticFeedback.lightImpact();
-                              showModalBottomSheet(
-                                context: context,
-                                isScrollControlled: true,
-                                backgroundColor: Colors.transparent,
-                                builder: (context) => DraggableScrollableSheet(
-                                  initialChildSize: 0.65,
-                                  maxChildSize: 0.85,
-                                  minChildSize: 0.4,
-                                  builder: (context, scrollController) => Container(
-                                    decoration: const BoxDecoration(
-                                      color: Color(0xFF0F172A),
-                                      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-                                    ),
-                                    padding: const EdgeInsets.all(20),
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: const [
-                                        Center(
-                                          child: SizedBox(
-                                            width: 40,
-                                            height: 4,
-                                            child: DecoratedBox(
-                                              decoration: BoxDecoration(
-                                                color: Colors.white24,
-                                                borderRadius: BorderRadius.all(Radius.circular(2)),
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                        SizedBox(height: 16),
-                                        Text(
-                                          "Notifications",
-                                          style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.white),
-                                        ),
-                                        SizedBox(height: 12),
-                                        ListTile(
-                                          leading: Icon(Icons.restaurant_menu, color: Colors.amber),
-                                          title: Text("Chef's Special Ready!", style: TextStyle(color: Colors.white, fontSize: 14)),
-                                          subtitle: Text("Your order is prepared and ready.", style: TextStyle(color: Colors.white60, fontSize: 12)),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              );
-                            },
-                            child: Container(
-                              width: 40,
-                              height: 40,
-                              decoration: BoxDecoration(
-                                color: Colors.white.withOpacity(0.20),
-                                borderRadius: BorderRadius.circular(14),
-                                border: Border.all(color: Colors.white.withOpacity(0.25), width: 1),
-                              ),
-                              child: Stack(
-                                alignment: Alignment.center,
-                                children: [
-                                  const Icon(
-                                    Icons.notifications_none_rounded,
-                                    color: Colors.white,
-                                    size: 22,
-                                  ),
-                                  Positioned(
-                                    top: 8,
-                                    right: 9,
-                                    child: Container(
-                                      width: 8,
-                                      height: 8,
-                                      decoration: const BoxDecoration(
-                                        color: Color(0xFFEF4444),
-                                        shape: BoxShape.circle,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-
-                  const Spacer(),
-
-                  // Row 2: Live Kitchen Status & Wait Times Badge (No large text words)
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                    decoration: BoxDecoration(
-                      color: Colors.black.withOpacity(0.55),
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(color: const Color(0xFF10B981).withOpacity(0.6), width: 1.2),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withOpacity(0.3),
-                          blurRadius: 10,
-                        ),
-                      ],
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Container(
-                          width: 8,
-                          height: 8,
-                          decoration: const BoxDecoration(
-                            color: Color(0xFF10B981),
-                            shape: BoxShape.circle,
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        const Text(
-                          "Kitchen Open",
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontWeight: FontWeight.bold,
-                            fontSize: 12,
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Container(width: 4, height: 4, decoration: const BoxDecoration(color: Colors.white38, shape: BoxShape.circle)),
-                        const SizedBox(width: 8),
-                        const Icon(Icons.access_time_rounded, size: 14, color: Colors.white70),
-                        const SizedBox(width: 4),
-                        const Text(
-                          "Est. 10-15 min wait",
-                          style: TextStyle(
-                            color: Colors.white70,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-
-                  const SizedBox(height: 16),
-
-                  // Row 3: Embedded Premium Search Bar with Filter Toggle
-                  Container(
-                    height: 52,
-                    decoration: BoxDecoration(
-                      color: Colors.white.withOpacity(0.95),
-                      borderRadius: BorderRadius.circular(18),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withOpacity(0.25),
-                          blurRadius: 16,
-                          offset: const Offset(0, 6),
-                        ),
-                      ],
-                    ),
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
-                    child: Row(
-                      children: [
-                        const Icon(
-                          Icons.search_rounded,
-                          color: Color(0xFF10B981),
-                          size: 22,
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Focus(
-                            focusNode: _searchFocusNode,
-                            child: TextField(
-                              controller: _searchController,
-                              style: const TextStyle(color: Color(0xFF1F2937), fontSize: 14),
-                              decoration: const InputDecoration(
-                                hintText: "Search gourmet dishes, beverages...",
-                                hintStyle: TextStyle(
-                                  color: Color(0xFF9CA3AF),
-                                  fontSize: 13,
-                                ),
-                                border: InputBorder.none,
-                                isDense: true,
-                              ),
-                              onChanged: (val) {
-                                _searchDebouncer(val);
-                              },
-                            ),
-                          ),
-                        ),
-                        if (_searchQuery.isNotEmpty)
-                          GestureDetector(
-                            onTap: () {
-                              _searchController.clear();
-                              setState(() {
-                                _searchQuery = "";
-                              });
-                            },
-                            child: const Icon(Icons.close_rounded, color: Colors.grey, size: 18),
-                          ),
-                        const SizedBox(width: 8),
-                        GestureDetector(
-                          onTap: () {
-                            HapticFeedback.lightImpact();
-                            setState(() {
-                              _showFilters = !_showFilters;
-                            });
-                          },
-                          child: Container(
-                            padding: const EdgeInsets.all(8),
-                            decoration: BoxDecoration(
-                              color: _showFilters ? const Color(0xFF10B981) : const Color(0xFFF3F4F6),
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: Icon(
-                              Icons.tune_rounded,
-                              color: _showFilters ? Colors.white : const Color(0xFF10B981),
-                              size: 20,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildFloatingElement(IconData icon, Color color) {
-    return TweenAnimationBuilder(
-      duration: const Duration(seconds: 3),
-      tween: Tween<double>(begin: 0, end: 1),
-      builder: (context, double value, child) {
-        return Transform.translate(
-          offset: Offset(0, -20 * value),
-          child: Opacity(
-            opacity: 0.5 + (0.5 * value),
-            child: Container(
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                color: Colors.white.withOpacity(0.15),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Icon(icon, color: color, size: 20),
-            ),
-          ),
-        );
-      },
-    );
-  }
-
-  Widget _buildHeroContent() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: const [
-            Icon(Icons.star, color: Colors.amber, size: 14),
-            Icon(Icons.star, color: Colors.amber, size: 14),
-            Icon(Icons.star, color: Colors.amber, size: 14),
-            Icon(Icons.star, color: Colors.amber, size: 14),
-            Icon(Icons.star, color: Colors.amber, size: 14),
-            SizedBox(width: 6),
-            Text(
-              "4.9 • Gourmet & Safari Dining",
-              style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold),
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        const Text(
-          "Seyeya Restaurant",
-          style: TextStyle(
-            fontSize: 28,
-            fontWeight: FontWeight.w900,
-            color: Colors.white,
-            letterSpacing: -0.5,
-          ),
-        ),
-        const SizedBox(height: 4),
-        Text(
-          "Fine Dining • African Fusion • Breakfast, Lunch & Dinner",
-          style: TextStyle(
-            fontSize: 13,
-            fontWeight: FontWeight.w500,
-            color: Colors.white.withOpacity(0.8),
-          ),
-        ),
-        const SizedBox(height: 16),
-        Row(
-          children: [
-            Expanded(
-              child: OutlinedButton(
-                style: OutlinedButton.styleFrom(
-                  side: const BorderSide(color: Colors.white60),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(30)),
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                ),
-                onPressed: () => _showBookTableDialog(context),
-                child: const Text(
-                  "Book Table",
-                  style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
-                ),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: HotelTheme.primaryGold,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(30)),
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                ),
-                onPressed: () {
-                  _scrollController.animateTo(
-                    720.0,
-                    duration: const Duration(milliseconds: 500),
-                    curve: Curves.easeInOut,
-                  );
-                },
-                child: const Text(
-                  "Explore Menu",
-                  style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold, fontSize: 13),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ],
-    );
-  }
-
-  // ================= 2. LIVE KITCHEN STATUS =================
-  Widget _buildLiveKitchenStatus() {
-    final isOpen = true;
-    final waitTime = "10-15 min";
-
-    return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 20),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: HotelTheme.backgroundCards,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: isOpen ? Colors.green : Colors.red, width: 1),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 8,
-            height: 8,
-            decoration: BoxDecoration(
-              color: isOpen ? Colors.green : Colors.red,
-              shape: BoxShape.circle,
-            ),
-          ),
-          const SizedBox(width: 10),
-          Text(
-            isOpen ? "🟢 Kitchen Open" : "🔴 Kitchen Closed",
-            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
-          ),
-          const Spacer(),
-          Icon(Icons.access_time, size: 16, color: HotelTheme.textSecondary),
-          const SizedBox(width: 4),
-          Text(
-            "Est. $waitTime",
-            style: TextStyle(color: HotelTheme.textSecondary, fontSize: 12),
-          ),
-        ],
-      ),
-    );
-  }
-
-  // ================= 3. ENHANCED FILTER PANEL =================
-  Widget _buildEnhancedFilterPanel() {
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 300),
-      height: _showFilters ? 250 : 0,
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.symmetric(horizontal: 20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: _buildFilterChip(
-                    '🌱 Vegetarian',
-                    _onlyVegetarian,
-                    () => setState(() => _onlyVegetarian = !_onlyVegetarian),
-                    Colors.green,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: _buildFilterChip(
-                    '🌶 Spicy',
-                    _onlySpicy,
-                    () => setState(() => _onlySpicy = !_onlySpicy),
-                    Colors.red,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: _buildFilterChip(
-                    '⭐ Popular',
-                    false,
-                    () {},
-                    Colors.amber,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            const Text(
-              'Dietary Preferences',
-              style: TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 6),
-            _DietaryFilterChips(
-              selected: selectedDietaryPref,
-              onChanged: (pref) {
-                setState(() {
-                  _selectedDietaryPref = pref;
-                  if (pref == DietaryPreference.vegetarian) {
-                    _onlyVegetarian = true;
-                  } else if (pref == DietaryPreference.spicy) {
-                    _onlySpicy = true;
-                  } else {
-                    _onlyVegetarian = false;
-                    _onlySpicy = false;
-                  }
-                });
-              },
-            ),
-            const SizedBox(height: 12),
-            const Text(
-              'Price Range (UGX)',
-              style: TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 6),
-            _PriceRangeFilter(
-              onChanged: _onPriceRangeChanged,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildFilterChip(String label, bool isSelected, VoidCallback onTap, Color color) {
-    return GestureDetector(
-      onTap: () {
-        HapticFeedback.lightImpact();
-        onTap();
-      },
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
-        decoration: BoxDecoration(
-          color: isSelected ? color.withOpacity(0.2) : HotelTheme.backgroundCards,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(
-            color: isSelected ? color : Colors.white.withOpacity(0.1),
-            width: 1,
-          ),
-        ),
-        child: Center(
-          child: Text(
-            label,
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
-              color: isSelected ? color : HotelTheme.textPrimary,
-            ),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-        ),
-      ),
-    );
-  }
-
-  // ================= 4. DINING EXPERIENCES CAROUSEL =================
-  Widget _buildDiningExperienceCarousel() {
-    final experiences = [
-      {
-        'title': 'Romantic Candlelight Dinner',
-        'image': 'https://images.unsplash.com/photo-1517248135467-4c7edcad34c4',
-        'price': 'UGX 150,000',
-      },
-      {
-        'title': 'Family Safari Feast',
-        'image': 'https://images.unsplash.com/photo-1555396273-367ea4eb4db5',
-        'price': 'UGX 280,000',
-      },
-      {
-        'title': 'Executive Business Lunch',
-        'image': 'https://images.unsplash.com/photo-1414235077428-338989a2e8c0',
-        'price': 'UGX 95,000',
-      },
-    ];
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Padding(
-          padding: EdgeInsets.symmetric(horizontal: 20),
-          child: Text(
-            "🌟 Book your Dining Experience",
-            style: TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-        SizedBox(
-          height: 190,
-          child: ListView.builder(
-            scrollDirection: Axis.horizontal,
-            physics: const BouncingScrollPhysics(),
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            itemCount: experiences.length,
-            itemBuilder: (context, index) {
-              final exp = experiences[index];
-              return Container(
-                width: 270,
-                margin: const EdgeInsets.only(right: 12),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(20),
-                  image: DecorationImage(
-                    image: NetworkImage(exp['image']!),
-                    fit: BoxFit.cover,
-                  ),
-                ),
-                child: Container(
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(20),
-                    gradient: LinearGradient(
-                      colors: [
-                        Colors.black.withOpacity(0.8),
-                        Colors.black.withOpacity(0.2),
-                        Colors.transparent,
-                      ],
-                      begin: Alignment.bottomCenter,
-                      end: Alignment.topCenter,
-                    ),
-                  ),
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    children: [
-                      Text(
-                        exp['title']!,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 15,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text(
-                            exp['price']!,
-                            style: const TextStyle(
-                              color: Colors.white70,
-                              fontSize: 12,
-                            ),
-                          ),
-                          ElevatedButton(
-                            onPressed: () => _showBookTableDialog(context),
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: HotelTheme.primaryGold,
-                              foregroundColor: Colors.black,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 6,
-                              ),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(20),
-                              ),
-                            ),
-                            child: const Text(
-                              'Book Now',
-                              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              );
-            },
-          ),
-        ),
-      ],
-    );
-  }
-
-  // ================= 5. POPULAR DISHES GRID =================
-  Widget _buildPopularDishesGrid(AppState state) {
-    final popularItems = state.menu
-        .where((item) => item.rating >= 4.5)
-        .take(4)
-        .toList();
-
-    if (popularItems.isEmpty) return const SizedBox.shrink();
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 20),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              const Text(
-                "🔥 Popular Dishes",
-                style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              TextButton(
-                onPressed: () {},
-                child: const Text("See All"),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 12),
-        SizedBox(
-          height: 205,
-          child: ListView.builder(
-            scrollDirection: Axis.horizontal,
-            physics: const BouncingScrollPhysics(),
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            itemCount: popularItems.length,
-            itemBuilder: (context, index) {
-              final item = popularItems[index];
-              return Container(
-                width: 160,
-                margin: const EdgeInsets.only(right: 12),
-                decoration: BoxDecoration(
-                  color: HotelTheme.backgroundCards,
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: Colors.white.withOpacity(0.05)),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Stack(
-                      children: [
-                        ClipRRect(
-                          borderRadius: const BorderRadius.vertical(
-                            top: Radius.circular(20),
-                          ),
-                          child: Image.network(
-                            item.imageUrl,
-                            height: 110,
-                            width: double.infinity,
-                            fit: BoxFit.cover,
-                            errorBuilder: (context, error, stackTrace) => Container(
-                              height: 110,
-                              color: Colors.grey[800],
-                              child: const Icon(Icons.restaurant, color: Colors.amber),
-                            ),
-                          ),
-                        ),
-                        Positioned(
-                          top: 8,
-                          left: 8,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 4,
-                            ),
-                            decoration: BoxDecoration(
-                              color: Colors.black.withOpacity(0.6),
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: Row(
-                              children: [
-                                const Icon(
-                                  Icons.star,
-                                  color: Colors.amber,
-                                  size: 12,
-                                ),
-                                const SizedBox(width: 4),
-                                Text(
-                                  item.rating.toStringAsFixed(1),
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.all(10),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            item.name,
-                            style: const TextStyle(
-                              fontWeight: FontWeight.bold,
-                              fontSize: 13,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            state.formatPrice(item.price),
-                            style: TextStyle(
-                              color: HotelTheme.primaryGold,
-                              fontWeight: FontWeight.bold,
-                              fontSize: 13,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              );
-            },
-          ),
-        ),
-      ],
-    );
-  }
-
-  // ================= 6. INTERACTIVE CATEGORY CAROUSEL =================
-  Widget _buildEnhancedCategoryCarousel(AppState state) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 20),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              const Text(
-                "Explore Categories",
-                style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              TextButton(
-                onPressed: () {},
-                child: const Text("View All"),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 12),
-        SizedBox(
-          height: 115,
-          child: ListView.builder(
-            scrollDirection: Axis.horizontal,
-            physics: const BouncingScrollPhysics(),
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            itemCount: state.categories.length,
-            itemBuilder: (context, index) {
-              final category = state.categories[index];
-              final isSelected = _selectedCategory?.id == category.id;
-              final color = _getCategoryColor(index);
-
-              return GestureDetector(
-                onTap: () {
-                  HapticFeedback.selectionClick();
-                  _logMenuEvent('category_select', {
-                    'category': category.name,
-                    'category_id': category.id,
-                  });
-                  setState(() {
-                    _selectedCategory = category;
-                  });
-                },
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 300),
-                  margin: const EdgeInsets.only(right: 12),
-                  width: 95,
-                  height: 115,
-                  decoration: BoxDecoration(
-                    gradient: isSelected
-                        ? LinearGradient(
-                            colors: [color, color.withOpacity(0.7)],
-                          )
-                        : null,
-                    color: isSelected ? null : Colors.white.withOpacity(0.05),
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(
-                      color: isSelected ? color : Colors.white.withOpacity(0.1),
-                      width: isSelected ? 2 : 1,
-                    ),
-                    boxShadow: isSelected
-                        ? [
-                            BoxShadow(
-                              color: color.withOpacity(0.3),
-                              blurRadius: 15,
-                              offset: const Offset(0, 5),
-                            ),
-                          ]
-                        : [],
-                  ),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      TweenAnimationBuilder(
-                        duration: const Duration(milliseconds: 300),
-                        tween: Tween<double>(
-                          begin: 1,
-                          end: isSelected ? 1.2 : 1,
-                        ),
-                        builder: (context, double scale, child) {
-                          return Transform.scale(
-                            scale: scale,
-                            child: Text(
-                              _getCategoryEmoji(category.name),
-                              style: const TextStyle(fontSize: 28),
-                            ),
-                          );
-                        },
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        category.name,
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          color: isSelected ? Colors.white : HotelTheme.textSecondary,
-                          fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
-                          fontSize: 11,
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      if (isSelected) ...[
-                        const SizedBox(height: 4),
-                        Container(
-                          width: 18,
-                          height: 2,
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(2),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              );
-            },
-          ),
-        ),
-      ],
-    );
-  }
-
-  // ================= 7. ENHANCED DISH CARDS =================
-  Widget _buildEnhancedFoodCard(FoodItem item, AppState state) {
-    return Dismissible(
-      key: Key(item.id),
-      direction: DismissDirection.endToStart,
-      background: Container(
-        alignment: Alignment.centerRight,
-        padding: const EdgeInsets.only(right: 20),
-        decoration: BoxDecoration(
-          color: Colors.red.withOpacity(0.1),
-          borderRadius: BorderRadius.circular(24),
-        ),
-        child: const Icon(Icons.delete_outline, color: Colors.red),
-      ),
-      confirmDismiss: (direction) async {
-        return await showDialog(
-          context: context,
-          builder: (context) => AlertDialog(
-            title: const Text("Remove Item?"),
-            content: Text("Remove ${item.name} from display?"),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context, false),
-                child: const Text("Cancel"),
-              ),
-              TextButton(
-                onPressed: () => Navigator.pop(context, true),
-                child: const Text("Remove"),
-              ),
-            ],
-          ),
-        );
-      },
-      child: Container(
-        margin: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-        decoration: BoxDecoration(
-          color: HotelTheme.backgroundCards,
-          borderRadius: BorderRadius.circular(24),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withOpacity(0.05),
-              blurRadius: 15,
-              offset: const Offset(0, 4),
-            ),
-          ],
-        ),
-        child: InkWell(
-          onTap: () {
-            HapticFeedback.lightImpact();
-            _trackRecentlyViewed(item);
-            Navigator.push(
-              context,
-              MaterialPageRoute(builder: (context) => FoodDetailScreen(foodItem: item)),
-            );
-          },
-          onLongPress: () => _showQuickActions(item),
-          borderRadius: BorderRadius.circular(24),
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Row(
-              children: [
-                Hero(
-                  tag: 'food_${item.id}',
-                  child: Container(
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(16),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withOpacity(0.1),
-                          blurRadius: 8,
-                        ),
-                      ],
-                    ),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(16),
-                      child: Image.network(
-                        item.imageUrl,
-                        height: 100,
-                        width: 100,
-                        fit: BoxFit.cover,
-                        errorBuilder: (context, error, stackTrace) => Container(
-                          height: 100,
-                          width: 100,
-                          color: Colors.grey[800],
-                          child: Icon(Icons.restaurant, color: HotelTheme.primaryGold),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 16),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              item.name,
-                              style: TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.bold,
-                                color: HotelTheme.textPrimary,
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                          if (item.isVegetarian)
-                            _buildAnimatedBadge('🌱', Colors.green),
-                          if (item.isSpicy)
-                            _buildAnimatedBadge('🌶', Colors.red),
-                        ],
-                      ),
-                      const SizedBox(height: 4),
-                      Row(
-                        children: [
-                          ...List.generate(5, (index) {
-                            return TweenAnimationBuilder(
-                              duration: Duration(milliseconds: 200 + (index * 100)),
-                              tween: Tween<double>(begin: 0, end: 1),
-                              builder: (context, double value, child) {
-                                return Opacity(
-                                  opacity: value,
-                                  child: Transform.scale(
-                                    scale: value,
-                                    child: Icon(
-                                      index < item.rating.floor()
-                                          ? Icons.star
-                                          : index < item.rating.ceil()
-                                              ? Icons.star_half
-                                              : Icons.star_border,
-                                      color: Colors.amber,
-                                      size: 13,
-                                    ),
-                                  ),
-                                );
-                              },
-                            );
-                          }),
-                          const SizedBox(width: 6),
-                          Text(
-                            "${item.rating.toStringAsFixed(1)} (${_getReviewCount(item)})",
-                            style: TextStyle(
-                              color: HotelTheme.textSecondary,
-                              fontSize: 10,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 6),
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 4,
-                        children: [
-                          _buildTag(Icons.access_time, item.prepTime),
-                          _buildTag(Icons.local_dining, _getCuisineType(item)),
-                          _buildTag(Icons.attach_money, state.formatPrice(item.price)),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 8),
-                _buildAnimatedAddButton(item, state),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildAnimatedAddButton(FoodItem item, AppState state) {
-    return StatefulBuilder(
-      builder: (context, setStateBtn) {
-        final isInCart = state.isInCart(item);
-        return TweenAnimationBuilder(
-          duration: const Duration(milliseconds: 300),
-          tween: Tween<double>(begin: 1, end: isInCart ? 1.1 : 1),
-          builder: (context, double scale, child) {
-            return Transform.scale(
-              scale: scale,
-              child: GestureDetector(
-                onTap: () {
-                  HapticFeedback.lightImpact();
-                  state.addToCart(item);
-                  setStateBtn(() {});
-                },
-                child: Container(
-                  width: 42,
-                  height: 42,
-                  decoration: BoxDecoration(
-                    gradient: isInCart
-                        ? const LinearGradient(
-                            colors: [Colors.green, Colors.teal],
-                          )
-                        : HotelTheme.goldGradient,
-                    shape: BoxShape.circle,
-                    boxShadow: [
-                      BoxShadow(
-                        color: HotelTheme.primaryGold.withOpacity(0.3),
-                        blurRadius: 8,
-                        offset: const Offset(0, 3),
-                      ),
-                    ],
-                  ),
-                  child: AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 300),
-                    child: isInCart
-                        ? const Icon(
-                            Icons.check_rounded,
-                            color: Colors.white,
-                            size: 20,
-                          )
-                        : const Icon(
-                            Icons.add_rounded,
-                            color: Colors.black,
-                            size: 24,
-                          ),
-                  ),
-                ),
-              ),
-            );
-          },
-        );
-      },
-    );
-  }
-
-  // ================= 8. ENHANCED CART BAR =================
-  Widget _buildEnhancedCartBar(AppState state) {
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 400),
-      curve: Curves.easeOut,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: Colors.white.withOpacity(0.15), width: 0.5),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.3),
-            blurRadius: 20,
-            offset: const Offset(0, 10),
-          ),
-        ],
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(24),
-        child: GlassCard(
-          blur: 20,
-          radius: 24,
-          padding: const EdgeInsets.all(14),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Row(
-                    children: [
-                      Badge(
-                        label: Text('${state.cartCount}'),
-                        backgroundColor: HotelTheme.primaryGold,
-                        child: const Icon(
-                          Icons.shopping_bag_outlined,
-                          color: Colors.white,
-                          size: 24,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            "${state.cartCount} items in cart",
-                            style: const TextStyle(
-                              fontWeight: FontWeight.bold,
-                              fontSize: 13,
-                              color: Colors.white,
-                            ),
-                          ),
-                          Text(
-                            "${state.cartItems.length} unique dishes",
-                            style: TextStyle(
-                              color: HotelTheme.textSecondary,
-                              fontSize: 10,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                  ElevatedButton(
-                    onPressed: () {
-                      HapticFeedback.mediumImpact();
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(builder: (context) => FoodCartScreen()),
-                      );
-                    },
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: HotelTheme.primaryGold,
-                      foregroundColor: Colors.black,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                    ),
-                    child: Text(
-                      'View Cart • ${state.formatPrice(state.cartTotal)}',
-                      style: const TextStyle(
-                        fontWeight: FontWeight.bold,
-                        fontSize: 11,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Expanded(
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(4),
-                      child: LinearProgressIndicator(
-                        value: (state.cartTotal / 30000).clamp(0.0, 1.0),
-                        backgroundColor: Colors.white.withOpacity(0.1),
-                        valueColor: AlwaysStoppedAnimation(HotelTheme.primaryGold),
-                        minHeight: 4,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    'UGX ${(30000 - state.cartTotal).clamp(0, 30000).toStringAsFixed(0)} min',
-                    style: TextStyle(
-                      color: HotelTheme.textSecondary,
-                      fontSize: 10,
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  // ================= 9. MENU LOADING SHIMMER & EMPTY STATE =================
-  Widget _buildMenuShimmer() {
-    return ListView.builder(
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      itemCount: 4,
-      itemBuilder: (context, index) {
-        return Container(
-          margin: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            color: Colors.white.withOpacity(0.05),
-            borderRadius: BorderRadius.circular(24),
-          ),
-          child: Row(
-            children: [
-              Container(
-                height: 90,
-                width: 90,
-                decoration: BoxDecoration(
-                  color: Colors.white10,
-                  borderRadius: BorderRadius.circular(16),
-                ),
-              ),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Container(height: 16, width: 130, color: Colors.white10),
-                    const SizedBox(height: 8),
-                    Container(height: 12, width: 90, color: Colors.white10),
-                    const SizedBox(height: 8),
-                    Container(height: 14, width: 70, color: Colors.white10),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
-
-  Widget _buildErrorState(String message) {
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(Icons.error_outline, size: 64, color: Colors.red[400]),
-          const SizedBox(height: 16),
-          Text(
-            'Oops! Something went wrong',
-            style: TextStyle(
-              color: HotelTheme.textPrimary,
-              fontSize: 18,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            message,
-            style: TextStyle(color: HotelTheme.textSecondary),
-            textAlign: TextAlign.center,
-          ),
-          const SizedBox(height: 24),
-          ElevatedButton(
-            onPressed: () {
-              final state = AppStateProvider.of(context);
-              state.fetchMenu();
-            },
-            style: ElevatedButton.styleFrom(
-              backgroundColor: HotelTheme.primaryGold,
-              foregroundColor: Colors.black,
-            ),
-            child: const Text('Try Again'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildEmptyState(String message, String emoji, AppState state) {
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Text(
-            emoji,
-            style: const TextStyle(fontSize: 64),
-          ),
-          const SizedBox(height: 16),
-          Text(
-            message,
-            style: TextStyle(
-              color: HotelTheme.textSecondary,
-              fontSize: 16,
-              fontWeight: FontWeight.w500,
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            'Try adjusting your filters or search',
-            style: TextStyle(
-              color: HotelTheme.textSecondary.withOpacity(0.6),
-              fontSize: 12,
-            ),
-          ),
-          const SizedBox(height: 24),
-          ElevatedButton(
-            onPressed: () {
-              setState(() {
-                _searchQuery = '';
-                _searchController.clear();
-                _onlyVegetarian = false;
-                _onlySpicy = false;
-                _selectedDietaryPref = DietaryPreference.all;
-                _priceRangeValues = const RangeValues(0, 100000);
-                if (state.categories.isNotEmpty) {
-                  _selectedCategory = state.categories.first;
-                }
-              });
-            },
-            style: ElevatedButton.styleFrom(
-              backgroundColor: HotelTheme.primaryGold,
-              foregroundColor: Colors.black,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(20),
-              ),
-            ),
-            child: const Text('Reset Filters'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  void _showAddToCartSnackbar(FoodItem item, AppState state) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Row(
-          children: [
-            const Icon(Icons.check_circle, color: Color(0xFF10B981)),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Text(
-                    'Added to Cart!',
-                    style: TextStyle(fontWeight: FontWeight.bold, color: Colors.white),
-                  ),
-                  Text(
-                    '${item.name} • ${state.formatPrice(item.price)}',
-                    style: const TextStyle(fontSize: 12, color: Colors.white70),
-                  ),
-                ],
-              ),
-            ),
-            TextButton(
-              onPressed: () {
-                ScaffoldMessenger.of(context).hideCurrentSnackBar();
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (context) => FoodCartScreen()),
-                );
-              },
-              child: const Text('VIEW CART', style: TextStyle(color: Color(0xFFFBBF24), fontWeight: FontWeight.bold)),
-            ),
-          ],
-        ),
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        duration: const Duration(seconds: 3),
-        backgroundColor: const Color(0xFF1F2937),
-      ),
-    );
-  }
-
-  void _showQuickViewModal(FoodItem item) {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (context) => DraggableScrollableSheet(
-        initialChildSize: 0.7,
-        maxChildSize: 0.9,
-        minChildSize: 0.5,
-        builder: (context, scrollController) {
-          final state = AppStateProvider.of(context);
-          return Container(
-            decoration: BoxDecoration(
-              color: HotelTheme.backgroundCards,
-              borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-            ),
-            child: Column(
-              children: [
-                Center(
-                  child: Container(
-                    width: 40,
-                    height: 4,
-                    margin: const EdgeInsets.only(top: 12),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withOpacity(0.2),
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-                ),
-                Expanded(
-                  child: ListView(
-                    controller: scrollController,
-                    padding: const EdgeInsets.all(20),
-                    children: [
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(16),
-                        child: Image.network(
-                          item.imageUrl,
-                          height: 200,
-                          width: double.infinity,
-                          fit: BoxFit.cover,
-                          errorBuilder: (context, error, stackTrace) => Container(
-                            height: 200,
-                            color: Colors.white10,
-                            child: const Icon(Icons.restaurant, size: 48, color: Colors.amber),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Expanded(
-                            child: Text(
-                              item.name,
-                              style: const TextStyle(
-                                fontSize: 20,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                          ),
-                          Text(
-                            state.formatPrice(item.price),
-                            style: TextStyle(
-                              fontSize: 20,
-                              fontWeight: FontWeight.bold,
-                              color: HotelTheme.primaryGold,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        item.description,
-                        style: TextStyle(
-                          color: HotelTheme.textSecondary,
-                          fontSize: 14,
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-                      SizedBox(
-                        width: double.infinity,
-                        child: ElevatedButton(
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: HotelTheme.primaryGold,
-                            padding: const EdgeInsets.symmetric(vertical: 14),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(16),
-                            ),
-                          ),
-                          onPressed: () {
-                            state.addToCart(item);
-                            Navigator.pop(context);
-                            _showAddToCartSnackbar(item, state);
-                          },
-                          child: const Text(
-                            'Add to Cart',
-                            style: TextStyle(
-                              color: Colors.black,
-                              fontWeight: FontWeight.bold,
-                              fontSize: 16,
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      TextButton(
-                        onPressed: () {
-                          Navigator.pop(context);
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (context) => FoodDetailScreen(foodItem: item),
-                            ),
-                          );
-                        },
-                        child: const Text('View Full Details →', style: TextStyle(color: Colors.amber)),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          );
-        },
-      ),
-    );
-  }
-
-  // ================= 10. QUICK ACTIONS BOTTOM SHEET =================
-  void _showQuickActions(FoodItem item) {
-    HapticFeedback.mediumImpact();
-    showModalBottomSheet(
-      context: context,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      backgroundColor: HotelTheme.backgroundCards,
-      builder: (context) => Container(
-        padding: const EdgeInsets.all(20),
-        child: Wrap(
-          children: [
-            ListTile(
-              leading: const Icon(Icons.info_outline, color: Colors.amber),
-              title: const Text('View Details'),
-              onTap: () {
-                Navigator.pop(context);
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (context) => FoodDetailScreen(foodItem: item)),
-                );
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.favorite_outline, color: Colors.red),
-              title: const Text('Add to Favorites'),
-              onTap: () {
-                Navigator.pop(context);
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text("${item.name} added to favorites! ❤️"),
-                    backgroundColor: Colors.redAccent,
-                  ),
-                );
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.share, color: Colors.blue),
-              title: const Text('Share with Friends'),
-              onTap: () {
-                Navigator.pop(context);
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text("Shared link for ${item.name}!"),
-                    backgroundColor: Colors.blueAccent,
-                  ),
-                );
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.flash_on, color: Colors.purple),
-              title: const Text('Quick View'),
-              onTap: () {
-                Navigator.pop(context);
-                _showQuickViewModal(item);
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.repeat, color: Colors.green),
-              title: const Text('Order Again'),
-              onTap: () {
-                Navigator.pop(context);
-                AppStateProvider.of(context).addToCart(item);
-                _showAddToCartSnackbar(item, AppStateProvider.of(context));
-              },
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   void _trackRecentlyViewed(FoodItem item) {
-    if (!recentlyViewedItems.any((e) => e.id == item.id)) {
+    if (!_recentlyViewedItems.any((e) => e.id == item.id)) {
       setState(() {
-        recentlyViewedItems.insert(0, item);
-        if (recentlyViewedItems.length > 5) {
-          recentlyViewedItems.removeLast();
+        _recentlyViewedItems.insert(0, item);
+        if (_recentlyViewedItems.length > 5) {
+          _recentlyViewedItems.removeLast();
         }
       });
     }
-  }
-
-  // ================= HELPER UTILITIES =================
-  void _logMenuEvent(String eventName, Map<String, dynamic> params) {
-    debugPrint("[Analytics Log] $eventName: $params");
-  }
-
-  int _getReviewCount(FoodItem item) {
-    return (item.rating * 12).toInt() + 5;
-  }
-
-  String _getCuisineType(FoodItem item) {
-    if (item.isVegetarian) return "Healthy Veg";
-    if (item.isSpicy) return "Spicy Grill";
-    return "African Fusion";
-  }
-
-  String _getCategoryEmoji(String name) {
-    final lower = name.toLowerCase();
-    if (lower.contains("breakfast")) return "🍳";
-    if (lower.contains("dinner") || lower.contains("main") || lower.contains("grill")) return "🍖";
-    if (lower.contains("dessert") || lower.contains("sweet")) return "🍰";
-    if (lower.contains("drink") || lower.contains("beverage") || lower.contains("wine")) return "🍹";
-    if (lower.contains("salad") || lower.contains("veg")) return "🥗";
-    return "🍽️";
-  }
-
-  Color _getCategoryColor(int index) {
-    final colors = [
-      Colors.orange,
-      Colors.teal,
-      Colors.purple,
-      Colors.amber,
-      Colors.redAccent,
-      Colors.blueAccent,
-    ];
-    return colors[index % colors.length];
-  }
-
-  Widget _buildAnimatedBadge(String emoji, Color bg) {
-    return Container(
-      margin: const EdgeInsets.only(left: 4),
-      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
-      decoration: BoxDecoration(
-        color: bg.withOpacity(0.2),
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: Text(emoji, style: const TextStyle(fontSize: 10)),
-    );
-  }
-
-  Widget _buildTag(IconData icon, String text) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-      decoration: BoxDecoration(
-        color: Colors.white.withOpacity(0.06),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 10, color: HotelTheme.textSecondary),
-          const SizedBox(width: 3),
-          Text(
-            text,
-            style: TextStyle(fontSize: 9, color: HotelTheme.textSecondary),
-          ),
-        ],
-      ),
-    );
   }
 
   void _showBookTableDialog(BuildContext context) {
@@ -3355,276 +1150,242 @@ class _RestaurantMenuScreenState extends State<RestaurantMenuScreen> with Automa
     );
   }
 
-  Widget _buildRestaurantInfoSection() {
-    return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 20),
-      padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 8),
-      decoration: BoxDecoration(
-        color: HotelTheme.backgroundCards,
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: Colors.black.withOpacity(0.06)),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.04),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    final state = AppStateProvider.of(context);
+
+    if (_selectedCategory == null && state.categories.isNotEmpty) {
+      _selectedCategory = state.categories.first;
+    }
+
+    final filteredMenu = state.menu.where((item) {
+      final matchesCategory =
+          _selectedCategory == null || item.categoryId == _selectedCategory!.id;
+      final matchesSearch = item.name.toLowerCase().contains(_searchQuery.toLowerCase()) ||
+          item.description.toLowerCase().contains(_searchQuery.toLowerCase());
+      final matchesVegetarian = !_onlyVegetarian || item.isVegetarian;
+      final matchesSpicy = !_onlySpicy || item.isSpicy;
+      final matchesPrice =
+          item.price >= _priceRangeValues.start && item.price <= _priceRangeValues.end;
+
+      bool matchesDietary = true;
+      if (_selectedDietaryPref == DietaryPreference.vegetarian) {
+        matchesDietary = item.isVegetarian;
+      }
+      if (_selectedDietaryPref == DietaryPreference.vegan) {
+        matchesDietary = item.isVegetarian;
+      }
+      if (_selectedDietaryPref == DietaryPreference.spicy) {
+        matchesDietary = item.isSpicy;
+      }
+
+      return matchesCategory &&
+          matchesSearch &&
+          matchesVegetarian &&
+          matchesSpicy &&
+          matchesPrice &&
+          matchesDietary;
+    }).toList();
+
+    return Scaffold(
+      backgroundColor: DiningTheme.background,
+      body: Stack(
         children: [
-          _buildSafariBadgeItem(Icons.star, "★★★★★ 4.9", Colors.amber),
-          _buildSafariBadgeItem(Icons.restaurant, "African Fusion", HotelTheme.primaryGold),
-          _buildSafariBadgeItem(Icons.access_time, "Open till 11PM", Colors.green),
-          _buildSafariBadgeItem(Icons.eco, "Farm to Table", Colors.teal),
+          RefreshIndicator(
+            color: DiningTheme.primaryGold,
+            backgroundColor: DiningTheme.surface,
+            onRefresh: () async {
+              await state.fetchMenu(showLoadingSpinner: false);
+              if (mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('Menu refreshed!'),
+                    duration: Duration(seconds: 1),
+                    backgroundColor: DiningTheme.accentEmerald,
+                  ),
+                );
+              }
+            },
+            child: CustomScrollView(
+              controller: _scrollController,
+              physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
+              slivers: [
+                _buildSliverAppBar(context, state),
+                SliverToBoxAdapter(
+                  child: _buildSearchBarAndFilters(),
+                ),
+                if (_showFilters)
+                  SliverToBoxAdapter(
+                    child: _buildEnhancedFilterPanel(),
+                  ),
+                if (_searchQuery.isEmpty && !state.isLoadingMenu)
+                  SliverToBoxAdapter(
+                    child: _buildCuratedExperiencesCarousel(state),
+                  ),
+                if (!state.isLoadingMenu && state.categories.isNotEmpty)
+                  SliverPersistentHeader(
+                    pinned: true,
+                    delegate: _StickyCategoryHeaderDelegate(
+                      categories: state.categories,
+                      selectedCategory: _selectedCategory,
+                      onCategorySelected: (cat) {
+                        HapticFeedback.selectionClick();
+                        setState(() => _selectedCategory = cat);
+                      },
+                    ),
+                  ),
+                if (state.isLoadingMenu)
+                  SliverToBoxAdapter(
+                    child: _buildMenuShimmer(),
+                  ),
+                if (filteredMenu.isEmpty && !state.isLoadingMenu)
+                  SliverToBoxAdapter(
+                    child: _buildEmptyState("No culinary creations found.", "🍽️", state),
+                  )
+                else
+                  _buildDishSliverList(filteredMenu, state),
+                const SliverToBoxAdapter(
+                  child: SizedBox(height: 140),
+                ),
+              ],
+            ),
+          ),
+          if (state.cartCount > 0)
+            Positioned(
+              bottom: 24,
+              left: 16,
+              right: 16,
+              child: _buildFloatingCartDock(state),
+            ),
         ],
       ),
     );
   }
 
-  Widget _buildSafariBadgeItem(IconData icon, String text, Color color) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(icon, size: 18, color: color),
-        const SizedBox(height: 6),
-        Text(
-          text,
-          style: TextStyle(
-            color: HotelTheme.textPrimary,
-            fontSize: 9,
-            fontWeight: FontWeight.bold,
+  Widget _buildSliverAppBar(BuildContext context, AppState state) {
+    return SliverAppBar(
+      expandedHeight: 180,
+      pinned: true,
+      elevation: 0,
+      automaticallyImplyLeading: false,
+      backgroundColor: DiningTheme.background,
+      actions: [
+        GestureDetector(
+          onTap: () {
+            HapticFeedback.lightImpact();
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('No new dining notifications'),
+                duration: Duration(seconds: 2),
+                backgroundColor: DiningTheme.surface,
+              ),
+            );
+          },
+          child: Container(
+            margin: const EdgeInsets.only(right: 10),
+            width: 42,
+            height: 42,
+            decoration: BoxDecoration(
+              color: DiningTheme.surface,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: DiningTheme.borderLight),
+            ),
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                const Icon(Icons.notifications_none_rounded, color: Colors.white, size: 20),
+                Positioned(
+                  top: 8,
+                  right: 8,
+                  child: Container(
+                    width: 8,
+                    height: 8,
+                    decoration: const BoxDecoration(
+                      color: DiningTheme.primaryGold,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        GestureDetector(
+          onTap: () {
+            HapticFeedback.lightImpact();
+            Navigator.push(
+              context,
+              MaterialPageRoute(builder: (context) => const FoodCartScreen()),
+            );
+          },
+          child: Container(
+            margin: const EdgeInsets.only(right: 16),
+            width: 42,
+            height: 42,
+            decoration: BoxDecoration(
+              color: DiningTheme.surface,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: DiningTheme.borderLight),
+            ),
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                const Icon(Icons.shopping_bag_outlined, color: Colors.white, size: 20),
+                if (state.cartCount > 0)
+                  Positioned(
+                    top: 6,
+                    right: 6,
+                    child: Container(
+                      padding: const EdgeInsets.all(4),
+                      decoration: const BoxDecoration(
+                        color: DiningTheme.primaryGold,
+                        shape: BoxShape.circle,
+                      ),
+                      child: Text(
+                        '${state.cartCount}',
+                        style: const TextStyle(
+                          color: Colors.black,
+                          fontSize: 9,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
           ),
         ),
       ],
-    );
-  }
-
-  Widget _buildChefRecommendation(BuildContext context, AppState state) {
-    return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 20),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            "Today's Chef Recommendation",
-            style: TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.bold,
-              color: HotelTheme.textPrimary,
-            ),
+      flexibleSpace: FlexibleSpaceBar(
+        titlePadding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+        title: const Text(
+          "Seyeya Dining",
+          style: TextStyle(
+            fontSize: 18,
+            fontWeight: FontWeight.bold,
+            color: Colors.white,
+            letterSpacing: -0.3,
           ),
-          const SizedBox(height: 12),
-          Container(
-            decoration: BoxDecoration(
-              color: HotelTheme.backgroundCards,
-              borderRadius: BorderRadius.circular(24),
-              border: Border.all(color: Colors.black.withOpacity(0.06)),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withOpacity(0.05),
-                  blurRadius: 15,
-                  offset: const Offset(0, 8),
-                )
-              ],
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                ClipRRect(
-                  borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-                  child: Image.network(
-                    "https://images.unsplash.com/photo-1519708227418-c8fd9a32b7a2?q=80&w=600&auto=format&fit=crop",
-                    height: 180,
-                    width: double.infinity,
-                    fit: BoxFit.cover,
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Expanded(
-                            child: Text(
-                              "Grilled Tilapia",
-                              style: TextStyle(
-                                fontSize: 18,
-                                fontWeight: FontWeight.bold,
-                                color: HotelTheme.textPrimary,
-                              ),
-                            ),
-                          ),
-                          Text(
-                            state.formatPrice(32.00),
-                            style: TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.bold,
-                              color: HotelTheme.primaryGold,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 4),
-                      Row(
-                        children: const [
-                          Icon(Icons.star, color: Colors.amber, size: 14),
-                          Icon(Icons.star, color: Colors.amber, size: 14),
-                          Icon(Icons.star, color: Colors.amber, size: 14),
-                          Icon(Icons.star, color: Colors.amber, size: 14),
-                          Icon(Icons.star, color: Colors.amber, size: 14),
-                          SizedBox(width: 6),
-                          Text(
-                            "★★★★★ (Chef James Special)",
-                            style: TextStyle(color: Colors.grey, fontSize: 11, fontStyle: FontStyle.italic),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        "Fresh woodfired Grilled Tilapia prepared by Chef James, seasoned with wild garlic, indigenous bush herbs, served with organic tubers.",
-                        style: TextStyle(
-                          fontSize: 13,
-                          color: HotelTheme.textSecondary,
-                          height: 1.4,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      Row(
-                        children: [
-                          _buildMiniChip("⏱ 20 min"),
-                          const SizedBox(width: 8),
-                          _buildMiniChip("🔥 Mild"),
-                          const SizedBox(width: 8),
-                          _buildMiniChip("🥩 Protein-Rich"),
-                          const SizedBox(width: 8),
-                          _buildMiniChip("🌱 Organic"),
-                        ],
-                      ),
-                      const SizedBox(height: 16),
-                      SizedBox(
-                        width: double.infinity,
-                        child: ElevatedButton(
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: HotelTheme.primaryGold,
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(30)),
-                            padding: const EdgeInsets.symmetric(vertical: 12),
-                          ),
-                          onPressed: () {
-                            final customTilapia = FoodItem(
-                              id: "chef_grilled_tilapia",
-                              name: "Grilled Tilapia",
-                              description: "Fresh woodfired Grilled Tilapia prepared by Chef James.",
-                              price: 32.0,
-                              imageUrl: "https://images.unsplash.com/photo-1519708227418-c8fd9a32b7a2?q=80&w=600&auto=format&fit=crop",
-                              categoryId: 999,
-                              prepTime: "20 min",
-                              rating: 4.9,
-                              isSpicy: false,
-                              isVegetarian: false,
-                              extras: [],
-                            );
-                            state.addToCart(customTilapia);
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text("Added Grilled Tilapia to cart"),
-                                duration: Duration(seconds: 1),
-                              ),
-                            );
-                          },
-                          child: const Text(
-                            "Reserve",
-                            style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildMiniChip(String label) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      decoration: BoxDecoration(
-        color: Colors.black.withOpacity(0.04),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Text(
-        label,
-        style: TextStyle(
-          fontSize: 10,
-          fontWeight: FontWeight.bold,
-          color: HotelTheme.textSecondary,
         ),
-      ),
-    );
-  }
-
-  Widget _buildPremiumSearchBar() {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 20.0),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-        decoration: BoxDecoration(
-          color: HotelTheme.backgroundCards,
-          borderRadius: BorderRadius.circular(30),
-          border: Border.all(color: Colors.black.withOpacity(0.06)),
-        ),
-        child: Row(
+        background: Stack(
+          fit: StackFit.expand,
           children: [
-            Icon(Icons.search, size: 18, color: Colors.orange[400]),
-            const SizedBox(width: 8),
-            Expanded(
-              child: TextField(
-                controller: _searchController,
-                onChanged: (val) {
-                  setState(() {
-                    _searchQuery = val;
-                  });
-                },
-                style: TextStyle(fontSize: 14, color: HotelTheme.textPrimary),
-                decoration: InputDecoration(
-                  hintText: "Search Signature Dishes",
-                  hintStyle: TextStyle(color: HotelTheme.textSecondary.withOpacity(0.5)),
-                  border: InputBorder.none,
-                  isDense: true,
-                ),
-              ),
+            Image.network(
+              "https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?auto=format&fit=crop&w=1200&q=80",
+              fit: BoxFit.cover,
             ),
-            if (_searchQuery.isNotEmpty)
-              IconButton(
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(),
-                icon: Icon(Icons.clear, size: 18, color: HotelTheme.textSecondary),
-                onPressed: () {
-                  setState(() {
-                    _searchController.clear();
-                    _searchQuery = "";
-                  });
-                },
-              ),
-            const SizedBox(width: 4),
-            GestureDetector(
-              onTap: () {
-                setState(() {
-                  _showFilters = !_showFilters;
-                });
-              },
-              child: Icon(
-                Icons.tune_outlined,
-                size: 20,
-                color: _showFilters ? HotelTheme.primaryGold : HotelTheme.textSecondary,
+            Container(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    Colors.black.withOpacity(0.35),
+                    DiningTheme.background.withOpacity(0.85),
+                    DiningTheme.background,
+                  ],
+                ),
               ),
             ),
           ],
@@ -3633,257 +1394,484 @@ class _RestaurantMenuScreenState extends State<RestaurantMenuScreen> with Automa
     );
   }
 
-  Widget _buildCuisineMoodCollections() {
-    final List<Map<String, String>> collections = [
-      {
-        "title": "African Fusion",
-        "count": "8 Dishes",
-        "image": "https://images.unsplash.com/photo-1544025162-d76694265947?q=80&w=300&auto=format&fit=crop"
-      },
-      {
-        "title": "Woodfired Grill",
-        "count": "12 Dishes",
-        "image": "https://images.unsplash.com/photo-1555939594-58d7cb561ad1?q=80&w=300&auto=format&fit=crop"
-      },
-      {
-        "title": "Wilderness Salads",
-        "count": "5 Dishes",
-        "image": "https://images.unsplash.com/photo-1512621776951-a57141f2eefd?q=80&w=300&auto=format&fit=crop"
-      },
-      {
-        "title": "Lodge Cocktails",
-        "count": "6 Dishes",
-        "image": "https://images.unsplash.com/photo-1514362545857-3bc16c4c7d1b?q=80&w=300&auto=format&fit=crop"
-      },
-    ];
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 20.0),
-          child: Text(
-            "Cuisine Collections",
-            style: TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.bold,
-              color: HotelTheme.textPrimary,
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-        SizedBox(
-          height: 140,
-          child: ListView.builder(
-            scrollDirection: Axis.horizontal,
-            physics: const BouncingScrollPhysics(),
-            padding: const EdgeInsets.symmetric(horizontal: 16.0),
-            itemCount: collections.length,
-            itemBuilder: (context, index) {
-              final col = collections[index];
-              return GestureDetector(
-                onTap: () {
-                  setState(() {
-                    _searchQuery = col["title"]!;
-                    _searchController.text = col["title"]!;
-                  });
-                },
-                child: Container(
-                  width: 140,
-                  margin: const EdgeInsets.symmetric(horizontal: 4.0),
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(20),
-                    image: DecorationImage(
-                      image: NetworkImage(col["image"]!),
-                      fit: BoxFit.cover,
-                    ),
-                  ),
-                  child: Container(
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(20),
-                      gradient: LinearGradient(
-                        colors: [
-                          Colors.black.withOpacity(0.7),
-                          Colors.black.withOpacity(0.1),
-                        ],
-                        begin: Alignment.bottomCenter,
-                        end: Alignment.topCenter,
-                      ),
-                    ),
-                    padding: const EdgeInsets.all(12),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisAlignment: MainAxisAlignment.end,
-                      children: [
-                        Text(
-                          col["title"]!,
-                          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
-                        ),
-                        Text(
-                          col["count"]!,
-                          style: TextStyle(color: Colors.white.withOpacity(0.7), fontSize: 10),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              );
-            },
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildCategorySelectorRow(AppState state) {
-    if (state.categories.isEmpty) return const SizedBox.shrink();
-    return SizedBox(
-      height: 38,
-      child: ListView.builder(
-        scrollDirection: Axis.horizontal,
-        physics: const BouncingScrollPhysics(),
-        padding: const EdgeInsets.symmetric(horizontal: 20.0),
-        itemCount: state.categories.length + 1,
-        itemBuilder: (context, index) {
-          final isAllOption = index == 0;
-          final category = isAllOption ? null : state.categories[index - 1];
-          final isSelected = isAllOption ? _selectedCategory == null : _selectedCategory?.id == category?.id;
-
-          String emoji = "🍽";
-          final catName = (category?.name ?? "").toLowerCase();
-          if (isAllOption) {
-            emoji = "🍽";
-          } else if (catName.contains("breakfast")) {
-            emoji = "🍳";
-          } else if (catName.contains("dining") || catName.contains("main") || catName.contains("grill")) {
-            emoji = "🥩";
-          } else if (catName.contains("dessert") || catName.contains("sweet") || catName.contains("cake")) {
-            emoji = "🍰";
-          } else if (catName.contains("drink") || catName.contains("wine") || catName.contains("beverage") || catName.contains("cocktail")) {
-            emoji = "🍷";
-          } else if (catName.contains("salad") || catName.contains("veg")) {
-            emoji = "🥗";
-          }
-
-          final label = isAllOption ? "All" : "$emoji ${category?.name}";
-          
-          return Padding(
-            padding: const EdgeInsets.only(right: 8.0),
-            child: ChoiceChip(
-              label: Text(
-                label,
-                style: TextStyle(
-                  color: isSelected ? Colors.white : HotelTheme.textSecondary,
-                  fontWeight: FontWeight.bold,
-                  fontSize: 12,
-                ),
-              ),
-              selected: isSelected,
-              onSelected: (selected) {
-                if (selected) {
-                  setState(() {
-                    _selectedCategory = category;
-                  });
-                }
-              },
-              selectedColor: HotelTheme.primaryGold,
-              backgroundColor: HotelTheme.backgroundCards,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(20),
-                side: BorderSide(
-                  color: isSelected ? HotelTheme.primaryGold : Colors.black.withOpacity(0.06),
-                ),
-              ),
-              showCheckmark: false,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            ),
-          );
-        },
-      ),
-    );
-  }
-
-  Widget _buildFilterPillsRow() {
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      physics: const BouncingScrollPhysics(),
-      padding: const EdgeInsets.symmetric(horizontal: 20.0),
-      child: Row(
+  Widget _buildSearchBarAndFilters() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
+      child: Column(
         children: [
-          _buildFilterPill(
-            label: "Vegetarian",
-            icon: Icons.spa_outlined,
-            activeColor: Colors.green,
-            isActive: _onlyVegetarian,
-            onTap: () {
-              setState(() {
-                _onlyVegetarian = !_onlyVegetarian;
-              });
-            },
-          ),
-          _buildFilterPill(
-            label: "Spicy",
-            icon: Icons.whatshot_outlined,
-            activeColor: Colors.orange,
-            isActive: _onlySpicy,
-            onTap: () {
-              setState(() {
-                _onlySpicy = !_onlySpicy;
-              });
-            },
-          ),
-          _buildFilterPill(
-            label: "Bestseller",
-            icon: Icons.workspace_premium_outlined,
-            activeColor: Colors.purple,
-            isActive: false,
-            onTap: () {},
-          ),
-          _buildFilterPill(
-            label: "Top Rated",
-            icon: Icons.star_border_rounded,
-            activeColor: Colors.amber,
-            isActive: false,
-            onTap: () {},
+          Container(
+            height: 48,
+            decoration: BoxDecoration(
+              color: DiningTheme.surface,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: DiningTheme.borderLight),
+            ),
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            child: Row(
+              children: [
+                const Icon(Icons.search_rounded, color: DiningTheme.textMuted, size: 20),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TextField(
+                    controller: _searchController,
+                    onChanged: (val) => _searchDebouncer(val),
+                    style: const TextStyle(color: DiningTheme.textPrimary, fontSize: 13),
+                    decoration: const InputDecoration(
+                      hintText: "Search dishes, drinks, ingredients...",
+                      hintStyle: TextStyle(color: DiningTheme.textMuted, fontSize: 13),
+                      border: InputBorder.none,
+                      isDense: true,
+                    ),
+                  ),
+                ),
+                if (_searchController.text.isNotEmpty)
+                  GestureDetector(
+                    onTap: () {
+                      _searchController.clear();
+                      setState(() => _searchQuery = "");
+                    },
+                    child: const Icon(Icons.close_rounded, color: DiningTheme.textMuted, size: 18),
+                  ),
+                const SizedBox(width: 8),
+                GestureDetector(
+                  onTap: () => setState(() => _showFilters = !_showFilters),
+                  child: Container(
+                    padding: const EdgeInsets.all(6),
+                    decoration: BoxDecoration(
+                      color: _showFilters ? DiningTheme.primaryGold : Colors.white.withOpacity(0.05),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Icon(
+                      Icons.tune_rounded,
+                      color: _showFilters ? Colors.black : DiningTheme.textMuted,
+                      size: 18,
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildFilterPill({
-    required String label,
-    required IconData icon,
-    required Color activeColor,
-    required bool isActive,
-    required VoidCallback onTap,
-  }) {
-    return Padding(
-      padding: const EdgeInsets.only(right: 8.0),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(20),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 200),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+  Widget _buildEnhancedFilterPanel() {
+    return Container(
+      margin: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: DiningTheme.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: DiningTheme.borderLight),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Dietary Preferences',
+            style: TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 8),
+          _DietaryFilterChips(
+            selected: _selectedDietaryPref,
+            onChanged: (pref) {
+              setState(() {
+                _selectedDietaryPref = pref;
+                if (pref == DietaryPreference.vegetarian) {
+                  _onlyVegetarian = true;
+                } else if (pref == DietaryPreference.spicy) {
+                  _onlySpicy = true;
+                } else {
+                  _onlyVegetarian = false;
+                  _onlySpicy = false;
+                }
+              });
+            },
+          ),
+          const SizedBox(height: 14),
+          const Text(
+            'Price Range (UGX)',
+            style: TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 4),
+          _PriceRangeFilter(
+            onChanged: (values) => setState(() => _priceRangeValues = values),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCuratedExperiencesCarousel(AppState state) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Padding(
+          padding: EdgeInsets.fromLTRB(20, 8, 20, 10),
+          child: Text("Curated Dining Experiences", style: DiningTheme.titleMedium),
+        ),
+        SizedBox(
+          height: 155,
+          child: ListView.builder(
+            scrollDirection: Axis.horizontal,
+            physics: const BouncingScrollPhysics(),
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            itemCount: _promotionalPackages.length,
+            itemBuilder: (context, index) {
+              final promo = _promotionalPackages[index];
+              return _buildExperienceCard(promo, state);
+            },
+          ),
+        ),
+        const SizedBox(height: 12),
+      ],
+    );
+  }
+
+  Widget _buildExperienceCard(PromotionalPackage package, AppState state) {
+    return GestureDetector(
+      onTap: () {
+        HapticFeedback.lightImpact();
+        _showPackageDetailModal(context, package, state);
+      },
+      child: Container(
+        width: 260,
+        margin: const EdgeInsets.symmetric(horizontal: 4),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(16),
+          image: DecorationImage(image: NetworkImage(package.imageUrl), fit: BoxFit.cover),
+        ),
+        child: Container(
           decoration: BoxDecoration(
-            color: isActive ? activeColor.withOpacity(0.12) : HotelTheme.backgroundCards,
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(
-              color: isActive ? activeColor : Colors.black.withOpacity(0.06),
-              width: 1,
+            borderRadius: BorderRadius.circular(16),
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [Colors.transparent, Colors.black.withOpacity(0.85)],
             ),
           ),
-          child: Row(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.end,
             children: [
-              Icon(icon, size: 14, color: isActive ? activeColor : HotelTheme.textSecondary),
-              const SizedBox(width: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: DiningTheme.primaryGold,
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  package.tag,
+                  style: const TextStyle(
+                      fontSize: 9, fontWeight: FontWeight.bold, color: Colors.black),
+                ),
+              ),
+              const SizedBox(height: 4),
               Text(
-                label,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: isActive ? activeColor : HotelTheme.textSecondary,
+                package.title,
+                style: const TextStyle(
+                    color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              Text(
+                package.priceText,
+                style: const TextStyle(
+                    color: DiningTheme.primaryGold, fontSize: 12, fontWeight: FontWeight.w600),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showPackageDetailModal(
+      BuildContext context, PromotionalPackage package, AppState state) {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (context) => Container(
+        padding: const EdgeInsets.all(24),
+        decoration: const BoxDecoration(
+          color: DiningTheme.surface,
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Center(
+              child: Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: Colors.white24,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(16),
+              child: Image.network(
+                package.imageUrl,
+                height: 180,
+                width: double.infinity,
+                fit: BoxFit.cover,
+              ),
+            ),
+            const SizedBox(height: 16),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Expanded(
+                  child: Text(
+                    package.title,
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+                Text(
+                  package.priceText,
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                    color: DiningTheme.primaryGold,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              package.description,
+              style: const TextStyle(color: DiningTheme.textMuted, fontSize: 13, height: 1.4),
+            ),
+            const SizedBox(height: 16),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: package.highlights
+                  .map(
+                    (h) => Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: DiningTheme.background,
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Text(
+                        "✓ $h",
+                        style: const TextStyle(fontSize: 11, color: Colors.white70),
+                      ),
+                    ),
+                  )
+                  .toList(),
+            ),
+            const SizedBox(height: 24),
+            SizedBox(
+              width: double.infinity,
+              height: 50,
+              child: ElevatedButton(
+                onPressed: () {
+                  Navigator.pop(context);
+                  HapticFeedback.mediumImpact();
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text('Reservation request sent for ${package.title}!'),
+                      backgroundColor: DiningTheme.primaryGold,
+                    ),
+                  );
+                },
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: DiningTheme.primaryGold,
+                  foregroundColor: Colors.black,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                ),
+                child: const Text("RESERVE THIS PACKAGE",
+                    style: TextStyle(fontWeight: FontWeight.bold)),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDishSliverList(List<FoodItem> items, AppState state) {
+    return SliverPadding(
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+      sliver: SliverList(
+        delegate: SliverChildBuilderDelegate(
+          (context, index) {
+            final item = items[index];
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 14),
+              child: _buildLuxuryDishCard(item, state),
+            );
+          },
+          childCount: items.length,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLuxuryDishCard(FoodItem item, AppState state) {
+    return Container(
+      decoration: BoxDecoration(
+        color: DiningTheme.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: DiningTheme.borderLight),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: () {
+          HapticFeedback.lightImpact();
+          _trackRecentlyViewed(item);
+          Navigator.push(
+            context,
+            MaterialPageRoute(builder: (context) => FoodDetailScreen(foodItem: item)),
+          );
+        },
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Stack(
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: Image.network(
+                      item.imageUrl.isNotEmpty
+                          ? item.imageUrl
+                          : "https://images.unsplash.com/photo-1544025162-d76694265947?auto=format&fit=crop&w=400&q=80",
+                      width: 96,
+                      height: 96,
+                      fit: BoxFit.cover,
+                      errorBuilder: (context, error, stackTrace) => Container(
+                        height: 96,
+                        width: 96,
+                        color: DiningTheme.surfaceElevated,
+                        child: const Icon(Icons.restaurant, color: Colors.grey, size: 32),
+                      ),
+                    ),
+                  ),
+                  if (item.isVegetarian || item.isSpicy)
+                    Positioned(
+                      top: 6,
+                      left: 6,
+                      child: Container(
+                        padding: const EdgeInsets.all(4),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withOpacity(0.7),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          item.isVegetarian ? "🌱" : "🌶️",
+                          style: const TextStyle(fontSize: 10),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Expanded(
+                          child: Text(
+                            item.name,
+                            style: const TextStyle(
+                              color: DiningTheme.textPrimary,
+                              fontSize: 14,
+                              fontWeight: FontWeight.bold,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        Text(
+                          state.formatPrice(item.price),
+                          style: const TextStyle(
+                            color: DiningTheme.primaryGold,
+                            fontSize: 14,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      item.description,
+                      style: DiningTheme.bodySmall,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Row(
+                          children: [
+                            const Icon(Icons.star_rounded, color: Colors.amber, size: 14),
+                            const SizedBox(width: 2),
+                            Text(
+                              item.rating.toStringAsFixed(1),
+                              style: const TextStyle(
+                                  color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
+                            ),
+                            const SizedBox(width: 8),
+                            const Icon(Icons.access_time, color: DiningTheme.textMuted, size: 12),
+                            const SizedBox(width: 2),
+                            Text(item.prepTime, style: DiningTheme.bodySmall),
+                          ],
+                        ),
+                        GestureDetector(
+                          onTap: () {
+                            HapticFeedback.mediumImpact();
+                            state.addToCart(item);
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text('Added ${item.name} to cart!'),
+                                backgroundColor: DiningTheme.primaryGold,
+                                duration: const Duration(seconds: 1),
+                              ),
+                            );
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: DiningTheme.primaryGold,
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: const Row(
+                              children: [
+                                Icon(Icons.add, color: Colors.black, size: 14),
+                                SizedBox(width: 2),
+                                Text(
+                                  "Add",
+                                  style: TextStyle(
+                                      color: Colors.black,
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.bold),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
                 ),
               ),
             ],
@@ -3893,234 +1881,285 @@ class _RestaurantMenuScreenState extends State<RestaurantMenuScreen> with Automa
     );
   }
 
-  Widget _buildMockupFoodCard(FoodItem item, AppState state) {
+  Widget _buildFloatingCartDock(AppState state) {
     return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
       decoration: BoxDecoration(
-        color: HotelTheme.backgroundCards,
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: Colors.black.withOpacity(0.06)),
+        color: DiningTheme.surface.withOpacity(0.96),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: DiningTheme.primaryGold.withOpacity(0.4)),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.03),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
+            color: Colors.black.withOpacity(0.5),
+            blurRadius: 20,
+            offset: const Offset(0, 10),
           ),
         ],
       ),
-      child: InkWell(
-        onTap: () {
-          Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (context) => FoodDetailScreen(foodItem: item),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Expanded(
+            child: Row(
+              children: [
+                Stack(
+                  children: [
+                    const Icon(Icons.shopping_bag_outlined, color: DiningTheme.primaryGold, size: 24),
+                    Positioned(
+                      right: 0,
+                      top: 0,
+                      child: Container(
+                        padding: const EdgeInsets.all(3),
+                        decoration: const BoxDecoration(
+                          color: DiningTheme.accentEmerald,
+                          shape: BoxShape.circle,
+                        ),
+                        child: Text(
+                          "${state.cartCount}",
+                          style: const TextStyle(
+                              fontSize: 8, color: Colors.white, fontWeight: FontWeight.bold),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        "${state.cartCount} Courses Selected",
+                        style: const TextStyle(
+                            color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      Text(
+                        "Delivering to Room 402",
+                        style: const TextStyle(color: DiningTheme.textMuted, fontSize: 11),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
-          );
-        },
-        borderRadius: BorderRadius.circular(24),
-        child: Padding(
+          ),
+          const SizedBox(width: 10),
+          ElevatedButton(
+            onPressed: () {
+              HapticFeedback.mediumImpact();
+              Navigator.push(
+                context,
+                MaterialPageRoute(builder: (context) => const FoodCartScreen()),
+              );
+            },
+            style: ElevatedButton.styleFrom(
+              backgroundColor: DiningTheme.primaryGold,
+              foregroundColor: Colors.black,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            ),
+            child: Row(
+              children: [
+                Text(
+                  "View Cart • ${state.formatPrice(state.cartTotal)}",
+                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+                ),
+                const SizedBox(width: 4),
+                const Icon(Icons.arrow_forward_rounded, size: 14),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMenuShimmer() {
+    return ListView.builder(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      itemCount: 4,
+      itemBuilder: (context, index) {
+        return Container(
+          margin: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
           padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: DiningTheme.surface,
+            borderRadius: BorderRadius.circular(16),
+          ),
           child: Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(16),
-                child: Image.network(
-                  item.imageUrl,
-                  height: 95,
-                  width: 95,
-                  fit: BoxFit.cover,
-                  errorBuilder: (context, error, stackTrace) {
-                    return Container(
-                      height: 95,
-                      width: 95,
-                      color: Colors.grey[100],
-                      alignment: Alignment.center,
-                      child: Icon(Icons.restaurant, color: Colors.orange[400], size: 28),
-                    );
-                  },
+              Container(
+                height: 90,
+                width: 90,
+                decoration: BoxDecoration(
+                  color: Colors.white10,
+                  borderRadius: BorderRadius.circular(12),
                 ),
               ),
               const SizedBox(width: 16),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(
-                      item.name,
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
-                        color: HotelTheme.textPrimary,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Row(
-                      children: const [
-                        Icon(Icons.star, color: Colors.amber, size: 12),
-                        Icon(Icons.star, color: Colors.amber, size: 12),
-                        Icon(Icons.star, color: Colors.amber, size: 12),
-                        Icon(Icons.star, color: Colors.amber, size: 12),
-                        Icon(Icons.star_half, color: Colors.amber, size: 12),
-                        SizedBox(width: 4),
-                        Text(
-                          "4.8 (123 Reviews)",
-                          style: TextStyle(color: Colors.grey, fontSize: 10),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                    Row(
-                      children: [
-                        Text("⏱ ${item.prepTime}", style: const TextStyle(fontSize: 10, color: Colors.grey)),
-                        const SizedBox(width: 6),
-                        if (item.isSpicy) ...[
-                          const Text("🔥 Mild", style: TextStyle(fontSize: 10, color: Colors.orange)),
-                          const SizedBox(width: 6),
-                        ],
-                        Text(
-                          item.isVegetarian ? "🌿 Organic" : "🥩 Protein",
-                          style: const TextStyle(fontSize: 10, color: Colors.grey),
-                        ),
-                      ],
-                    ),
+                    Container(height: 16, width: 130, color: Colors.white10),
                     const SizedBox(height: 8),
-                    Text(
-                      state.formatPrice(item.price),
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w800,
-                        color: HotelTheme.primaryGold,
-                      ),
-                    ),
+                    Container(height: 12, width: 90, color: Colors.white10),
                   ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              InkWell(
-                onTap: () {
-                  state.addToCart(item);
-                },
-                borderRadius: BorderRadius.circular(16),
-                child: Container(
-                  width: 38,
-                  height: 38,
-                  decoration: BoxDecoration(
-                    color: HotelTheme.primaryGold,
-                    shape: BoxShape.circle,
-                    boxShadow: [
-                      BoxShadow(
-                        color: HotelTheme.primaryGold.withOpacity(0.3),
-                        blurRadius: 6,
-                        offset: const Offset(0, 3),
-                      )
-                    ],
-                  ),
-                  child: const Center(
-                    child: Icon(Icons.add, color: Colors.black, size: 18),
-                  ),
                 ),
               ),
             ],
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 
-  Widget _buildFloatingCartBar(AppState state) {
-    return Container(
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: Colors.white.withOpacity(0.15), width: 0.5),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.25),
-            blurRadius: 20,
-            offset: const Offset(0, 10),
-          )
-        ],
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(24),
-        child: GlassCard(
-          blur: 15,
-          radius: 24,
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Row(
-                children: [
-                  const Icon(Icons.shopping_bag_outlined, color: Colors.orange, size: 22),
-                  const SizedBox(width: 12),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        "🛒 ${state.cartCount} Courses Selected",
-                        style: TextStyle(
-                          color: HotelTheme.textPrimary,
-                          fontWeight: FontWeight.bold,
-                          fontSize: 14,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        "Fine Dining Order",
-                        style: TextStyle(
-                          color: HotelTheme.textSecondary.withOpacity(0.7),
-                          fontSize: 11,
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
+  Widget _buildEmptyState(String message, String emoji, AppState state) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(40.0),
+        child: Column(
+          children: [
+            Text(emoji, style: const TextStyle(fontSize: 48)),
+            const SizedBox(height: 12),
+            Text(
+              message,
+              style: const TextStyle(color: Colors.white70, fontSize: 15, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 16),
+            ElevatedButton(
+              onPressed: () {
+                setState(() {
+                  _searchQuery = '';
+                  _searchController.clear();
+                  _onlyVegetarian = false;
+                  _onlySpicy = false;
+                  _selectedDietaryPref = DietaryPreference.all;
+                  _priceRangeValues = const RangeValues(0, 1000000);
+                  if (state.categories.isNotEmpty) {
+                    _selectedCategory = state.categories.first;
+                  }
+                });
+              },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: DiningTheme.primaryGold,
+                foregroundColor: Colors.black,
               ),
-              InkWell(
-                onTap: () {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (context) => FoodCartScreen(),
-                    ),
-                  );
-                },
-                child: Row(
-                  children: [
-                    Text(
-                      state.formatPrice(state.cartTotal),
-                      style: TextStyle(
-                        color: HotelTheme.primaryGold,
-                        fontWeight: FontWeight.bold,
-                        fontSize: 16,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    const Text(
-                      "Review Order →",
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.bold,
-                        fontSize: 13,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
+              child: const Text('Reset All Filters'),
+            ),
+          ],
         ),
       ),
     );
   }
 }
 
-// ==========================================
-// 2. FOOD DETAIL SCREEN (DISH MODIFIERS)
-// ==========================================
+// ============================================================================
+// 2. PINNED CATEGORY HEADER DELEGATE
+// ============================================================================
+class _StickyCategoryHeaderDelegate extends SliverPersistentHeaderDelegate {
+  final List<MenuCategory> categories;
+  final MenuCategory? selectedCategory;
+  final Function(MenuCategory?) onCategorySelected;
+
+  _StickyCategoryHeaderDelegate({
+    required this.categories,
+    required this.selectedCategory,
+    required this.onCategorySelected,
+  });
+
+  @override
+  double get minExtent => 50;
+  @override
+  double get maxExtent => 50;
+
+  @override
+  Widget build(BuildContext context, double shrinkOffset, bool overlapsContent) {
+    return Container(
+      color: DiningTheme.background,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        physics: const BouncingScrollPhysics(),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: GestureDetector(
+              onTap: () => onCategorySelected(null),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 200),
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                decoration: BoxDecoration(
+                  color: selectedCategory == null ? DiningTheme.primaryGold : DiningTheme.surface,
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(
+                    color: selectedCategory == null
+                        ? DiningTheme.primaryGold
+                        : DiningTheme.borderLight,
+                  ),
+                ),
+                child: Center(
+                  child: Text(
+                    "All Dishes",
+                    style: TextStyle(
+                      color: selectedCategory == null ? Colors.black : DiningTheme.textMuted,
+                      fontSize: 12,
+                      fontWeight: selectedCategory == null ? FontWeight.bold : FontWeight.w500,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          ...categories.map((cat) {
+            final isSelected = selectedCategory?.id == cat.id;
+            return Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: GestureDetector(
+                onTap: () => onCategorySelected(cat),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 200),
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: isSelected ? DiningTheme.primaryGold : DiningTheme.surface,
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(
+                      color: isSelected ? DiningTheme.primaryGold : DiningTheme.borderLight,
+                    ),
+                  ),
+                  child: Center(
+                    child: Text(
+                      cat.name,
+                      style: TextStyle(
+                        color: isSelected ? Colors.black : DiningTheme.textMuted,
+                        fontSize: 12,
+                        fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+          }),
+        ],
+      ),
+    );
+  }
+
+  @override
+  bool shouldRebuild(covariant _StickyCategoryHeaderDelegate oldDelegate) {
+    return oldDelegate.selectedCategory?.id != selectedCategory?.id ||
+        oldDelegate.categories != categories;
+  }
+}
+
+// ============================================================================
+// 3. FOOD DETAIL SCREEN
+// ============================================================================
 class FoodDetailScreen extends StatefulWidget {
   final FoodItem foodItem;
 
@@ -4132,8 +2171,8 @@ class FoodDetailScreen extends StatefulWidget {
 
 class _FoodDetailScreenState extends State<FoodDetailScreen> {
   int _quantity = 1;
-  String _spiciness = "Medium"; // "Mild", "Medium", "Spicy"
-  String _portion = "Regular"; // "Regular", "Large"
+  String _spiciness = "Medium";
+  String _portion = "Regular";
   final TextEditingController _notesController = TextEditingController();
   MenuChoice? _selectedChoice;
   MenuAccompaniment? _selectedAccompaniment;
@@ -4156,69 +2195,6 @@ class _FoodDetailScreenState extends State<FoodDetailScreen> {
     super.dispose();
   }
 
-  Widget _buildHorizontalSelectableCard({
-    required String title,
-    required String? priceText,
-    required bool isSelected,
-    required VoidCallback onTap,
-    IconData? leadingIcon,
-  }) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        margin: const EdgeInsets.only(right: 12),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        decoration: BoxDecoration(
-          color: isSelected ? HotelTheme.primaryGold.withOpacity(0.12) : Colors.white.withOpacity(0.03),
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(
-            color: isSelected ? HotelTheme.primaryGold : Colors.white.withOpacity(0.08),
-            width: 1.5,
-          ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (leadingIcon != null) ...[
-              Icon(
-                leadingIcon,
-                color: isSelected ? HotelTheme.primaryGold : Colors.white30,
-                size: 18,
-              ),
-              const SizedBox(width: 8),
-            ],
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisAlignment: MainAxisAlignment.center,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  title,
-                  style: TextStyle(
-                    color: isSelected ? HotelTheme.primaryGold : HotelTheme.textPrimary,
-                    fontSize: 13,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                if (priceText != null) ...[
-                  const SizedBox(height: 4),
-                  Text(
-                    priceText,
-                    style: TextStyle(
-                      color: HotelTheme.primaryGold,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final state = AppStateProvider.of(context);
@@ -4236,66 +2212,36 @@ class _FoodDetailScreenState extends State<FoodDetailScreen> {
     final finalPrice = (basePrice + portionMarkup) * _quantity;
 
     return Scaffold(
+      backgroundColor: DiningTheme.background,
       body: Stack(
         children: [
-          Container(decoration: BoxDecoration(gradient: HotelTheme.bgGradient)),
-          
           SingleChildScrollView(
             physics: const BouncingScrollPhysics(),
             padding: const EdgeInsets.only(bottom: 120),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // 1. Large Top Hero Image
                 Stack(
                   children: [
-                    Hero(
-                      tag: 'food_${widget.foodItem.id}',
-                      child: SizedBox(
-                        height: 320,
-                        width: double.infinity,
-                        child: Image.network(
-                          widget.foodItem.imageUrl,
-                          fit: BoxFit.cover,
-                          errorBuilder: (context, error, stackTrace) {
-                            return Container(
-                              height: 320,
-                              color: Colors.white.withOpacity(0.05),
-                              child: Center(
-                                child: Icon(
-                                  Icons.restaurant_menu_outlined,
-                                  color: HotelTheme.primaryGold,
-                                  size: 64,
-                                ),
-                              ),
-                            );
-                          },
-                        ),
-                      ),
-                    ),
-                    Container(
-                      height: 320,
+                    Image.network(
+                      widget.foodItem.imageUrl,
+                      height: 300,
                       width: double.infinity,
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          colors: [
-                            Colors.black.withOpacity(0.7),
-                            Colors.black.withOpacity(0.1),
-                            Colors.transparent,
-                          ],
-                          begin: Alignment.bottomCenter,
-                          end: Alignment.topCenter,
+                      fit: BoxFit.cover,
+                      errorBuilder: (context, error, stackTrace) => Container(
+                        height: 300,
+                        color: DiningTheme.surface,
+                        child: const Center(
+                          child: Icon(Icons.restaurant_menu,
+                              color: DiningTheme.primaryGold, size: 64),
                         ),
                       ),
                     ),
                     Positioned(
                       top: 44,
                       left: 16,
-                      child: Container(
-                        decoration: BoxDecoration(
-                          color: Colors.black.withOpacity(0.5),
-                          shape: BoxShape.circle,
-                        ),
+                      child: CircleAvatar(
+                        backgroundColor: Colors.black.withOpacity(0.5),
                         child: IconButton(
                           icon: const Icon(Icons.arrow_back, color: Colors.white),
                           onPressed: () => Navigator.pop(context),
@@ -4304,377 +2250,118 @@ class _FoodDetailScreenState extends State<FoodDetailScreen> {
                     ),
                   ],
                 ),
-                
-                // 2. Title, Ratings & Price
                 Padding(
                   padding: const EdgeInsets.all(20.0),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Row(
-                        children: [
-                          const Icon(Icons.star, color: Colors.amber, size: 16),
-                          const SizedBox(width: 6),
-                          Text(
-                            "${widget.foodItem.rating.toStringAsFixed(1)} Rating",
-                            style: TextStyle(color: HotelTheme.textSecondary, fontSize: 12, fontWeight: FontWeight.bold),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
                           Expanded(
                             child: Text(
                               widget.foodItem.name,
-                              style: TextStyle(
-                                fontSize: 24, 
-                                fontWeight: FontWeight.bold, 
-                                color: HotelTheme.textPrimary,
+                              style: const TextStyle(
+                                fontSize: 24,
+                                fontWeight: FontWeight.bold,
+                                color: Colors.white,
                                 letterSpacing: -0.5,
                               ),
                             ),
                           ),
                           Text(
                             state.formatPrice(widget.foodItem.price),
-                            style: TextStyle(
-                              fontSize: 24, 
-                              fontWeight: FontWeight.bold, 
-                              color: HotelTheme.primaryGold,
+                            style: const TextStyle(
+                              fontSize: 24,
+                              fontWeight: FontWeight.bold,
+                              color: DiningTheme.primaryGold,
                             ),
                           ),
                         ],
                       ),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: 8),
                       Text(
                         widget.foodItem.description,
-                        style: TextStyle(color: HotelTheme.textSecondary, height: 1.5, fontSize: 13),
+                        style: const TextStyle(
+                            color: DiningTheme.textMuted, height: 1.4, fontSize: 13),
                       ),
-                      const SizedBox(height: 12),
-                      Row(
-                        children: [
-                          Icon(Icons.access_time_rounded, size: 14, color: HotelTheme.primaryGold),
-                          const SizedBox(width: 6),
-                          Text(
-                            "Preparation time: ${widget.foodItem.prepTime}",
-                            style: TextStyle(color: HotelTheme.textSecondary, fontSize: 12, fontWeight: FontWeight.w500),
-                          ),
-                        ],
-                      ),
-                      const Divider(color: Colors.white10, height: 32),
-
-                      // 6. Spice Level (if applicable)
-                      if (widget.foodItem.isSpicy) ...[
-                        Text("Spice Modifier", style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: HotelTheme.textPrimary)),
-                        const SizedBox(height: 12),
-                        Row(
-                          children: ["Mild", "Medium", "Spicy"].map((opt) {
-                            final isSel = _spiciness == opt;
-                            return Expanded(
-                              child: Container(
-                                margin: const EdgeInsets.symmetric(horizontal: 4),
-                                child: InteractiveCard(
-                                  onTap: () => setState(() => _spiciness = opt),
-                                  child: GlassCard(
-                                    blur: 5,
-                                    radius: 12,
-                                    padding: const EdgeInsets.symmetric(vertical: 12),
-                                    gradient: isSel ? HotelTheme.goldGradient : null,
-                                    child: Center(
-                                      child: Text(
-                                        opt,
-                                        style: TextStyle(
-                                          color: isSel ? const Color(0xFF020617) : Colors.white,
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 12,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            );
-                          }).toList(),
-                        ),
-                        const SizedBox(height: 24),
-                      ],
-
-                      // Choices Section
+                      const SizedBox(height: 20),
                       if (widget.foodItem.choices.isNotEmpty) ...[
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.center,
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.all(8),
+                        const Text("Customize Style",
+                            style: TextStyle(fontWeight: FontWeight.bold, color: Colors.white)),
+                        const SizedBox(height: 8),
+                        ...widget.foodItem.choices.map((choice) {
+                          final isSel = _selectedChoice?.id == choice.id;
+                          return GestureDetector(
+                            onTap: () => setState(() => _selectedChoice = choice),
+                            child: Container(
+                              margin: const EdgeInsets.only(bottom: 8),
+                              padding: const EdgeInsets.all(14),
                               decoration: BoxDecoration(
-                                color: HotelTheme.primaryGold.withOpacity(0.12),
-                                borderRadius: BorderRadius.circular(10),
+                                color: isSel
+                                    ? DiningTheme.primaryGold.withOpacity(0.15)
+                                    : DiningTheme.surface,
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(
+                                  color: isSel ? DiningTheme.primaryGold : DiningTheme.borderLight,
+                                ),
                               ),
-                              child: Icon(
-                                Icons.tune_rounded,
-                                size: 16,
-                                color: HotelTheme.primaryGold,
-                              ),
-                            ),
-
-                            const SizedBox(width: 10),
-
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  "Customize Style",
-                                  style: TextStyle(
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.bold,
-                                    color: HotelTheme.textPrimary,
-                                  ),
-                                ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  "Required • Select one",
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: HotelTheme.textSecondary,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        Column(
-                          children: widget.foodItem.choices.map((choice) {
-                            final isSelected = _selectedChoice?.id == choice.id;
-                            return GestureDetector(
-                              onTap: () => setState(() => _selectedChoice = choice),
-                              child: AnimatedScale(
-                                scale: isSelected ? 1.015 : 1,
-                                duration: const Duration(milliseconds: 180),
-                                curve: Curves.easeOut,
-                                child: AnimatedContainer(
-                                duration: const Duration(milliseconds: 200),
-                                curve: Curves.easeOut,
-                                margin: const EdgeInsets.only(bottom: 10),
-                                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 18),
-                                decoration: BoxDecoration(
-                                  color: isSelected ? HotelTheme.primaryGold.withOpacity(0.12) : Colors.white.withOpacity(0.03),
-                                  borderRadius: BorderRadius.circular(14),
-                                  border: Border.all(
-                                    color: isSelected ? HotelTheme.primaryGold : Colors.white.withOpacity(0.08),
-                                    width: 1.5,
-                                  ),
-                                  boxShadow: isSelected ? [
-                                    BoxShadow(
-                                      color: HotelTheme.primaryGold.withOpacity(0.08),
-                                      blurRadius: 8,
-                                      offset: const Offset(0, 4),
-                                    )
-                                  ] : [],
-                                ),
-                                child: Row(
-                                  children: [
-                                    AnimatedContainer(
-                                      duration: const Duration(milliseconds: 200),
-                                      width: 22,
-                                      height: 22,
-                                      decoration: BoxDecoration(
-                                        shape: BoxShape.circle,
-                                        border: Border.all(
-                                          color: isSelected
-                                              ? HotelTheme.primaryGold
-                                              : Colors.white.withOpacity(.35),
-                                          width: 2,
-                                        ),
-                                      ),
-                                      child: isSelected
-                                          ? Center(
-                                              child: Container(
-                                                width: 10,
-                                                height: 10,
-                                                decoration: BoxDecoration(
-                                                  shape: BoxShape.circle,
-                                                  color: HotelTheme.primaryGold,
-                                                ),
-                                              ),
-                                            )
-                                          : null,
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Text(
+                                    choice.name,
+                                    style: TextStyle(
+                                      color: isSel ? DiningTheme.primaryGold : Colors.white,
+                                      fontWeight: FontWeight.bold,
                                     ),
-                                    const SizedBox(width: 4),
-                                    Expanded(
-                                      child: Text(
-                                        choice.name,
-                                        style: TextStyle(
-                                          color: isSelected ? HotelTheme.primaryGold : HotelTheme.textPrimary,
-                                          fontSize: 14,
-                                          fontWeight: FontWeight.bold,
-                                        ),
+                                  ),
+                                  if (choice.price > 0)
+                                    Text(
+                                      "+${state.formatPrice(choice.price)}",
+                                      style: const TextStyle(
+                                        color: DiningTheme.primaryGold,
+                                        fontWeight: FontWeight.bold,
                                       ),
                                     ),
-                                    if (choice.price > 0)
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 10,
-                                          vertical: 5,
-                                        ),
-                                        decoration: BoxDecoration(
-                                          color: HotelTheme.primaryGold.withOpacity(0.12),
-                                          borderRadius: BorderRadius.circular(12),
-                                        ),
-                                        child: Text(
-                                          "+${state.formatPrice(choice.price)}",
-                                          style: TextStyle(
-                                            color: HotelTheme.primaryGold,
-                                            fontSize: 11,
-                                            fontWeight: FontWeight.bold,
-                                          ),
-                                        ),
-                                      )
-                                  ],
-                                ),
+                                ],
                               ),
-                              
                             ),
-                            );
-                          }).toList(),
-                        ),
-                        const SizedBox(height: 24),
+                          );
+                        }),
+                        const SizedBox(height: 16),
                       ],
-
-                      // Accompaniments Section
                       if (widget.foodItem.accompaniments.isNotEmpty) ...[
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.center,
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.all(8),
-                              decoration: BoxDecoration(
-                                color: HotelTheme.primaryGold.withOpacity(0.12),
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: Icon(
-                                Icons.flatware_rounded,
-                                size: 16,
-                                color: HotelTheme.primaryGold,
-                              ),
-                            ),
-
-                            const SizedBox(width: 10),
-
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  "Select Side Dish",
-                                  style: TextStyle(
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.bold,
-                                    color: HotelTheme.textPrimary,
-                                  ),
-                                ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  "Optional • Select one",
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: HotelTheme.textSecondary,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
+                        const Text("Select Side Dish",
+                            style: TextStyle(fontWeight: FontWeight.bold, color: Colors.white)),
+                        const SizedBox(height: 8),
                         SingleChildScrollView(
                           scrollDirection: Axis.horizontal,
-                          physics: const BouncingScrollPhysics(),
                           child: Row(
                             children: widget.foodItem.accompaniments.map((acc) {
-                              final isSelected = _selectedAccompaniment?.id == acc.id;
-
-                              return Padding(
-                                padding: const EdgeInsets.only(right: 12),
-                                child: GestureDetector(
-                                  onTap: () {
-                                    setState(() {
-                                      _selectedAccompaniment = acc;
-                                    });
-                                  },
-                                  child: AnimatedContainer(
-                                    duration: const Duration(milliseconds: 220),
-                                    width: 150,
-                                    padding: const EdgeInsets.all(14),
-                                    decoration: BoxDecoration(
-                                      color: isSelected
-                                          ? HotelTheme.primaryGold.withOpacity(0.12)
-                                          : Colors.white.withOpacity(0.03),
-                                      borderRadius: BorderRadius.circular(16),
-                                      border: Border.all(
-                                        color: isSelected
-                                            ? HotelTheme.primaryGold
-                                            : Colors.white.withOpacity(0.10),
-                                        width: isSelected ? 1.5 : 1,
-                                      ),
-                                      boxShadow: isSelected
-                                          ? [
-                                              BoxShadow(
-                                                color: HotelTheme.primaryGold.withOpacity(.15),
-                                                blurRadius: 12,
-                                                offset: const Offset(0, 5),
-                                              )
-                                            ]
-                                          : [],
+                              final isSel = _selectedAccompaniment?.id == acc.id;
+                              return GestureDetector(
+                                onTap: () => setState(() => _selectedAccompaniment = acc),
+                                child: Container(
+                                  margin: const EdgeInsets.only(right: 8),
+                                  padding:
+                                      const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                                  decoration: BoxDecoration(
+                                    color: isSel
+                                        ? DiningTheme.primaryGold.withOpacity(0.15)
+                                        : DiningTheme.surface,
+                                    borderRadius: BorderRadius.circular(14),
+                                    border: Border.all(
+                                      color:
+                                          isSel ? DiningTheme.primaryGold : DiningTheme.borderLight,
                                     ),
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-
-                                        // Row(
-                                        //   mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                        //   children: [
-                                        //     Icon(
-                                        //       Icons.restaurant_rounded,
-                                        //       size: 18,
-                                        //       color: isSelected
-                                        //           ? HotelTheme.primaryGold
-                                        //           : HotelTheme.textSecondary,
-                                        //     ),
-
-                                        //     if (isSelected)
-                                        //       Icon(
-                                        //         Icons.check_circle_rounded,
-                                        //         size: 18,
-                                        //         color: HotelTheme.primaryGold,
-                                        //       ),
-                                        //   ],
-                                        // ),
-                                        Text(
-                                          acc.name,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            color: isSelected
-                                                ? HotelTheme.primaryGold
-                                                : HotelTheme.textPrimary,
-                                            fontWeight: FontWeight.bold,
-                                            fontSize: 13,
-                                          ),
-                                        ),
-
-                                        const SizedBox(height: 6),
-
-                                        Text(
-                                          acc.price > 0
-                                              ? "+${state.formatPrice(acc.price)}"
-                                              : "Included",
-                                          style: TextStyle(
-                                            color: HotelTheme.primaryGold,
-                                            fontSize: 11,
-                                            fontWeight: FontWeight.bold,
-                                          ),
-                                        ),
-                                      ],
+                                  ),
+                                  child: Text(
+                                    acc.name,
+                                    style: TextStyle(
+                                      color: isSel ? DiningTheme.primaryGold : Colors.white70,
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 12,
                                     ),
                                   ),
                                 ),
@@ -4682,206 +2369,98 @@ class _FoodDetailScreenState extends State<FoodDetailScreen> {
                             }).toList(),
                           ),
                         ),
-                        const SizedBox(height: 24),
+                        const SizedBox(height: 16),
                       ],
-
-                      // Extras Section
                       if (widget.foodItem.extras.isNotEmpty) ...[
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.center,
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.all(8),
-                              decoration: BoxDecoration(
-                                color: HotelTheme.primaryGold.withOpacity(0.12),
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: Icon(
-                                Icons.add_circle_outline_rounded,
-                                size: 16,
-                                color: HotelTheme.primaryGold,
-                              ),
-                            ),
-
-                            const SizedBox(width: 10),
-
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  "Add Toppings & Extras",
-                                  style: TextStyle(
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.bold,
-                                    color: HotelTheme.textPrimary,
-                                  ),
-                                ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  "Optional • Select multiple",
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: HotelTheme.textSecondary,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
+                        const Text("Add Toppings & Extras",
+                            style: TextStyle(fontWeight: FontWeight.bold, color: Colors.white)),
+                        const SizedBox(height: 8),
                         Wrap(
-                          spacing: 10,
-                          runSpacing: 10,
+                          spacing: 8,
+                          runSpacing: 8,
                           children: widget.foodItem.extras.map((extra) {
-                            final isSelected = _selectedExtras.any((e) => e.id == extra.id);
-
+                            final isSel = _selectedExtras.any((e) => e.id == extra.id);
                             return GestureDetector(
-                              behavior: HitTestBehavior.opaque,
                               onTap: () {
                                 setState(() {
-                                  if (isSelected) {
+                                  if (isSel) {
                                     _selectedExtras.removeWhere((e) => e.id == extra.id);
                                   } else {
                                     _selectedExtras.add(extra);
                                   }
                                 });
                               },
-                              child: AnimatedScale(
-                                scale: isSelected ? 1.05 : 1,
-                                duration: const Duration(milliseconds: 180),
-                                curve: Curves.easeOut,
-                                child: AnimatedContainer(
-                                  duration: const Duration(milliseconds: 220),
-                                  curve: Curves.easeOut,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 16,
-                                    vertical: 10,
+                              child: Container(
+                                padding:
+                                    const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                                decoration: BoxDecoration(
+                                  color: isSel
+                                      ? DiningTheme.primaryGold.withOpacity(0.15)
+                                      : DiningTheme.surface,
+                                  borderRadius: BorderRadius.circular(20),
+                                  border: Border.all(
+                                    color: isSel
+                                        ? DiningTheme.primaryGold
+                                        : DiningTheme.borderLight,
                                   ),
-                                  decoration: BoxDecoration(
-                                    color: isSelected
-                                        ? HotelTheme.primaryGold.withOpacity(0.15)
-                                        : Colors.white.withOpacity(0.03),
-                                    borderRadius: BorderRadius.circular(24),
-                                    border: Border.all(
-                                      color: isSelected
-                                          ? HotelTheme.primaryGold
-                                          : Colors.white.withOpacity(0.10),
-                                      width: isSelected ? 1.5 : 1,
-                                    ),
-                                    boxShadow: isSelected
-                                        ? [
-                                            BoxShadow(
-                                              color: HotelTheme.primaryGold.withOpacity(0.15),
-                                              blurRadius: 12,
-                                              offset: const Offset(0, 5),
-                                            ),
-                                          ]
-                                        : [],
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      AnimatedSwitcher(
-                                        duration: const Duration(milliseconds: 180),
-                                        child: isSelected
-                                            ? Icon(
-          Icons.check_circle_rounded,
-          key: const ValueKey(true),
-          size: 22,
-          color: HotelTheme.primaryGold,
-        )
-                                            : Icon(
-          Icons.circle_outlined,
-          key: const ValueKey(false),
-          size: 22,
-          color: Colors.white38,
-        ),
-                                      ),
-
-                                      if (isSelected)
-                                        const SizedBox(width: 6),
-
-                                      Text(
-                                        extra.name,
-                                        style: TextStyle(
-                                          color: isSelected
-                                              ? HotelTheme.primaryGold
-                                              : HotelTheme.textSecondary,
-                                          fontSize: 12,
-                                          fontWeight: isSelected
-                                              ? FontWeight.bold
-                                              : FontWeight.w500,
-                                        ),
-                                      ),
-
-                                      if (extra.price > 0) ...[
-                                        const SizedBox(width: 6),
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 6,
-                                            vertical: 2,
-                                          ),
-                                          decoration: BoxDecoration(
-                                            color: HotelTheme.primaryGold.withOpacity(.12),
-                                            borderRadius: BorderRadius.circular(8),
-                                          ),
-                                          child: Text(
-                                            "+${state.formatPrice(extra.price)}",
-                                            style: TextStyle(
-                                              color: HotelTheme.primaryGold,
-                                              fontSize: 10,
-                                              fontWeight: FontWeight.bold,
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ],
+                                ),
+                                child: Text(
+                                  "${extra.name} (+${state.formatPrice(extra.price)})",
+                                  style: TextStyle(
+                                    color: isSel ? DiningTheme.primaryGold : Colors.white70,
+                                    fontSize: 11,
+                                    fontWeight: isSel ? FontWeight.bold : FontWeight.w500,
                                   ),
                                 ),
                               ),
                             );
                           }).toList(),
                         ),
-                        const SizedBox(height: 24),
+                        const SizedBox(height: 16),
                       ],
-
-                      // 7. Special Notes Text Field
-                      Text("Special Requests / Allergy info", style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: HotelTheme.textPrimary)),
+                      const Text("Special Requests / Allergy Info",
+                          style: TextStyle(fontWeight: FontWeight.bold, color: Colors.white)),
                       const SizedBox(height: 8),
-                      GlassCard(
-                        blur: 10,
-                        radius: 16,
-                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: DiningTheme.surface,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: DiningTheme.borderLight),
+                        ),
                         child: TextField(
                           controller: _notesController,
-                          maxLines: 2,
-                          style: TextStyle(color: HotelTheme.textPrimary, fontSize: 13),
-                          decoration: InputDecoration(
-                            hintText: "E.g. No onions, sauce on the side, extra ice...",
-                            hintStyle: TextStyle(color: HotelTheme.textSecondary.withOpacity(0.5)),
+                          style: const TextStyle(color: Colors.white, fontSize: 13),
+                          decoration: const InputDecoration(
+                            hintText: "E.g., Extra spicy, sauce on side, no onions...",
+                            hintStyle: TextStyle(color: Colors.white38, fontSize: 12),
                             border: InputBorder.none,
                           ),
                         ),
                       ),
-                      const SizedBox(height: 24),
-
-                      // 8. Quantity Counter
+                      const SizedBox(height: 20),
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text("Set Quantity", style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: HotelTheme.textPrimary)),
+                          const Text("Set Quantity",
+                              style: TextStyle(fontWeight: FontWeight.bold, color: Colors.white)),
                           Row(
                             children: [
                               IconButton(
-                                icon: Icon(Icons.remove_circle_outline, color: HotelTheme.textSecondary),
+                                icon: const Icon(Icons.remove_circle_outline,
+                                    color: Colors.white70),
                                 onPressed: _quantity > 1 ? () => setState(() => _quantity--) : null,
                               ),
                               Text(
                                 "$_quantity",
-                                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                                style: const TextStyle(
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.bold,
+                                    color: Colors.white),
                               ),
                               IconButton(
-                                icon: Icon(Icons.add_circle_outline, color: HotelTheme.primaryGold),
+                                icon: const Icon(Icons.add_circle_outline,
+                                    color: DiningTheme.primaryGold),
                                 onPressed: () => setState(() => _quantity++),
                               ),
                             ],
@@ -4894,35 +2473,48 @@ class _FoodDetailScreenState extends State<FoodDetailScreen> {
               ],
             ),
           ),
-
-          // Bottom Add button
           Positioned(
             bottom: 0,
             left: 0,
             right: 0,
-            child: SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.all(16.0),
-                child: GoldButton(
-                  onTap: () {
-                    final List<String> specList = [];
-                    if (_portion != "Regular") specList.add("Portion: $_portion");
-                    if (widget.foodItem.isSpicy) specList.add("Spicy: $_spiciness");
-                    if (_notesController.text.trim().isNotEmpty) specList.add("Note: ${_notesController.text}");
-                    
-                    final combinedNotes = specList.isEmpty ? null : specList.join(" | ");
+            child: Container(
+              color: DiningTheme.background,
+              padding: const EdgeInsets.all(16.0),
+              child: SafeArea(
+                child: SizedBox(
+                  width: double.infinity,
+                  height: 52,
+                  child: ElevatedButton(
+                    onPressed: () {
+                      final List<String> specList = [];
+                      if (_portion != "Regular") specList.add("Portion: $_portion");
+                      if (widget.foodItem.isSpicy) specList.add("Spicy: $_spiciness");
+                      if (_notesController.text.trim().isNotEmpty) {
+                        specList.add("Note: ${_notesController.text}");
+                      }
 
-                    state.addToCart(
-                      widget.foodItem,
-                      quantity: _quantity,
-                      notes: combinedNotes,
-                      selectedChoice: _selectedChoice,
-                      selectedAccompaniment: _selectedAccompaniment,
-                      selectedExtras: List.from(_selectedExtras),
-                    );
-                    Navigator.pop(context);
-                  },
-                  child: Text("Add to Dining Order • ${state.formatPrice(finalPrice)}"),
+                      final combinedNotes = specList.isEmpty ? null : specList.join(" | ");
+
+                      state.addToCart(
+                        widget.foodItem,
+                        quantity: _quantity,
+                        notes: combinedNotes,
+                        selectedChoice: _selectedChoice,
+                        selectedAccompaniment: _selectedAccompaniment,
+                        selectedExtras: List.from(_selectedExtras),
+                      );
+                      Navigator.pop(context);
+                    },
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: DiningTheme.primaryGold,
+                      foregroundColor: Colors.black,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    ),
+                    child: Text(
+                      "Add to Dining Order • ${state.formatPrice(finalPrice)}",
+                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -4931,36 +2523,11 @@ class _FoodDetailScreenState extends State<FoodDetailScreen> {
       ),
     );
   }
-
-  Widget _buildDetailMetricCard(String title, String val) {
-    return Container(
-      width: 100,
-      padding: const EdgeInsets.symmetric(vertical: 12),
-      decoration: BoxDecoration(
-        color: HotelTheme.backgroundCards,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.black.withOpacity(0.06)),
-      ),
-      child: Column(
-        children: [
-          Text(
-            title,
-            style: TextStyle(color: HotelTheme.textSecondary, fontSize: 10, fontWeight: FontWeight.w600),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            val,
-            style: TextStyle(color: HotelTheme.textPrimary, fontSize: 12, fontWeight: FontWeight.bold),
-          ),
-        ],
-      ),
-    );
-  }
 }
 
-// ==========================================
-// 3. FOOD CART SCREEN (DELIVERY OPTIONS)
-// ==========================================
+// ============================================================================
+// 4. FOOD CART SCREEN - IMPROVED WITH ALL DELIVERY FEATURES
+// ============================================================================
 class FoodCartScreen extends StatefulWidget {
   const FoodCartScreen({super.key});
 
@@ -4969,8 +2536,20 @@ class FoodCartScreen extends StatefulWidget {
 }
 
 class _FoodCartScreenState extends State<FoodCartScreen> {
-  String _deliveryMethod = "Room Service"; // "Room Service", "Restaurant Table"
-  final TextEditingController _destinationController = TextEditingController(text: "402"); // default room
+  String _deliveryMethod = "Room Service";
+  final TextEditingController _destinationController = TextEditingController(text: "402");
+  Map<String, dynamic>? _backendDeliveryCalculation;
+  bool _isCalculatingDelivery = false;
+  String _lastCalculatedDestination = '';
+  
+  // Explicit coordinate & delivery state
+  double? _deliveryLatitude;
+  double? _deliveryLongitude;
+  String? _deliveryAddress;
+  
+  // Delivery tracking state
+  bool _showTracking = false;
+  DeliveryZone? _selectedZone;
 
   @override
   void dispose() {
@@ -4978,159 +2557,559 @@ class _FoodCartScreenState extends State<FoodCartScreen> {
     super.dispose();
   }
 
+  // ========================================================================
+  // DELIVERY CALCULATION METHODS - CLEAN COORDINATE STATE
+  // ========================================================================
+  
+  Future<void> _recalculateDeliveryWithBackend([AppState? state]) async {
+    final appState = state ?? AppStateProvider.of(context);
+
+    if (_deliveryMethod != "For Delivery") {
+      return;
+    }
+
+    if (_deliveryLatitude == null || _deliveryLongitude == null) {
+      setState(() {
+        _backendDeliveryCalculation = null;
+        _isCalculatingDelivery = false;
+      });
+      return;
+    }
+
+    final lat = _deliveryLatitude!;
+    final lng = _deliveryLongitude!;
+
+    setState(() {
+      _isCalculatingDelivery = true;
+    });
+
+    try {
+      final calc = await appState.calculateDeliveryPricing(
+        deliveryLat: lat,
+        deliveryLng: lng,
+      );
+
+      if (!mounted) return;
+
+      setState(() {
+        _backendDeliveryCalculation = calc;
+        _isCalculatingDelivery = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+
+      setState(() {
+        _backendDeliveryCalculation = null;
+        _isCalculatingDelivery = false;
+      });
+
+      debugPrint('Delivery pricing error: $e');
+    }
+  }
+
+  double _calculateDeliveryFee(AppState state) {
+    if (_deliveryMethod != "For Delivery") return 0.0;
+    if (_deliveryLatitude == null || _deliveryLongitude == null) return 0.0;
+    
+    // Strictly return value from backend calculation
+    if (_backendDeliveryCalculation != null) {
+      final isDeliverable = _backendDeliveryCalculation!['is_deliverable'] == true;
+      if (!isDeliverable) return 0.0;
+      final rawCharge = _backendDeliveryCalculation!['delivery_charge'];
+      if (rawCharge != null) {
+        return double.tryParse(rawCharge.toString()) ?? 0.0;
+      }
+    }
+    
+    return 0.0;
+  }
+
+  String _getDeliveryStatusMessage() {
+    if (_deliveryMethod != "For Delivery") return '';
+    
+    if (_deliveryLatitude == null || _deliveryLongitude == null) {
+      return '📍 Please select your delivery location using the search bar or Map Picker below.';
+    }
+    
+    if (_isCalculatingDelivery) {
+      return '⏳ Calculating delivery fee with backend...';
+    }
+    
+    if (_backendDeliveryCalculation != null) {
+      final isDeliverable = _backendDeliveryCalculation!['is_deliverable'] == true;
+      final msg = _backendDeliveryCalculation!['message']?.toString() ?? '';
+      final dist = _backendDeliveryCalculation!['distance_km']?.toString() ?? '';
+      if (!isDeliverable) {
+        return '⚠️ ${msg.isNotEmpty ? msg : "Location not deliverable."}';
+      }
+      return '✅ ${msg.isNotEmpty ? msg : "Delivery available!"}${dist.isNotEmpty ? " • $dist km" : ""}';
+    }
+    
+    return '📍 Please select your delivery location.';
+  }
+
+  Widget _buildDeliveryTypeChip(String title, IconData icon) {
+    final isSelected = _deliveryMethod == title;
+    return Expanded(
+      child: GestureDetector(
+        onTap: () {
+          HapticFeedback.selectionClick();
+          setState(() {
+            _deliveryMethod = title;
+            if (title == "Room Service") {
+              if (_destinationController.text.contains("Table") || 
+                  _destinationController.text.contains("°") ||
+                  _destinationController.text.contains(",")) {
+                _destinationController.text = "402";
+              }
+              _deliveryLatitude = null;
+              _deliveryLongitude = null;
+              _deliveryAddress = null;
+              _selectedZone = null;
+              _backendDeliveryCalculation = null;
+            } else if (title == "Table") {
+              if (_destinationController.text == "402" || 
+                  _destinationController.text.contains("°") ||
+                  _destinationController.text.contains(",")) {
+                _destinationController.text = "Table #12";
+              }
+              _deliveryLatitude = null;
+              _deliveryLongitude = null;
+              _deliveryAddress = null;
+              _selectedZone = null;
+              _backendDeliveryCalculation = null;
+            } else if (title == "For Delivery") {
+              if (_destinationController.text == "402" || 
+                  _destinationController.text.startsWith("Table")) {
+                _destinationController.text = "";
+              }
+              _deliveryLatitude = null;
+              _deliveryLongitude = null;
+              _deliveryAddress = null;
+              _selectedZone = null;
+              _backendDeliveryCalculation = null;
+            }
+          });
+        },
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 10),
+          decoration: BoxDecoration(
+            color: isSelected ? DiningTheme.primaryGold : DiningTheme.surface,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: isSelected ? DiningTheme.primaryGold : DiningTheme.borderLight,
+            ),
+          ),
+          child: Column(
+            children: [
+              Icon(
+                icon,
+                color: isSelected ? Colors.black : Colors.white,
+                size: 20,
+              ),
+              const SizedBox(height: 4),
+              Text(
+                title,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: isSelected ? Colors.black : Colors.white,
+                  fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                  fontSize: 11,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = AppStateProvider.of(context);
     final subtotal = state.cartTotal;
-    const serviceCharge = 5.0;
-    final total = subtotal + serviceCharge;
+    final deliveryFee = _calculateDeliveryFee(state);
+    final total = subtotal + deliveryFee;
+    final isDeliverable = _deliveryMethod != "For Delivery" ||
+        (_deliveryLatitude != null &&
+         _deliveryLongitude != null &&
+         (_backendDeliveryCalculation == null || _backendDeliveryCalculation!['is_deliverable'] == true));
+    final statusMessage = _getDeliveryStatusMessage();
 
     return Scaffold(
+      backgroundColor: DiningTheme.background,
       appBar: AppBar(
-        title: const Text("DINING CART REVIEW"),
+        backgroundColor: DiningTheme.background,
+        elevation: 0,
+        title: const Text("DINING CART REVIEW",
+            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+        actions: [
+          if (_deliveryMethod == "For Delivery" && isDeliverable)
+            IconButton(
+              icon: const Icon(Icons.track_changes, color: DiningTheme.primaryGold),
+              onPressed: () {
+                setState(() => _showTracking = !_showTracking);
+              },
+              tooltip: 'Track Delivery',
+            ),
+        ],
       ),
-      body: Stack(
-        children: [
-          Container(decoration: BoxDecoration(gradient: HotelTheme.bgGradient)),
-          
-          state.cart.isEmpty
-              ? Center(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(Icons.shopping_bag_outlined, size: 60, color: HotelTheme.textMuted),
-                      const SizedBox(height: 16),
-                      Text("Your cart is empty", style: TextStyle(color: HotelTheme.textSecondary, fontSize: 16)),
-                      const SizedBox(height: 16),
-                      GlassButton(
-                        width: 160,
-                        onTap: () => Navigator.pop(context),
-                        child: const Text("Back to Menu"),
-                      ),
-                    ],
+      body: state.cart.isEmpty
+          ? Center(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const Icon(Icons.shopping_bag_outlined, size: 60, color: Colors.white30),
+                  const SizedBox(height: 16),
+                  const Text("Your dining cart is empty",
+                      style: TextStyle(color: Colors.white70, fontSize: 16)),
+                  const SizedBox(height: 16),
+                  ElevatedButton(
+                    onPressed: () {
+                      if (Navigator.canPop(context)) {
+                        Navigator.pop(context);
+                      } else {
+                        Navigator.of(context).pushAndRemoveUntil(
+                          MaterialPageRoute(
+                              builder: (context) =>
+                                  const MainNavigation(initialTab: 2)),
+                          (route) => false,
+                        );
+                      }
+                    },
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: DiningTheme.primaryGold,
+                      foregroundColor: Colors.black,
+                    ),
+                    child: const Text("Back to Menu"),
                   ),
-                )
-              : SingleChildScrollView(
-                  physics: const BouncingScrollPhysics(),
-                  padding: const EdgeInsets.only(left: 16, right: 16, top: 16, bottom: 120),
+                ],
+              ),
+            )
+          : Stack(
+              children: [
+                SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 180),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      // Cart Item List
-                      ListView.builder(
-                        shrinkWrap: true,
-                        physics: const NeverScrollableScrollPhysics(),
-                        itemCount: state.cart.length,
-                        itemBuilder: (context, index) {
-                          final item = state.cart[index];
-                          return _buildCartItemCard(item, state);
-                        },
-                      ),
-                      const SizedBox(height: 24),
-
-                      // Delivery Toggles
-                      Text("Serving Options", style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: HotelTheme.textPrimary)),
-                      const SizedBox(height: 12),
-                      Row(
-                        children: ["Room Service", "Restaurant Table"].map((opt) {
-                          final isSel = _deliveryMethod == opt;
-                          return Expanded(
-                            child: Container(
-                              margin: const EdgeInsets.symmetric(horizontal: 4),
-                              child: InteractiveCard(
-                                onTap: () {
-                                  setState(() {
-                                    _deliveryMethod = opt;
-                                    _destinationController.text = opt == "Room Service" ? "402" : "Table 15";
-                                  });
-                                },
-                                child: GlassCard(
-                                  blur: 5,
-                                  radius: 14,
-                                  padding: const EdgeInsets.symmetric(vertical: 12),
-                                  gradient: isSel ? HotelTheme.goldGradient : null,
-                                  child: Center(
-                                    child: Text(
-                                      opt,
-                                      style: TextStyle(
-                                        color: isSel ? const Color(0xFF020617) : Colors.white,
-                                        fontWeight: FontWeight.bold,
-                                        fontSize: 12,
-                                      ),
+                      // Cart Items
+                      ...state.cart.map((item) => Container(
+                            margin: const EdgeInsets.only(bottom: 12),
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: DiningTheme.surface,
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(color: DiningTheme.borderLight),
+                            ),
+                            child: Row(
+                              children: [
+                                ClipRRect(
+                                  borderRadius: BorderRadius.circular(10),
+                                  child: Image.network(
+                                    item.foodItem.imageUrl,
+                                    height: 55,
+                                    width: 55,
+                                    fit: BoxFit.cover,
+                                    errorBuilder: (context, error, stackTrace) => Container(
+                                      height: 55,
+                                      width: 55,
+                                      color: DiningTheme.surfaceElevated,
+                                      child: const Icon(Icons.restaurant, color: Colors.white54),
                                     ),
                                   ),
                                 ),
-                              ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        item.foodItem.name,
+                                        style: const TextStyle(
+                                            fontWeight: FontWeight.bold, color: Colors.white),
+                                      ),
+                                      Text(
+                                        state.formatPrice(item.unitPrice),
+                                        style: const TextStyle(
+                                            color: DiningTheme.primaryGold, fontSize: 12),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                Row(
+                                  children: [
+                                    IconButton(
+                                      icon: const Icon(Icons.remove_circle_outline,
+                                          color: Colors.white60, size: 20),
+                                      onPressed: () => state.decrementCartItem(item),
+                                    ),
+                                    Text("${item.quantity}",
+                                        style: const TextStyle(
+                                            color: Colors.white, fontWeight: FontWeight.bold)),
+                                    IconButton(
+                                      icon: const Icon(Icons.add_circle_outline,
+                                          color: DiningTheme.primaryGold, size: 20),
+                                      onPressed: () => state.incrementCartItem(item),
+                                    ),
+                                  ],
+                                ),
+                              ],
                             ),
-                          );
-                        }).toList(),
-                      ),
+                          )),
                       const SizedBox(height: 16),
 
-                      // Serving Destination Input
-                      GlassCard(
-                        blur: 10,
-                        radius: 14,
-                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                      // Delivery Type & Location - IMPROVED
+                      const Text("Delivery Type & Location",
+                          style: TextStyle(fontWeight: FontWeight.bold, color: Colors.white, fontSize: 14)),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Expanded(child: _buildDeliveryTypeChip("Room Service", Icons.king_bed_outlined)),
+                          const SizedBox(width: 6),
+                          Expanded(child: _buildDeliveryTypeChip("Table", Icons.table_restaurant_outlined)),
+                          const SizedBox(width: 6),
+                          Expanded(child: _buildDeliveryTypeChip("For Delivery", Icons.two_wheeler_outlined)),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+
+                      // Destination Input - IMPROVED with autocomplete
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: DiningTheme.surface,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: DiningTheme.borderLight),
+                        ),
                         child: Row(
                           children: [
                             Icon(
-                              _deliveryMethod == "Room Service" ? Icons.room_service : Icons.table_bar,
-                              color: HotelTheme.primaryGold,
-                              size: 20,
+                              _deliveryMethod == "Room Service"
+                                  ? Icons.meeting_room_rounded
+                                  : (_deliveryMethod == "Table" ? Icons.table_bar_rounded : Icons.location_on_rounded),
+                              color: DiningTheme.primaryGold,
+                              size: 22,
                             ),
-                            const SizedBox(width: 12),
+                            const SizedBox(width: 10),
                             Expanded(
-                              child: TextField(
-                                controller: _destinationController,
-                                style: TextStyle(color: HotelTheme.textPrimary, fontSize: 14),
-                                decoration: InputDecoration(
-                                  labelText: _deliveryMethod == "Room Service" ? "Room Suite Number" : "Table Number",
-                                  labelStyle: TextStyle(color: HotelTheme.textSecondary, fontSize: 12),
-                                  border: InputBorder.none,
+                              child: _deliveryMethod == "For Delivery"
+                                  ? LocationAutocompleteField(
+                                      controller: _destinationController,
+                                      onLocationSelected: (address, coords) {
+                                        setState(() {
+                                          _deliveryAddress = address;
+                                          _deliveryLatitude = coords['lat'];
+                                          _deliveryLongitude = coords['lng'];
+                                          _destinationController.text = address;
+                                          _lastCalculatedDestination = address;
+                                          _backendDeliveryCalculation = null;
+                                        });
+                                        _recalculateDeliveryWithBackend(state);
+                                      },
+                                      hintText: "Search for delivery location...",
+                                    )
+                                  : TextField(
+                                      controller: _destinationController,
+                                      style: const TextStyle(color: Colors.white, fontSize: 13),
+                                      onChanged: (val) {
+                                        if (_deliveryMethod == "For Delivery") {
+                                          setState(() {
+                                            _deliveryLatitude = null;
+                                            _deliveryLongitude = null;
+                                            _deliveryAddress = null;
+                                            _backendDeliveryCalculation = null;
+                                          });
+                                        }
+                                      },
+                                      decoration: InputDecoration(
+                                        labelText: _deliveryMethod == "Room Service"
+                                            ? "Suite / Room Number"
+                                            : "Restaurant Table Number",
+                                        labelStyle: const TextStyle(color: Colors.white60, fontSize: 12),
+                                        border: InputBorder.none,
+                                      ),
+                                    ),
+                            ),
+                            if (_deliveryMethod == "For Delivery")
+                              TextButton.icon(
+                                onPressed: () {
+                                  LocationPickerSheet.show(
+                                    context,
+                                    initialLocation: _destinationController.text,
+                                    onLocationSelected: (address, coords) {
+                                      setState(() {
+                                        _deliveryAddress = address;
+                                        _deliveryLatitude = coords['lat'];
+                                        _deliveryLongitude = coords['lng'];
+                                        _destinationController.text = address;
+                                        _lastCalculatedDestination = address;
+                                        _backendDeliveryCalculation = null;
+                                      });
+                                      _recalculateDeliveryWithBackend(state);
+                                    },
+                                  );
+                                },
+                                icon: const Icon(Icons.map_rounded, color: DiningTheme.primaryGold, size: 16),
+                                label: const Text(
+                                  "MAP",
+                                  style: TextStyle(color: DiningTheme.primaryGold, fontWeight: FontWeight.bold, fontSize: 11),
                                 ),
                               ),
-                            ),
                           ],
                         ),
                       ),
-                      const SizedBox(height: 24),
 
-                      // Invoice Summary
-                      Text("Summary", style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: HotelTheme.textPrimary)),
-                      const SizedBox(height: 12),
-                      GlassCard(
-                        blur: 10,
-                        radius: 16,
+                      // Delivery Status Message - IMPROVED
+                      if (_deliveryMethod == "For Delivery") ...[
+                        const SizedBox(height: 12),
+                        Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: statusMessage.contains('✅') 
+                                ? DiningTheme.accentEmerald.withOpacity(0.15)
+                                : statusMessage.contains('⚠️')
+                                    ? Colors.orange.withOpacity(0.15)
+                                    : DiningTheme.primaryGold.withOpacity(0.15),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: statusMessage.contains('✅')
+                                  ? DiningTheme.accentEmerald.withOpacity(0.4)
+                                  : statusMessage.contains('⚠️')
+                                      ? Colors.orange.withOpacity(0.4)
+                                      : DiningTheme.primaryGold.withOpacity(0.4),
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(
+                                statusMessage.contains('✅') 
+                                    ? Icons.check_circle_rounded
+                                    : statusMessage.contains('⚠️')
+                                        ? Icons.warning_amber_rounded
+                                        : Icons.location_searching_rounded,
+                                color: statusMessage.contains('✅')
+                                    ? DiningTheme.accentEmerald
+                                    : statusMessage.contains('⚠️')
+                                        ? Colors.orange
+                                        : DiningTheme.primaryGold,
+                                size: 22,
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  statusMessage,
+                                  style: const TextStyle(color: Colors.white, fontSize: 12),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+
+                      // Delivery Tracking - NEW
+                      if (_showTracking && _deliveryMethod == "For Delivery" && isDeliverable && _deliveryLatitude != null && _deliveryLongitude != null)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 16),
+                          child: DeliveryTrackingWidget(
+                            orderId: 'DEL-${DateTime.now().millisecondsSinceEpoch}',
+                            restaurantLat: state.activeDeliveryPricing?.restaurantLat ?? 0.0,
+                            restaurantLng: state.activeDeliveryPricing?.restaurantLng ?? 0.0,
+                            destinationLat: _deliveryLatitude!,
+                            destinationLng: _deliveryLongitude!,
+                            onStatusChange: (status) {
+                              if (status == DeliveryStatus.delivered) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    content: Text('🎉 Your order has been delivered! Enjoy your meal!'),
+                                    backgroundColor: DiningTheme.accentEmerald,
+                                    duration: Duration(seconds: 3),
+                                  ),
+                                );
+                              }
+                            },
+                          ),
+                        ),
+
+                      const SizedBox(height: 20),
+
+                      // Summary Invoice
+                      Container(
+                        padding: const EdgeInsets.all(16),
+                        decoration: BoxDecoration(
+                          color: DiningTheme.surface,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: DiningTheme.borderLight),
+                        ),
                         child: Column(
                           children: [
                             Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
-                                Text("Items Subtotal", style: TextStyle(color: HotelTheme.textSecondary)),
-                                Text(state.formatPrice(subtotal), style: const TextStyle(fontWeight: FontWeight.bold)),
+                                const Text("Items Subtotal",
+                                    style: TextStyle(color: Colors.white70)),
+                                Text(state.formatPrice(subtotal),
+                                    style: const TextStyle(
+                                        color: Colors.white, fontWeight: FontWeight.bold)),
                               ],
                             ),
-                            const SizedBox(height: 12),
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Text("In-Room Delivery / Service Fee", style: TextStyle(color: HotelTheme.textSecondary)),
-                                Text(state.formatPrice(5.0), style: const TextStyle(fontWeight: FontWeight.bold)),
-                              ],
-                            ),
-                            const Divider(color: Colors.white10, height: 24),
+                            const SizedBox(height: 8),
                             Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
                                 Text(
-                                  "Dining Total",
-                                  style: TextStyle(color: HotelTheme.textPrimary, fontWeight: FontWeight.bold, fontSize: 16),
+                                  _deliveryMethod == "For Delivery"
+                                      ? "Delivery Fee"
+                                      : "In-Room / Service Fee",
+                                  style: const TextStyle(color: Colors.white70, fontSize: 12),
                                 ),
                                 Text(
-                                  state.formatPrice(total),
-                                  style: TextStyle(color: HotelTheme.primaryGold, fontWeight: FontWeight.bold, fontSize: 18),
+                                  _deliveryMethod == "For Delivery"
+                                      ? (_deliveryLatitude == null || _deliveryLongitude == null
+                                          ? "📍 Select Location"
+                                          : (_isCalculatingDelivery
+                                              ? "Calculating..."
+                                              : (deliveryFee > 0 ? state.formatPrice(deliveryFee) : "0 UGX")))
+                                      : "FREE (0 UGX)",
+                                  style: TextStyle(
+                                    color: (_deliveryMethod == "For Delivery" && deliveryFee > 0)
+                                        ? Colors.white
+                                        : DiningTheme.primaryGold,
+                                    fontWeight: FontWeight.bold,
+                                  ),
                                 ),
+                              ],
+                            ),
+                            if (_backendDeliveryCalculation != null && _deliveryMethod == "For Delivery") ...[
+                              const SizedBox(height: 4),
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Text(
+                                    "Distance: ${_backendDeliveryCalculation!['distance_km'] ?? '0'} km",
+                                    style: const TextStyle(color: DiningTheme.textMuted, fontSize: 11),
+                                  ),
+                                  Text(
+                                    "${_backendDeliveryCalculation!['message'] ?? ''}",
+                                    style: const TextStyle(color: DiningTheme.accentEmerald, fontSize: 11),
+                                  ),
+                                ],
+                              ),
+                            ],
+                            const Divider(color: Colors.white10, height: 20),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                const Text("Dining Total",
+                                    style: TextStyle(
+                                        color: Colors.white,
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 16)),
+                                Text(state.formatPrice(total),
+                                    style: const TextStyle(
+                                        color: DiningTheme.primaryGold,
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 18)),
                               ],
                             ),
                           ],
@@ -5140,221 +3119,146 @@ class _FoodCartScreenState extends State<FoodCartScreen> {
                   ),
                 ),
 
-          // Bottom Trigger
-          if (state.cart.isNotEmpty)
-            Positioned(
-              bottom: 0,
-              left: 0,
-              right: 0,
-              child: SafeArea(
-                child: Padding(
-                  padding: const EdgeInsets.all(16.0),
-                  child: GoldButton(
-                    onTap: () {
-                      final destination = _destinationController.text.trim();
-                      final finalDest = destination.isEmpty ? (_deliveryMethod == "Room Service" ? "402" : "Table 15") : destination;
+                // Bottom Action Button
+                Positioned(
+                  bottom: 0,
+                  left: 0,
+                  right: 0,
+                  child: Container(
+                    color: DiningTheme.background,
+                    padding: const EdgeInsets.all(16),
+                    child: SafeArea(
+                      child: SizedBox(
+                        height: 52,
+                        width: double.infinity,
+                        child: ElevatedButton(
+                          onPressed: (_deliveryMethod == "For Delivery" && !isDeliverable)
+                              ? null
+                              : () {
+                                  final dest = _destinationController.text.trim();
+                                  final finalDest = dest.isEmpty ? "402" : dest;
 
-                      showModalBottomSheet(
-                        context: context,
-                        isScrollControlled: true,
-                        backgroundColor: Colors.transparent,
-                        builder: (context) {
-                          return CheckoutPaymentSheet(
-                            totalAmount: total,
-                            bookingType: 'food',
-                            onConfirm: ({
-                              required String ordererName,
-                              required String ordererPhone,
-                              required String ordererEmail,
-                              required String paymentMethod,
-                              required Map<String, dynamic> paymentDetails,
-                            }) async {
-                              // Show loading dialog
-                              showDialog(
-                                context: context,
-                                barrierDismissible: false,
-                                builder: (context) => const Center(
-                                  child: CircularProgressIndicator(),
-                                ),
-                              );
+                                  showModalBottomSheet(
+                                    context: context,
+                                    isScrollControlled: true,
+                                    backgroundColor: Colors.transparent,
+                                    builder: (context) {
+                                      return CheckoutPaymentSheet(
+                                        totalAmount: total,
+                                        bookingType: 'food',
+                                        onConfirm: ({
+                                          required String ordererName,
+                                          required String ordererPhone,
+                                          required String ordererEmail,
+                                          required String paymentMethod,
+                                          required Map<String, dynamic> paymentDetails,
+                                        }) async {
+                                          showDialog(
+                                            context: context,
+                                            barrierDismissible: false,
+                                            builder: (context) =>
+                                                const Center(child: CircularProgressIndicator()),
+                                          );
 
-                              try {
-                                final order = await state.placeFoodOrder(_deliveryMethod, finalDest);
-                                
-                                if (!mounted) return;
+                                          try {
+                                            final order = await state.placeFoodOrder(
+                                              _deliveryMethod,
+                                              finalDest,
+                                              deliveryLat: _deliveryLatitude,
+                                              deliveryLng: _deliveryLongitude,
+                                            );
 
-                                // Close loading dialog
-                                Navigator.pop(context);
+                                            if (!mounted) return;
+                                            Navigator.pop(context);
 
-                                // Calculate summary breakdown for dialog
-                                final foodSummaryMap = <String, String>{};
-                                for (var item in order.items) {
-                                  foodSummaryMap[item.foodItem.name] = "${item.quantity}x (${state.formatPrice(item.totalPrice)})";
-                                }
-                                foodSummaryMap["Orderer"] = "$ordererName ($ordererPhone)";
-                                foodSummaryMap["Delivery Type"] = _deliveryMethod;
-                                foodSummaryMap["Destination"] = finalDest;
-                                foodSummaryMap["Service Charge"] = state.formatPrice(serviceCharge.toDouble());
-                                foodSummaryMap["Payment"] = paymentMethod.toUpperCase();
-                                foodSummaryMap["Order Reference"] = order.orderReference;
-                                foodSummaryMap["Total Cost"] = state.formatPrice(order.totalPrice + serviceCharge);
+                                            if (Navigator.canPop(context)) {
+                                              Navigator.pop(context);
+                                            }
 
-                                // Success modal
-                                showDialog(
-                                  context: context,
-                                  barrierDismissible: false,
-                                  builder: (context) {
-                                    return BookingSuccessDialog(
-                                      title: "Gastronomy Order Placed!",
-                                      subtitle: "Our kitchen is prepping your gourmet selections.",
-                                      bookingType: 'food',
-                                      details: foodSummaryMap,
-                                      onViewBookings: () {
-                                        Navigator.of(context).pushAndRemoveUntil(
-                                          MaterialPageRoute(builder: (context) => const MainNavigation(initialTab: 0)),
-                                          (route) => false,
-                                        );
-                                        Navigator.of(context).push(
-                                          MaterialPageRoute(builder: (context) => const ProfileScreen()),
-                                        );
-                                        Navigator.of(context).push(
-                                          MaterialPageRoute(builder: (context) => const BookingsHistoryScreen()),
-                                        );
-                                      },
-                                    );
-                                  },
-                                );
-                              } catch (e) {
-                                if (!mounted) return;
-                                // Close loading dialog
-                                Navigator.pop(context);
+                                            final foodSummaryMap = <String, String>{};
+                                            for (var it in order.items) {
+                                              foodSummaryMap[it.foodItem.name] =
+                                                  "${it.quantity}x (${state.formatPrice(it.totalPrice)})";
+                                            }
+                                            foodSummaryMap["Orderer"] = "$ordererName ($ordererPhone)";
+                                            foodSummaryMap["Delivery Type"] = _deliveryMethod;
+                                            foodSummaryMap["Destination"] = finalDest;
+                                            if (deliveryFee > 0) {
+                                              foodSummaryMap["Delivery Charge"] =
+                                                  state.formatPrice(deliveryFee);
+                                            }
+                                            if (_selectedZone != null) {
+                                              foodSummaryMap["Delivery Zone"] = _selectedZone!.name;
+                                            }
+                                            foodSummaryMap["Payment"] = paymentMethod.toUpperCase();
+                                            foodSummaryMap["Total Cost"] =
+                                                state.formatPrice(order.totalPrice + deliveryFee);
 
-                                // Show error SnackBar
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(
-                                    content: Text("Failed to place order: $e"),
-                                    backgroundColor: Colors.red[800],
-                                  ),
-                                );
-                              }
-                            },
-                          );
-                        },
-                      );
-                    },
-                    child: Text("Place Culinary Order • ${state.formatPrice(total)}"),
-                  ),
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildCartItemCard(CartItem item, AppState state) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 12),
-      child: GlassCard(
-        blur: 10,
-        radius: 16,
-        padding: const EdgeInsets.all(12),
-        child: Row(
-          children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(10),
-              child: Image.network(
-                item.foodItem.imageUrl,
-                height: 55,
-                width: 55,
-                fit: BoxFit.cover,
-                errorBuilder: (context, error, stackTrace) {
-                  return Container(
-                    height: 55,
-                    width: 55,
-                    color: Colors.white.withOpacity(0.05),
-                    child: Center(
-                      child: Icon(
-                        Icons.restaurant_menu_outlined,
-                        color: HotelTheme.primaryGold,
-                        size: 20,
+                                            showDialog(
+                                              context: context,
+                                              barrierDismissible: false,
+                                              builder: (dialogCtx) => BookingSuccessDialog(
+                                                title: "Order Placed Successfully!",
+                                                subtitle: "Your meal is being prepared by our kitchen.",
+                                                bookingType: 'food',
+                                                details: foodSummaryMap,
+                                                onViewBookings: () {
+                                                  Navigator.of(context).pushAndRemoveUntil(
+                                                    MaterialPageRoute(
+                                                        builder: (context) =>
+                                                            const MainNavigation(initialTab: 0)),
+                                                    (route) => false,
+                                                  );
+                                                  Navigator.of(context).push(
+                                                    MaterialPageRoute(
+                                                        builder: (context) =>
+                                                            const BookingsHistoryScreen()),
+                                                  );
+                                                },
+                                              ),
+                                            );
+                                          } catch (e) {
+                                            if (!mounted) return;
+                                            Navigator.pop(context);
+                                            ScaffoldMessenger.of(context).showSnackBar(
+                                              SnackBar(
+                                                content: Text("Failed to place order: $e"),
+                                                backgroundColor: Colors.red[800],
+                                              ),
+                                            );
+                                          }
+                                        },
+                                      );
+                                    },
+                                  );
+                                },
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: DiningTheme.primaryGold,
+                            foregroundColor: Colors.black,
+                            shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14)),
+                          ),
+                          child: Text(
+                            _deliveryMethod == "For Delivery" && !isDeliverable
+                                ? "Location Not Deliverable"
+                                : "Place Culinary Order • ${state.formatPrice(total)}",
+                            style: const TextStyle(
+                                fontWeight: FontWeight.bold, fontSize: 14),
+                          ),
+                        ),
                       ),
                     ),
-                  );
-                },
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    item.foodItem.name,
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: HotelTheme.textPrimary),
                   ),
-                  if (item.selectedChoice != null) ...[
-                    const SizedBox(height: 2),
-                    Text(
-                      "Choice: ${item.selectedChoice!.name}",
-                      style: TextStyle(color: HotelTheme.textSecondary, fontSize: 11),
-                    ),
-                  ],
-                  if (item.selectedAccompaniment != null) ...[
-                    const SizedBox(height: 2),
-                    Text(
-                      "Accompaniment: ${item.selectedAccompaniment!.name}",
-                      style: TextStyle(color: HotelTheme.textSecondary, fontSize: 11),
-                    ),
-                  ],
-                  if (item.selectedExtras.isNotEmpty) ...[
-                    const SizedBox(height: 2),
-                    Text(
-                      "Extras: ${item.selectedExtras.map((e) => e.name).join(', ')}",
-                      style: TextStyle(color: HotelTheme.textSecondary, fontSize: 11),
-                    ),
-                  ],
-                  if (item.notes != null) ...[
-                    const SizedBox(height: 2),
-                    Text(
-                      item.notes!,
-                      style: TextStyle(color: HotelTheme.primaryGold, fontSize: 10, fontStyle: FontStyle.italic),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ],
-                  const SizedBox(height: 4),
-                  Text(
-                    "${state.formatPrice(item.unitPrice)} each",
-                    style: TextStyle(color: HotelTheme.textSecondary, fontSize: 11),
-                  ),
-                ],
-              ),
-            ),
-            Row(
-              children: [
-                IconButton(
-                  icon: Icon(Icons.remove_circle_outline, color: HotelTheme.textSecondary, size: 20),
-                  onPressed: () => state.decrementCartItem(item),
-                ),
-                Text(
-                  "${item.quantity}",
-                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
-                ),
-                IconButton(
-                  icon: Icon(Icons.add_circle_outline, color: HotelTheme.primaryGold, size: 20),
-                  onPressed: () => state.incrementCartItem(item),
                 ),
               ],
             ),
-          ],
-        ),
-      ),
     );
   }
 }
 
-// ================= 4. PRICE RANGE FILTER =================
+// ============================================================================
+// 5. HELPER FILTER WIDGETS
+// ============================================================================
 class _PriceRangeFilter extends StatefulWidget {
   final Function(RangeValues) onChanged;
   const _PriceRangeFilter({required this.onChanged});
@@ -5364,132 +3268,25 @@ class _PriceRangeFilter extends StatefulWidget {
 }
 
 class _PriceRangeFilterState extends State<_PriceRangeFilter> {
-  RangeValues _values = const RangeValues(0, 100000);
+  RangeValues _values = const RangeValues(0, 1000000);
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(
-              'UGX ${_values.start.toStringAsFixed(0)}',
-              style: TextStyle(color: HotelTheme.textPrimary, fontSize: 12),
-            ),
-            Text(
-              'UGX ${_values.end.toStringAsFixed(0)}',
-              style: TextStyle(color: HotelTheme.textPrimary, fontSize: 12),
-            ),
-          ],
-        ),
-        RangeSlider(
-          values: _values,
-          min: 0,
-          max: 100000,
-          divisions: 20,
-          activeColor: HotelTheme.primaryGold,
-          inactiveColor: Colors.white24,
-          labels: RangeLabels(
-            'UGX ${_values.start.toStringAsFixed(0)}',
-            'UGX ${_values.end.toStringAsFixed(0)}',
-          ),
-          onChanged: (values) {
-            setState(() => _values = values);
-            widget.onChanged(values);
-          },
-        ),
-      ],
+    return RangeSlider(
+      values: _values,
+      min: 0,
+      max: 1000000,
+      divisions: 20,
+      activeColor: DiningTheme.primaryGold,
+      inactiveColor: Colors.white24,
+      onChanged: (values) {
+        setState(() => _values = values);
+        widget.onChanged(values);
+      },
     );
   }
 }
 
-// ================= 5. RECENTLY VIEWED DISHES =================
-class _RecentlyViewed extends StatelessWidget {
-  final List<FoodItem> items;
-  const _RecentlyViewed({required this.items});
-
-  @override
-  Widget build(BuildContext context) {
-    if (items.isEmpty) return const SizedBox.shrink();
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 20),
-          child: Row(
-            children: [
-              Icon(Icons.history, size: 16, color: HotelTheme.primaryGold),
-              const SizedBox(width: 8),
-              const Text(
-                'Recently Viewed',
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 12),
-        SizedBox(
-          height: 80,
-          child: ListView.builder(
-            scrollDirection: Axis.horizontal,
-            physics: const BouncingScrollPhysics(),
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            itemCount: items.take(5).length,
-            itemBuilder: (context, index) {
-              final item = items[index];
-              return Container(
-                width: 70,
-                margin: const EdgeInsets.only(right: 12),
-                decoration: BoxDecoration(
-                  color: HotelTheme.backgroundCards,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: Colors.white.withOpacity(0.05)),
-                ),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(8),
-                      child: Image.network(
-                        item.imageUrl,
-                        height: 40,
-                        width: 40,
-                        fit: BoxFit.cover,
-                        errorBuilder: (context, error, stackTrace) => Container(
-                          height: 40,
-                          width: 40,
-                          color: Colors.white10,
-                          child: const Icon(Icons.restaurant, size: 16, color: Colors.amber),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      item.name,
-                      style: TextStyle(
-                        fontSize: 8,
-                        color: HotelTheme.textSecondary,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ],
-                ),
-              );
-            },
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-// ================= 6. DIETARY FILTER CHIPS =================
 class _DietaryFilterChips extends StatelessWidget {
   final DietaryPreference selected;
   final Function(DietaryPreference) onChanged;
@@ -5498,35 +3295,39 @@ class _DietaryFilterChips extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final preferences = {
-      DietaryPreference.all: '🍽️ All',
+      DietaryPreference.all: 'All',
       DietaryPreference.vegetarian: '🌱 Veg',
       DietaryPreference.vegan: '🌿 Vegan',
       DietaryPreference.glutenFree: '🥖 GF',
       DietaryPreference.keto: '🥩 Keto',
+      DietaryPreference.spicy: '🌶️ Spicy',
     };
 
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
-      padding: const EdgeInsets.symmetric(horizontal: 16),
       child: Row(
         children: preferences.entries.map((entry) {
           final isSelected = selected == entry.key;
           return Padding(
             padding: const EdgeInsets.only(right: 8),
-            child: FilterChip(
-              label: Text(entry.value),
-              selected: isSelected,
-              onSelected: (_) => onChanged(entry.key),
-              selectedColor: HotelTheme.primaryGold.withOpacity(0.3),
-              backgroundColor: HotelTheme.backgroundCards,
-              labelStyle: TextStyle(
-                color: isSelected ? HotelTheme.primaryGold : HotelTheme.textSecondary,
-                fontSize: 11,
-              ),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(20),
-                side: BorderSide(
-                  color: isSelected ? HotelTheme.primaryGold : Colors.white.withOpacity(0.1),
+            child: GestureDetector(
+              onTap: () => onChanged(entry.key),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                decoration: BoxDecoration(
+                  color: isSelected ? DiningTheme.primaryGold : DiningTheme.background,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(
+                    color: isSelected ? DiningTheme.primaryGold : DiningTheme.borderLight,
+                  ),
+                ),
+                child: Text(
+                  entry.value,
+                  style: TextStyle(
+                    color: isSelected ? Colors.black : Colors.white70,
+                    fontSize: 11,
+                    fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                  ),
                 ),
               ),
             ),
@@ -5534,83 +3335,5 @@ class _DietaryFilterChips extends StatelessWidget {
         }).toList(),
       ),
     );
-  }
-}
-
-// ================= 9. ANIMATED CART BUTTON =================
-class AnimatedCartButton extends StatefulWidget {
-  final VoidCallback onPressed;
-  final bool isInCart;
-  const AnimatedCartButton({super.key, required this.onPressed, required this.isInCart});
-
-  @override
-  State<AnimatedCartButton> createState() => _AnimatedCartButtonState();
-}
-
-class _AnimatedCartButtonState extends State<AnimatedCartButton> with SingleTickerProviderStateMixin {
-  late AnimationController _controller;
-  late Animation<double> _scaleAnimation;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = AnimationController(
-      duration: const Duration(milliseconds: 300),
-      vsync: this,
-    );
-    _scaleAnimation = Tween<double>(begin: 1, end: 1.2).animate(
-      CurvedAnimation(parent: _controller, curve: Curves.elasticOut),
-    );
-  }
-
-  @override
-  void didUpdateWidget(AnimatedCartButton oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.isInCart != oldWidget.isInCart) {
-      _controller.forward(from: 0);
-      _controller.addStatusListener((status) {
-        if (status == AnimationStatus.completed) {
-          _controller.reverse();
-        }
-      });
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return ScaleTransition(
-      scale: _scaleAnimation,
-      child: GestureDetector(
-        onTap: widget.onPressed,
-        child: Container(
-          width: 42,
-          height: 42,
-          decoration: BoxDecoration(
-            gradient: widget.isInCart
-                ? const LinearGradient(colors: [Colors.green, Colors.teal])
-                : HotelTheme.goldGradient,
-            shape: BoxShape.circle,
-            boxShadow: [
-              BoxShadow(
-                color: HotelTheme.primaryGold.withOpacity(0.3),
-                blurRadius: 8,
-              ),
-            ],
-          ),
-          child: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 300),
-            child: widget.isInCart
-                ? const Icon(Icons.check_rounded, color: Colors.white, size: 20)
-                : const Icon(Icons.add_rounded, color: Colors.black, size: 24),
-          ),
-        ),
-      ),
-    );
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
   }
 }

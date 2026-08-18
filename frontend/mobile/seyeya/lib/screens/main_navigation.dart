@@ -188,7 +188,7 @@ class _MainNavigationState extends State<MainNavigation> {
       child: Scaffold(
         backgroundColor: Colors.transparent,
         extendBody: true,
-        appBar: _currentIndex == 0
+        appBar: (_currentIndex == 0 || _currentIndex == 1 || _currentIndex == 2 || _currentIndex == 3)
             ? null
             : AppBar(
                 backgroundColor: Colors.transparent,

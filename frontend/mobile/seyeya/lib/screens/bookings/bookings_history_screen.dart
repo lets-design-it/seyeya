@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../theme/hotel_theme.dart';
 import '../../widgets/glass_widgets.dart';
+import '../../widgets/order_tracker_sheet.dart';
 import '../../state/app_state.dart';
 import '../main_navigation.dart';
 
@@ -15,6 +16,15 @@ class BookingsHistoryScreen extends StatefulWidget {
 class _BookingsHistoryScreenState extends State<BookingsHistoryScreen> with SingleTickerProviderStateMixin {
   late TabController _tabController;
   Timer? _pollingTimer;
+
+  String _formatBookingTimestamp(DateTime? dt) {
+    if (dt == null) return "Booked recently";
+    final hour = dt.hour % 12 == 0 ? 12 : dt.hour % 12;
+    final period = dt.hour >= 12 ? 'PM' : 'AM';
+    final minute = dt.minute.toString().padLeft(2, '0');
+    final months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    return "Booked: ${dt.day} ${months[dt.month - 1]} ${dt.year} at $hour:$minute $period";
+  }
 
   @override
   void initState() {
@@ -195,6 +205,8 @@ class _BookingsHistoryScreenState extends State<BookingsHistoryScreen> with Sing
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
+                          _buildDetailRow(Icons.access_time_filled_outlined, _formatBookingTimestamp(res.createdAt ?? res.checkIn)),
+                          const SizedBox(height: 6),
                           _buildDetailRow(Icons.calendar_today_outlined, "Check-In: ${res.checkIn.day}/${res.checkIn.month}/${res.checkIn.year}"),
                           const SizedBox(height: 6),
                           _buildDetailRow(Icons.calendar_today_outlined, "Check-Out: ${res.checkOut.day}/${res.checkOut.month}/${res.checkOut.year}"),
@@ -272,9 +284,25 @@ class _BookingsHistoryScreenState extends State<BookingsHistoryScreen> with Sing
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text(
-                        "Delivery type: ${order.deliveryMethod}",
-                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: HotelTheme.textPrimary),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            "Delivery: ${order.deliveryMethod}",
+                            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: HotelTheme.textPrimary),
+                          ),
+                          const SizedBox(height: 2),
+                          Row(
+                            children: [
+                              Icon(Icons.access_time_rounded, color: HotelTheme.primaryGold, size: 12),
+                              const SizedBox(width: 4),
+                              Text(
+                                _formatBookingTimestamp(order.orderTime),
+                                style: TextStyle(color: HotelTheme.textSecondary, fontSize: 11),
+                              ),
+                            ],
+                          ),
+                        ],
                       ),
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
@@ -375,6 +403,35 @@ class _BookingsHistoryScreenState extends State<BookingsHistoryScreen> with Sing
                       ),
                     ],
                   ),
+                  const SizedBox(height: 12),
+                  InkWell(
+                    onTap: () => OrderTrackerSheet.show(context, order),
+                    borderRadius: BorderRadius.circular(12),
+                    child: Container(
+                      height: 40,
+                      decoration: BoxDecoration(
+                        color: HotelTheme.primaryGold.withOpacity(0.14),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: HotelTheme.primaryGold.withOpacity(0.4)),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(Icons.radar_rounded, color: HotelTheme.primaryGold, size: 18),
+                          const SizedBox(width: 8),
+                          Text(
+                            "TRACK ORDER PROGRESS",
+                            style: TextStyle(
+                              color: HotelTheme.primaryGold,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 11,
+                              letterSpacing: 0.8,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
               ],
             ),
           ),
@@ -465,7 +522,9 @@ class _BookingsHistoryScreenState extends State<BookingsHistoryScreen> with Sing
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          _buildDetailRow(Icons.calendar_today_outlined, "Date: ${res.date.day}/${res.date.month}/${res.date.year}"),
+                          _buildDetailRow(Icons.access_time_filled_outlined, _formatBookingTimestamp(res.date)),
+                          const SizedBox(height: 5),
+                          _buildDetailRow(Icons.calendar_today_outlined, "Event Date: ${res.date.day}/${res.date.month}/${res.date.year}"),
                           const SizedBox(height: 5),
                           _buildDetailRow(Icons.access_time, "Start: ${res.startTime.format(context)}"),
                           const SizedBox(height: 5),

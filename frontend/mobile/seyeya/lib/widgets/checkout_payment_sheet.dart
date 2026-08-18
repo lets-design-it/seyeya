@@ -418,17 +418,50 @@ class _CheckoutPaymentSheetState extends State<CheckoutPaymentSheet> {
                   ),
                 ],
 
-                // Cash/On Delivery
+                // Cash on Delivery / Pay on Premises Option
                 RadioListTile<String>(
                   value: 'cash',
                   groupValue: _paymentMethod,
                   onChanged: (val) => setState(() => _paymentMethod = val!),
                   activeColor: HotelTheme.primaryGold,
                   title: Text(
-                    widget.bookingType == 'food' ? "Pay on Delivery/Premises" : "Pay at Reception Counter",
-                    style: TextStyle(color: HotelTheme.textPrimary, fontSize: 13),
+                    widget.bookingType == 'food' ? "Cash on Delivery (COD)" : "Pay at Reception Counter",
+                    style: TextStyle(color: HotelTheme.textPrimary, fontSize: 13, fontWeight: FontWeight.bold),
+                  ),
+                  subtitle: Text(
+                    widget.bookingType == 'food' 
+                        ? "Pay cash directly to the courier or server upon arrival" 
+                        : "Settle bill in cash at hotel reception",
+                    style: TextStyle(color: HotelTheme.textPrimary.withOpacity(0.6), fontSize: 11),
                   ),
                 ),
+                if (_paymentMethod == 'cash') ...[
+                  Padding(
+                    padding: const EdgeInsets.only(left: 24.0, right: 12.0, top: 4.0),
+                    child: Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: HotelTheme.primaryGold.withOpacity(0.12),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: HotelTheme.primaryGold.withOpacity(0.3)),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(Icons.payments_outlined, color: HotelTheme.primaryGold, size: 22),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              widget.bookingType == 'food'
+                                  ? "Cash on Delivery (COD) selected. Please ensure you have exact cash ready for the delivery valet."
+                                  : "Pay in cash at the reception counter upon arrival.",
+                              style: TextStyle(color: HotelTheme.textPrimary, fontSize: 12, height: 1.3),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
 
                 const SizedBox(height: 32),
 

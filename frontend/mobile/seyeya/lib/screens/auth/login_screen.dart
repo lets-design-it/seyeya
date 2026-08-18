@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import '../../theme/hotel_theme.dart';
 import '../../widgets/glass_widgets.dart';
 import '../../widgets/error_dialog.dart';
+import '../../widgets/server_settings_dialog.dart';
 import '../../state/app_state.dart';
 import 'register_screen.dart';
 import 'forgot_password_screen.dart';
@@ -370,6 +371,31 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
               ),
             ),
             
+            // Server Config Button at Top Right
+            Positioned(
+              top: 8,
+              right: 12,
+              child: SafeArea(
+                child: IconButton(
+                  icon: Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withOpacity(0.4),
+                      shape: BoxShape.circle,
+                      border: Border.all(color: HotelTheme.primaryGold.withOpacity(0.4)),
+                    ),
+                    child: Icon(
+                      Icons.dns_rounded,
+                      color: HotelTheme.primaryGold,
+                      size: 20,
+                    ),
+                  ),
+                  tooltip: "Server Connection",
+                  onPressed: () => ServerSettingsDialog.show(context),
+                ),
+              ),
+            ),
+
             // Loading overlay
             if (_isLoading)
               LoadingOverlay(message: _loadingMessage),

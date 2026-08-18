@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../theme/hotel_theme.dart';
 import 'glass_widgets.dart';
+import 'server_settings_dialog.dart';
 
 class ErrorDialog extends StatefulWidget {
   final String title;
@@ -63,6 +64,11 @@ class _ErrorDialogState extends State<ErrorDialog> with TickerProviderStateMixin
     super.dispose();
   }
 
+  bool get _isConnectionError =>
+      widget.message.toLowerCase().contains("connection timed out") ||
+      widget.message.toLowerCase().contains("server unreachable") ||
+      widget.message.toLowerCase().contains("socketexception");
+
   @override
   Widget build(BuildContext context) {
     return Dialog(
@@ -123,9 +129,28 @@ class _ErrorDialogState extends State<ErrorDialog> with TickerProviderStateMixin
                   textAlign: TextAlign.center,
                 ),
               ),
-              const SizedBox(height: 28),
+              const SizedBox(height: 24),
               
-              // Dismiss Button
+              // Action Buttons
+              if (_isConnectionError) ...[
+                OutlinedButton.icon(
+                  onPressed: () {
+                    Navigator.of(context).pop();
+                    ServerSettingsDialog.show(context);
+                  },
+                  icon: Icon(Icons.dns_rounded, color: HotelTheme.primaryGold, size: 18),
+                  label: Text(
+                    "SERVER CONFIG",
+                    style: TextStyle(color: HotelTheme.primaryGold, fontWeight: FontWeight.bold, fontSize: 12),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    side: BorderSide(color: HotelTheme.primaryGold.withOpacity(0.5)),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    minimumSize: const Size.fromHeight(44),
+                  ),
+                ),
+                const SizedBox(height: 10),
+              ],
               GoldButton(
                 height: 48,
                 onTap: () {

@@ -282,6 +282,7 @@ class RoomReservation {
   final double totalPrice;
   final String bookingReference;
   final String status;
+  final DateTime? createdAt;
 
   RoomReservation({
     required this.id,
@@ -292,6 +293,7 @@ class RoomReservation {
     required this.totalPrice,
     required this.bookingReference,
     this.status = "RESERVED",
+    this.createdAt,
   });
 
   factory RoomReservation.fromJson(Map<String, dynamic> json, List<Room> availableRooms) {
@@ -322,6 +324,11 @@ class RoomReservation {
       },
     );
 
+    DateTime? createdTime;
+    if (json['created_at'] != null) {
+      createdTime = DateTime.tryParse(json['created_at'].toString());
+    }
+
     return RoomReservation(
       id: (json['reservation_id'] ?? json['id'] ?? '').toString(),
       room: matchedRoom,
@@ -331,6 +338,7 @@ class RoomReservation {
       totalPrice: _safeParseDouble(json['total_amount'], matchedRoom.pricePerNight),
       bookingReference: json['reservation_code'] ?? json['bookingReference'] ?? "ROOM-RES",
       status: json['reservation_status'] ?? json['status'] ?? "RESERVED",
+      createdAt: createdTime,
     );
   }
 

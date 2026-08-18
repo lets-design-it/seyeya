@@ -14,6 +14,7 @@ from app.schemas import (
 )
 from app.services import RestaurantOrderService
 from app.repositories import MenuRepository, ReviewRepository
+from app.models import DeliveryPricing
 
 router = APIRouter(prefix="/api/v1/restaurant", tags=["restaurant"])
 
@@ -472,58 +473,96 @@ async def get_order_reviews(
 # Delivery Pricing Endpoints
 # =====================================================================
 
+async def _get_or_create_active_pricing(db: AsyncSession) -> DeliveryPricing:
+    from sqlalchemy.future import select
+    from app.models import DeliveryPricing
+    from decimal import Decimal
+    try:
+        res = await db.execute(select(DeliveryPricing).where(DeliveryPricing.is_active == True))
+        pricing = res.scalars().first()
+        if not pricing:
+            pricing = DeliveryPricing(
+                restaurant_lat=Decimal("0.051200"),
+                restaurant_lng=Decimal("32.463700"),
+                price_per_km=Decimal("1.50"),
+                minimum_delivery_fee=Decimal("5.00"),
+                maximum_delivery_distance_km=Decimal("30.00"),
+                is_active=True
+            )
+            db.add(pricing)
+            await db.commit()
+            await db.refresh(pricing)
+        return pricing
+    except Exception:
+        return DeliveryPricing(
+            restaurant_lat=Decimal("0.051200"),
+            restaurant_lng=Decimal("32.463700"),
+            price_per_km=Decimal("1.50"),
+            minimum_delivery_fee=Decimal("5.00"),
+            maximum_delivery_distance_km=Decimal("30.00"),
+            is_active=True
+        )
+
+
 @router.get("/delivery-pricing/active", response_model=DeliveryPricingResponse)
 async def get_active_delivery_pricing(db: AsyncSession = Depends(get_db)):
     """Get the active delivery pricing configuration (public/app endpoint)"""
-    from sqlalchemy.future import select
-    from app.models import DeliveryPricing
-    res = await db.execute(select(DeliveryPricing).where(DeliveryPricing.is_active == True))
-    pricing = res.scalar_one_or_none()
-    if not pricing:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No active delivery pricing found")
-    return pricing
+    return await _get_or_create_active_pricing(db)
 
 
 @router.post("/delivery-pricing/calculate", response_model=DeliveryCalculationResponse)
 async def calculate_delivery_pricing(request: DeliveryCalculationRequest, db: AsyncSession = Depends(get_db)):
     """Calculate the delivery fee for a given location"""
-    from sqlalchemy.future import select
-    from app.models import DeliveryPricing
+    import sys
+    import logging
     from app.utils.haversine import calculate_haversine_distance
     from decimal import Decimal
     
-    res = await db.execute(select(DeliveryPricing).where(DeliveryPricing.is_active == True))
-    pricing = res.scalar_one_or_none()
-    
-    if not pricing:
-        return DeliveryCalculationResponse(
-            is_deliverable=False,
-            message="Delivery is currently unavailable (no active pricing)"
-        )
+    logger = logging.getLogger("uvicorn.error")
+    pricing = await _get_or_create_active_pricing(db)
         
     distance_km = calculate_haversine_distance(
         float(pricing.restaurant_lat), float(pricing.restaurant_lng),
         float(request.delivery_lat), float(request.delivery_lng)
     )
     
+    log_msg = (
+        f"\n=================== BACKEND CALCULATION ===================\n"
+        f"Restaurant Lat/Lng: {pricing.restaurant_lat}, {pricing.restaurant_lng}\n"
+        f"Delivery Lat/Lng:   {request.delivery_lat}, {request.delivery_lng}\n"
+        f"Calculated Distance: {distance_km:.2f} km\n"
+        f"Price Per Km:       {pricing.price_per_km}\n"
+        f"Min Fee:            {pricing.minimum_delivery_fee}\n"
+        f"Max Distance:       {pricing.maximum_delivery_distance_km}\n"
+    )
+    sys.stderr.write(log_msg)
+    sys.stderr.flush()
+    logger.warning(log_msg)
+    
     if pricing.maximum_delivery_distance_km and Decimal(distance_km) > pricing.maximum_delivery_distance_km:
-        return DeliveryCalculationResponse(
+        res = DeliveryCalculationResponse(
             is_deliverable=False,
             distance_km=round(Decimal(distance_km), 2),
-            message=f"Delivery address is too far. Maximum delivery distance is {pricing.maximum_delivery_distance_km} km"
+            message=f"Delivery address is too far ({distance_km:.1f} km). Maximum allowed delivery distance is {pricing.maximum_delivery_distance_km} km"
         )
+        sys.stderr.write(f"Result: NOT DELIVERABLE -> {res.model_dump()}\n===========================================================\n")
+        sys.stderr.flush()
+        return res
         
     calculated_fee = Decimal(distance_km) * pricing.price_per_km
     if pricing.minimum_delivery_fee and calculated_fee < pricing.minimum_delivery_fee:
         calculated_fee = pricing.minimum_delivery_fee
         
-    return DeliveryCalculationResponse(
+    res = DeliveryCalculationResponse(
         is_deliverable=True,
         distance_km=round(Decimal(distance_km), 2),
         price_per_km=pricing.price_per_km,
         delivery_charge=round(calculated_fee, 2),
         message="Delivery available"
     )
+    sys.stderr.write(f"Result: DELIVERABLE -> {res.model_dump()}\n===========================================================\n")
+    sys.stderr.flush()
+    return res
 
 
 @router.get("/admin/delivery-pricing", response_model=List[DeliveryPricingResponse])

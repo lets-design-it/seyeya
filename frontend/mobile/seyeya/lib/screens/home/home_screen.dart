@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../theme/hotel_theme.dart';
@@ -10,6 +11,43 @@ import '../restaurant/restaurant_screens.dart';
 import '../conference/conference_screens.dart';
 import '../bookings/bookings_history_screen.dart';
 
+// ============================================================================
+// LUXURY DESIGN TOKENS
+// ============================================================================
+class LuxuryTheme {
+  static const Color background = Color(0xFF0F172A); // Deep Obsidian
+  static const Color surface = Color(0xFF1E293B);    // Elevated Slate
+  static const Color surfaceLight = Color(0xFF334155);
+  static const Color primaryGold = Color(0xFFD4AF37); // Luxury Warm Gold
+  static const Color accentEmerald = Color(0xFF10B981);
+  static const Color textPrimary = Color(0xFFF8FAFC);
+  static const Color textMuted = Color(0xFF94A3B8);
+  static const Color borderLight = Color(0x1AFFFFFF);
+
+  static const TextStyle titleLarge = TextStyle(
+    color: textPrimary,
+    fontSize: 22,
+    fontWeight: FontWeight.w700,
+    letterSpacing: -0.5,
+  );
+
+  static const TextStyle titleMedium = TextStyle(
+    color: textPrimary,
+    fontSize: 16,
+    fontWeight: FontWeight.w600,
+    letterSpacing: -0.3,
+  );
+
+  static const TextStyle bodySmall = TextStyle(
+    color: textMuted,
+    fontSize: 12,
+    fontWeight: FontWeight.w400,
+  );
+}
+
+// ============================================================================
+// REDESIGNED LUXURY HOME SCREEN
+// ============================================================================
 class HomeScreen extends StatefulWidget {
   final Function(int) onNavigateToTab;
   final VoidCallback? onNotificationsTap;
@@ -26,47 +64,46 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateMixin {
   int _activeOfferIndex = 0;
-  String _selectedCategory = "Rooms";
   Set<String>? _bookmarkedOffers;
   Set<String>? _favoriteRooms;
+
+  final PageController _pageController = PageController(viewportFraction: 0.88);
+  final ScrollController _scrollController = ScrollController();
 
   AnimationController? _fadeController;
   Animation<double>? _fadeAnimation;
 
-  void _initAnimation() {
-    _fadeController ??= AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 600),
-    );
-    _fadeAnimation ??= CurvedAnimation(
-      parent: _fadeController!,
-      curve: Curves.easeOut,
-    );
-    if (!_fadeController!.isAnimating && !_fadeController!.isCompleted) {
-      _fadeController!.forward();
-    }
-  }
-
   @override
   void initState() {
     super.initState();
-    _initAnimation();
+    _fadeController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 600),
+    );
+    _fadeAnimation = CurvedAnimation(
+      parent: _fadeController!,
+      curve: Curves.easeOut,
+    );
+    _fadeController!.forward();
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final state = AppStateProvider.of(context);
+      state.fetchRooms();
+      state.fetchMenu();
+      state.fetchConferenceData(showLoadingSpinner: false);
+    });
   }
 
   @override
   void dispose() {
     _pageController.dispose();
+    _scrollController.dispose();
     _fadeController?.dispose();
     super.dispose();
   }
 
-  bool _isOfferBookmarked(String id) {
-    return _bookmarkedOffers?.contains(id) ?? false;
-  }
-
-  bool _isRoomFavorite(String id) {
-    return _favoriteRooms?.contains(id) ?? false;
-  }
+  bool _isOfferBookmarked(String id) => _bookmarkedOffers?.contains(id) ?? false;
+  bool _isRoomFavorite(String id) => _favoriteRooms?.contains(id) ?? false;
 
   void _toggleBookmark(String id) {
     HapticFeedback.lightImpact();
@@ -97,123 +134,143 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text("Shared $title! Link copied to clipboard."),
-        backgroundColor: const Color(0xFF10B981),
+        backgroundColor: LuxuryTheme.primaryGold,
         behavior: SnackBarBehavior.floating,
         duration: const Duration(seconds: 2),
       ),
     );
   }
 
-  void _showInAppReviewPrompt(BuildContext context) {
-    HapticFeedback.mediumImpact();
-    showDialog(
+  void _showWifiModal(BuildContext context) {
+    HapticFeedback.lightImpact();
+    showModalBottomSheet(
       context: context,
-      builder: (context) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: const Text("Enjoying Seyeya Courts?", textAlign: TextAlign.center),
-        content: Column(
+      backgroundColor: Colors.transparent,
+      builder: (context) => Container(
+        padding: const EdgeInsets.all(24),
+        decoration: const BoxDecoration(
+          color: LuxuryTheme.surface,
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        ),
+        child: Column(
           mainAxisSize: MainAxisSize.min,
-          children: const [
-            Text(
-              "Your feedback helps us deliver exceptional hospitality and dining experiences.",
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 13, color: Colors.grey),
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Center(
+              child: Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(2)),
+              ),
             ),
-            SizedBox(height: 12),
+            const SizedBox(height: 18),
             Row(
-              mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(Icons.star_rounded, color: Color(0xFFF59E0B), size: 28),
-                Icon(Icons.star_rounded, color: Color(0xFFF59E0B), size: 28),
-                Icon(Icons.star_rounded, color: Color(0xFFF59E0B), size: 28),
-                Icon(Icons.star_rounded, color: Color(0xFFF59E0B), size: 28),
-                Icon(Icons.star_rounded, color: Color(0xFFF59E0B), size: 28),
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(color: LuxuryTheme.primaryGold.withOpacity(0.15), shape: BoxShape.circle),
+                  child: const Icon(Icons.wifi_rounded, color: LuxuryTheme.primaryGold, size: 22),
+                ),
+                const SizedBox(width: 12),
+                const Text("Resort High-Speed Wi-Fi", style: LuxuryTheme.titleMedium),
               ],
+            ),
+            const SizedBox(height: 16),
+            _buildInfoRow("Network (SSID)", "Seyeya_Resort_Guest"),
+            const SizedBox(height: 8),
+            _buildInfoRow("Password", "LuxurySafari2026"),
+            const SizedBox(height: 20),
+            SizedBox(
+              width: double.infinity,
+              height: 48,
+              child: ElevatedButton.icon(
+                onPressed: () {
+                  Clipboard.setData(const ClipboardData(text: "LuxurySafari2026"));
+                  Navigator.pop(context);
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text("Wi-Fi Password copied to clipboard!"),
+                      backgroundColor: LuxuryTheme.accentEmerald,
+                    ),
+                  );
+                },
+                icon: const Icon(Icons.copy_rounded, size: 18),
+                label: const Text("Copy Password", style: TextStyle(fontWeight: FontWeight.bold)),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: LuxuryTheme.primaryGold,
+                  foregroundColor: Colors.black,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                ),
+              ),
             ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text("Not Now", style: TextStyle(color: Colors.grey)),
-          ),
-          ElevatedButton(
-            onPressed: () {
-              Navigator.pop(context);
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text("Thank you for your 5-star rating! ⭐"),
-                  backgroundColor: Color(0xFF10B981),
-                  behavior: SnackBarBehavior.floating,
-                ),
-              );
-            },
-            style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFF10B981),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-            ),
-            child: const Text("Submit Review", style: TextStyle(color: Colors.white)),
-          ),
-        ],
       ),
     );
   }
 
-  final PageController _pageController = PageController(viewportFraction: 0.82);
+  Widget _buildInfoRow(String label, String value) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        Text(label, style: const TextStyle(color: LuxuryTheme.textMuted, fontSize: 13)),
+        Text(value, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13)),
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
-    _initAnimation();
     final state = AppStateProvider.of(context);
-    final primaryColor = const Color(0xFF10B981);
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF8FAF9),
-      body: SafeArea(
-        top: false,
-        child: RefreshIndicator(
-          color: primaryColor,
-          onRefresh: () async {
-            HapticFeedback.mediumImpact();
-            await state.fetchMenu();
-          },
-          child: FadeTransition(
-            opacity: _fadeAnimation!,
-            child: SingleChildScrollView(
-              physics: const BouncingScrollPhysics(),
-              padding: const EdgeInsets.only(bottom: 110.0),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  // 1. ENHANCED HEADER SECTION WITH ACCESSIBILITY & AVATAR
-                  _buildHeader(context, state, primaryColor),
+      backgroundColor: LuxuryTheme.background,
+      body: RefreshIndicator(
+        color: LuxuryTheme.primaryGold,
+        backgroundColor: LuxuryTheme.surface,
+        onRefresh: () async {
+          HapticFeedback.mediumImpact();
+          await Future.wait([
+            state.fetchRooms(),
+            state.fetchMenu(),
+            state.fetchConferenceData(showLoadingSpinner: false),
+          ]);
+        },
+        child: FadeTransition(
+          opacity: _fadeAnimation!,
+          child: SingleChildScrollView(
+            controller: _scrollController,
+            physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
+            padding: const EdgeInsets.only(bottom: 120.0),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // 1. IMMERSIVE EDITORIAL HERO (NO SEARCH BAR, NO RESORT TITLE)
+                _buildEditorialHero(context, state),
 
-                  const SizedBox(height: 20),
+                // 2. CONCIERGE QUICK ACTION DOCK
+                _buildConciergeDock(context),
 
-                  // 2. ENGAGING OFFER CAROUSEL WITH DEEP LINKING & SHARE
-                  _buildSpecialOffersSection(context, primaryColor),
+                const SizedBox(height: 24),
 
-                  const SizedBox(height: 24),
+                // 3. CURATED EXPERIENCES & FLASH OFFERS
+                _buildExclusiveOffersSection(context),
 
-                  // 3. MODERNIZED CATEGORY CARDS WITH SUBTEXT & SELECTION
-                  _buildCategorySection(context, state, primaryColor),
+                const SizedBox(height: 28),
 
-                  const SizedBox(height: 24),
+                // 4. BESPOKE SERVICE GATEWAYS
+                _buildServiceGateways(context, state),
 
-                  // 4. ELEVATED ROOM CARDS WITH AVAILABILITY BADGES
-                  _buildPopularSpacesSection(context, state, primaryColor),
+                const SizedBox(height: 28),
 
-                  const SizedBox(height: 24),
+                // 5. SIGNATURE SUITES SPOTLIGHT
+                _buildSignatureSuitesSection(context, state),
 
-                  // 5. REVAMPED DINING SECTION WITH DIETARY TAGS & QUICK ORDER
-                  _buildDiningSection(context, state, primaryColor),
+                const SizedBox(height: 28),
 
-                  const SizedBox(height: 20),
-
-                  // 6. IN-APP REVIEW PROMPT BANNER
-                  _buildReviewPromptCard(context, primaryColor),
-                ],
-              ),
+                // 6. GOURMET DINING PREVIEW
+                _buildGourmetDiningSection(context, state),
+              ],
             ),
           ),
         ),
@@ -221,121 +278,342 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
     );
   }
 
-  // ================= 1. ENHANCED HEADER SECTION =================
-  Widget _buildHeader(BuildContext context, AppState state, Color primaryColor) {
-    final statusBarHeight = MediaQuery.of(context).padding.top;
+  // ================= 1. IMMERSIVE EDITORIAL HERO =================
+  // Widget _buildEditorialHero(BuildContext context, AppState state) {
+  //   final hour = DateTime.now().hour;
+  //   final timeGreeting = hour < 12 ? "Good morning" : (hour < 17 ? "Good afternoon" : "Good evening");
+  //   final guestName = state.isLoggedIn ? state.userProfile.name : "Valued Guest";
+  //   final topInset = MediaQuery.of(context).padding.top;
 
-    return Container(
-      width: double.infinity,
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            primaryColor,
-            primaryColor.withOpacity(0.92),
-          ],
+  //   return SizedBox(
+  //     height: 340,
+  //     width: double.infinity,
+  //     child: Stack(
+  //       children: [
+  //         // Background Imagery
+  //         Positioned.fill(
+  //           child: Image.network(
+  //             "https://images.unsplash.com/photo-1542314831-068cd1dbfeeb?auto=format&fit=crop&w=1200&q=80",
+  //             fit: BoxFit.cover,
+  //           ),
+  //         ),
+
+  //         // Vignette Dark Gradient Overlay
+  //         Positioned.fill(
+  //           child: Container(
+  //             decoration: BoxDecoration(
+  //               gradient: LinearGradient(
+  //                 begin: Alignment.topCenter,
+  //                 end: Alignment.bottomCenter,
+  //                 colors: [
+  //                   Colors.black.withOpacity(0.55),
+  //                   Colors.transparent,
+  //                   LuxuryTheme.background.withOpacity(0.9),
+  //                   LuxuryTheme.background,
+  //                 ],
+  //                 stops: const [0.0, 0.35, 0.8, 1.0],
+  //               ),
+  //             ),
+  //           ),
+  //         ),
+
+  //         // Top Action Header (Logo, Profile, Notifications)
+  //         Positioned(
+  //           top: topInset + 10,
+  //           left: 20,
+  //           right: 20,
+  //           child: Row(
+  //             mainAxisAlignment: MainAxisAlignment.spaceBetween,
+  //             children: [
+  //               // Frosted Floating Brand Emblem
+  //               Container(
+  //                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+  //                 decoration: BoxDecoration(
+  //                   color: Colors.black.withOpacity(0.45),
+  //                   borderRadius: BorderRadius.circular(20),
+  //                   border: Border.all(color: Colors.white.withOpacity(0.15)),
+  //                   boxShadow: [
+  //                     BoxShadow(
+  //                       color: Colors.black.withOpacity(0.2),
+  //                       blurRadius: 10,
+  //                       offset: const Offset(0, 2),
+  //                     ),
+  //                   ],
+  //                 ),
+  //                 child: Row(
+  //                   mainAxisSize: MainAxisSize.min,
+  //                   children: [
+  //                     Image.asset(
+  //                       'assets/images/logo_no_tagline.png',
+  //                       height: 28,
+  //                       fit: BoxFit.contain,
+  //                       errorBuilder: (_, __, ___) => const Icon(
+  //                         Icons.spa_rounded,
+  //                         color: LuxuryTheme.primaryGold,
+  //                         size: 22,
+  //                       ),
+  //                     ),
+  //                     const SizedBox(width: 8),
+  //                     const Text(
+  //                       "SEYEYA",
+  //                       style: TextStyle(
+  //                         color: Colors.white,
+  //                         fontSize: 13,
+  //                         fontWeight: FontWeight.w800,
+  //                         letterSpacing: 2.0,
+  //                       ),
+  //                     ),
+  //                   ],
+  //                 ),
+  //               ),
+
+  //               // Profile & Notification Controls
+  //               Row(
+  //                 children: [
+  //                   GestureDetector(
+  //                     onTap: () {
+  //                       HapticFeedback.lightImpact();
+  //                       widget.onNavigateToTab(4);
+  //                     },
+  //                     child: Container(
+  //                       width: 38,
+  //                       height: 38,
+  //                       decoration: BoxDecoration(
+  //                         shape: BoxShape.circle,
+  //                         border: Border.all(color: LuxuryTheme.primaryGold, width: 1.5),
+  //                       ),
+  //                       child: ClipOval(
+  //                         child: Image.network(
+  //                           state.userProfile.profilePicUrl,
+  //                           fit: BoxFit.cover,
+  //                           errorBuilder: (_, __, ___) => Container(
+  //                             color: LuxuryTheme.surface,
+  //                             child: const Icon(Icons.person, color: Colors.white, size: 20),
+  //                           ),
+  //                         ),
+  //                       ),
+  //                     ),
+  //                   ),
+  //                   const SizedBox(width: 10),
+  //                   GestureDetector(
+  //                     onTap: () {
+  //                       HapticFeedback.lightImpact();
+  //                       if (widget.onNotificationsTap != null) widget.onNotificationsTap!();
+  //                     },
+  //                     child: Container(
+  //                       width: 38,
+  //                       height: 38,
+  //                       decoration: BoxDecoration(
+  //                         color: Colors.black.withOpacity(0.4),
+  //                         borderRadius: BorderRadius.circular(12),
+  //                         border: Border.all(color: LuxuryTheme.borderLight),
+  //                       ),
+  //                       child: Stack(
+  //                         alignment: Alignment.center,
+  //                         children: [
+  //                           const Icon(Icons.notifications_none_rounded, color: Colors.white, size: 20),
+  //                           Positioned(
+  //                             top: 8,
+  //                             right: 8,
+  //                             child: Container(
+  //                               width: 6,
+  //                               height: 6,
+  //                               decoration: const BoxDecoration(color: Color(0xFFEF4444), shape: BoxShape.circle),
+  //                             ),
+  //                           ),
+  //                         ],
+  //                       ),
+  //                     ),
+  //                   ),
+  //                 ],
+  //               ),
+  //             ],
+  //           ),
+  //         ),
+
+  //         // Guest Greeting & Status (Bottom of Hero)
+  //         Positioned(
+  //           left: 20,
+  //           right: 20,
+  //           bottom: 12,
+  //           child: Column(
+  //             crossAxisAlignment: CrossAxisAlignment.start,
+  //             children: [
+  //               Container(
+  //                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+  //                 decoration: BoxDecoration(
+  //                   color: Colors.black.withOpacity(0.55),
+  //                   borderRadius: BorderRadius.circular(12),
+  //                   border: Border.all(color: LuxuryTheme.primaryGold.withOpacity(0.4)),
+  //                 ),
+  //                 child: Row(
+  //                   mainAxisSize: MainAxisSize.min,
+  //                   children: const [
+  //                     Icon(Icons.stars_rounded, color: LuxuryTheme.primaryGold, size: 14),
+  //                     SizedBox(width: 5),
+  //                     Text(
+  //                       "GOLD VIP MEMBER • 580 PTS",
+  //                       style: TextStyle(color: LuxuryTheme.primaryGold, fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: 0.5),
+  //                     ),
+  //                   ],
+  //                 ),
+  //               ),
+  //               const SizedBox(height: 8),
+  //               Text(
+  //                 "$timeGreeting,\n$guestName",
+  //                 style: const TextStyle(
+  //                   color: Colors.white,
+  //                   fontSize: 26,
+  //                   fontWeight: FontWeight.bold,
+  //                   letterSpacing: -0.5,
+  //                   height: 1.15,
+  //                 ),
+  //               ),
+  //             ],
+  //           ),
+  //         ),
+  //       ],
+  //     ),
+  //   );
+  // }
+  // ================= 1. IMMERSIVE EDITORIAL HERO WITH GLASS HEADER =================
+Widget _buildEditorialHero(BuildContext context, AppState state) {
+  final hour = DateTime.now().hour;
+  final timeGreeting = hour < 12 ? "Good morning" : (hour < 17 ? "Good afternoon" : "Good evening");
+  final guestName = state.isLoggedIn ? state.userProfile.name : "Valued Guest";
+  final topInset = MediaQuery.of(context).padding.top;
+
+  return SizedBox(
+    height: 380,
+    width: double.infinity,
+    child: Stack(
+      children: [
+        // Background Imagery
+        Positioned.fill(
+          child: Image.network(
+            "https://images.unsplash.com/photo-1542314831-068cd1dbfeeb?auto=format&fit=crop&w=1200&q=80",
+            fit: BoxFit.cover,
+          ),
         ),
-        borderRadius: const BorderRadius.only(
-          bottomLeft: Radius.circular(32),
-          bottomRight: Radius.circular(32),
-        ),
-      ),
-      padding: EdgeInsets.only(
-        top: statusBarHeight + 14,
-        left: 20,
-        right: 20,
-        bottom: 24,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Row 1: Logo, Avatar & Notification Bell
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Semantics(
-                label: "Seyeya Courts Brand Logo",
-                child: Image.asset(
-                  'assets/images/logo_no_tagline.png',
-                  height: 44,
-                  fit: BoxFit.contain,
-                ),
+
+        // Vignette Dark Gradient Overlay
+        Positioned.fill(
+          child: Container(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  Colors.black.withOpacity(0.7), // Darker top for header visibility
+                  Colors.transparent,
+                  LuxuryTheme.background.withOpacity(0.9),
+                  LuxuryTheme.background,
+                ],
+                stops: const [0.0, 0.3, 0.7, 1.0],
               ),
+            ),
+          ),
+        ),
 
-              Row(
-                children: [
-                  Semantics(
-                    label: "User Account Profile",
-                    button: true,
-                    child: GestureDetector(
+        // GLASS HEADER WITH LOGO (NEW)
+        Positioned(
+          top: topInset + 10,
+          left: 20,
+          right: 20,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(16),
+            child: BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                decoration: BoxDecoration(
+                  color: Colors.black.withOpacity(0.3),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: Colors.white.withOpacity(0.15)),
+                ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                // LOGO PROMINENTLY DISPLAYED
+                Row(
+                  children: [
+                    Image.asset(
+                      'assets/images/logo_no_tagline.png',
+                      height: 32,
+                      fit: BoxFit.contain,
+                      errorBuilder: (_, __, ___) => const Icon(
+                        Icons.spa_rounded, 
+                        color: LuxuryTheme.primaryGold, 
+                        size: 28
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    const Text(
+                      "SEYEYA COURTS",
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 14,
+                        fontWeight: FontWeight.bold,
+                        letterSpacing: 1.5,
+                      ),
+                    ),
+                  ],
+                ),
+                Row(
+                  children: [
+                    // Profile Avatar
+                    GestureDetector(
                       onTap: () {
                         HapticFeedback.lightImpact();
                         widget.onNavigateToTab(4);
                       },
                       child: Container(
-                        width: 40,
-                        height: 40,
+                        width: 34,
+                        height: 34,
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
-                          border: Border.all(color: Colors.white, width: 1.5),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withOpacity(0.1),
-                              blurRadius: 6,
-                            ),
-                          ],
+                          border: Border.all(color: LuxuryTheme.primaryGold, width: 1.5),
                         ),
                         child: ClipOval(
                           child: Image.network(
                             state.userProfile.profilePicUrl,
                             fit: BoxFit.cover,
-                            errorBuilder: (context, error, stackTrace) => Container(
-                              color: Colors.white24,
-                              child: const Icon(Icons.person, color: Colors.white, size: 22),
+                            errorBuilder: (_, __, ___) => Container(
+                              color: LuxuryTheme.surface,
+                              child: const Icon(Icons.person, color: Colors.white, size: 18),
                             ),
                           ),
                         ),
                       ),
                     ),
-                  ),
-
-                  const SizedBox(width: 10),
-
-                  Semantics(
-                    label: "Notifications",
-                    button: true,
-                    child: GestureDetector(
+                    const SizedBox(width: 8),
+                    // Notification Button
+                    GestureDetector(
                       onTap: () {
                         HapticFeedback.lightImpact();
-                        if (widget.onNotificationsTap != null) {
-                          widget.onNotificationsTap!();
-                        }
+                        if (widget.onNotificationsTap != null) widget.onNotificationsTap!();
                       },
                       child: Container(
-                        width: 40,
-                        height: 40,
+                        width: 34,
+                        height: 34,
                         decoration: BoxDecoration(
-                          color: Colors.white.withOpacity(0.22),
-                          borderRadius: BorderRadius.circular(14),
+                          color: Colors.black.withOpacity(0.4),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: LuxuryTheme.borderLight),
                         ),
                         child: Stack(
                           alignment: Alignment.center,
                           children: [
-                            const Icon(
-                              Icons.notifications_none_rounded,
-                              color: Colors.white,
-                              size: 22,
-                            ),
+                            const Icon(Icons.notifications_none_rounded, color: Colors.white, size: 18),
                             Positioned(
-                              top: 8,
-                              right: 9,
+                              top: 6,
+                              right: 6,
                               child: Container(
-                                width: 8,
-                                height: 8,
+                                width: 6,
+                                height: 6,
                                 decoration: const BoxDecoration(
-                                  color: Color(0xFFEF4444),
-                                  shape: BoxShape.circle,
+                                  color: Color(0xFFEF4444), 
+                                  shape: BoxShape.circle
                                 ),
                               ),
                             ),
@@ -343,274 +621,195 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                         ),
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ),
+
+        // Guest Greeting & Status (Bottom of Hero)
+        Positioned(
+          left: 20,
+          right: 20,
+          bottom: 20,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: Colors.black.withOpacity(0.55),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: LuxuryTheme.primaryGold.withOpacity(0.4)),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: const [
+                    Icon(Icons.stars_rounded, color: LuxuryTheme.primaryGold, size: 14),
+                    SizedBox(width: 5),
+                    Text(
+                      "GOLD VIP MEMBER • 580 PTS",
+                      style: TextStyle(
+                        color: LuxuryTheme.primaryGold, 
+                        fontSize: 10, 
+                        fontWeight: FontWeight.bold, 
+                        letterSpacing: 0.5
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                "$timeGreeting,\n$guestName",
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 28,
+                  fontWeight: FontWeight.bold,
+                  letterSpacing: -0.5,
+                  height: 1.15,
+                ),
               ),
             ],
           ),
+        ),
+      ],
+    ),
+  );
+}
 
-          const SizedBox(height: 16),
-
-          // Row 2: Welcome Micro-interaction & Loyalty Tier Badge
-          Builder(
-            builder: (context) {
-              final hour = DateTime.now().hour;
-              final timeGreeting = hour < 12
-                  ? "Good Morning 👋"
-                  : hour < 17
-                      ? "Good Afternoon 👋"
-                      : "Good Evening 👋";
-              final displayName = state.isLoggedIn ? state.userProfile.name : "Guest";
-
-              return Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        timeGreeting,
-                        style: TextStyle(
-                          color: Colors.white.withOpacity(0.85),
-                          fontSize: 12,
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        displayName,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 20,
-                          fontWeight: FontWeight.bold,
-                          letterSpacing: -0.3,
-                        ),
-                      ),
-                    ],
-                  ),
-
-                  // Loyalty Badge
-                  Semantics(
-                    label: "Membership Status: Gold VIP",
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withOpacity(0.2),
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: Colors.white.withOpacity(0.3), width: 1),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: const [
-                          Icon(Icons.stars_rounded, color: Color(0xFFFBBF24), size: 15),
-                          SizedBox(width: 4),
-                          Text(
-                            "Gold VIP • 580 pts",
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontSize: 10,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
+  // ================= 2. CONCIERGE QUICK ACTION DOCK =================
+  Widget _buildConciergeDock(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 20),
+      padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 10),
+      decoration: BoxDecoration(
+        color: LuxuryTheme.surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: LuxuryTheme.borderLight),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.3),
+            blurRadius: 15,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceAround,
+        children: [
+          _buildDockItem(
+            icon: Icons.wifi_rounded,
+            label: "Wi-Fi Access",
+            onTap: () => _showWifiModal(context),
+          ),
+          _buildDockItem(
+            icon: Icons.key_rounded,
+            label: "Digital Key",
+            onTap: () {
+              HapticFeedback.lightImpact();
+              Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const BookingsHistoryScreen()),
               );
             },
           ),
-
-          const SizedBox(height: 18),
-
-          // Row 3: Glassmorphism Search Bar & Filter Button
-          Row(
-            children: [
-              Expanded(
-                child: Container(
-                  height: 50,
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(16),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withOpacity(0.04),
-                        blurRadius: 10,
-                        offset: const Offset(0, 4),
-                      ),
-                    ],
-                  ),
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
-                  child: Row(
-                    children: [
-                      const Icon(
-                        Icons.search_rounded,
-                        color: Color(0xFF10B981),
-                        size: 22,
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: TextField(
-                          decoration: const InputDecoration(
-                            hintText: "Search rooms, dining, meetings...",
-                            hintStyle: TextStyle(
-                              color: Color(0xFF9CA3AF),
-                              fontSize: 13,
-                            ),
-                            border: InputBorder.none,
-                            isDense: true,
-                          ),
-                          onSubmitted: (query) {
-                            HapticFeedback.lightImpact();
-                          },
-                        ),
-                      ),
-                    ],
-                  ),
+          _buildDockItem(
+            icon: Icons.room_service_rounded,
+            label: "In-Room Dining",
+            onTap: () => widget.onNavigateToTab(2),
+          ),
+          _buildDockItem(
+            icon: Icons.support_agent_rounded,
+            label: "Concierge",
+            onTap: () {
+              HapticFeedback.lightImpact();
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text("Front Desk Concierge: Dial 0 from your suite phone or visit reception."),
+                  backgroundColor: LuxuryTheme.surfaceLight,
                 ),
-              ),
-              const SizedBox(width: 12),
-              // Filter Button
-              Semantics(
-                label: "Filter Options",
-                button: true,
-                child: Container(
-                  width: 50,
-                  height: 50,
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(16),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withOpacity(0.04),
-                        blurRadius: 10,
-                        offset: const Offset(0, 4),
-                      ),
-                    ],
-                  ),
-                  child: Material(
-                    color: Colors.transparent,
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(16),
-                      onTap: () {
-                        HapticFeedback.lightImpact();
-                      },
-                      child: const Icon(
-                        Icons.tune_rounded,
-                        color: Color(0xFF10B981),
-                        size: 22,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ],
+              );
+            },
           ),
         ],
       ),
     );
   }
 
-  // ================= 2. ENGAGING OFFER CAROUSEL =================
-  Widget _buildSpecialOffersSection(BuildContext context, Color primaryColor) {
+  Widget _buildDockItem({required IconData icon, required String label, required VoidCallback onTap}) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: LuxuryTheme.primaryGold.withOpacity(0.12),
+              shape: BoxShape.circle,
+            ),
+            child: Icon(icon, color: LuxuryTheme.primaryGold, size: 20),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            label,
+            style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w600),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ================= 3. SPECIAL OFFERS CAROUSEL =================
+  Widget _buildExclusiveOffersSection(BuildContext context) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 20.0),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              const Text(
-                "Special For You",
-                style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
-                  color: Color(0xFF1F2937),
-                  letterSpacing: -0.3,
-                ),
-              ),
-              TextButton(
-                onPressed: () {
-                  HapticFeedback.lightImpact();
-                },
-                style: TextButton.styleFrom(
-                  padding: EdgeInsets.zero,
-                  minimumSize: Size.zero,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-                child: Text(
-                  "See All",
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: primaryColor,
-                  ),
-                ),
-              ),
-            ],
-          ),
+        const Padding(
+          padding: EdgeInsets.symmetric(horizontal: 20),
+          child: Text("Curated Privileges", style: LuxuryTheme.titleMedium),
         ),
-        const SizedBox(height: 14),
-
+        const SizedBox(height: 12),
         SizedBox(
-          height: 175,
+          height: 155,
           child: PageView(
             controller: _pageController,
             physics: const BouncingScrollPhysics(),
-            onPageChanged: (index) {
-              HapticFeedback.selectionClick();
-              setState(() {
-                _activeOfferIndex = index;
-              });
-            },
+            onPageChanged: (idx) => setState(() => _activeOfferIndex = idx),
             children: [
-              _buildOfferBannerCard(
-                context: context,
+              _buildOfferCard(
                 id: "offer_1",
-                title: "Get Special Offer",
-                discount: "40%",
+                title: "Weekend Savannah Safari",
+                discount: "40% OFF",
                 expiry: "Valid till Dec 31",
-                imageUrl: "https://images.unsplash.com/photo-1497366216548-37526070297c?auto=format&fit=crop&w=800&q=80",
-                primaryColor: primaryColor,
+                imageUrl: "https://images.unsplash.com/photo-1516426122078-c23e76319801?auto=format&fit=crop&w=800&q=80",
               ),
-              _buildOfferBannerCard(
-                context: context,
+              _buildOfferCard(
                 id: "offer_2",
-                title: "Executive Suite Discount",
-                discount: "25%",
+                title: "5-Course Gourmet Wine Pairing",
+                discount: "25% OFF",
                 expiry: "Valid till Nov 15",
-                imageUrl: "https://images.unsplash.com/photo-1618773928121-c32242e63f39?auto=format&fit=crop&w=800&q=80",
-                primaryColor: primaryColor,
-              ),
-              _buildOfferBannerCard(
-                context: context,
-                id: "offer_3",
-                title: "Gourmet Dining Combo",
-                discount: "30%",
-                expiry: "Valid till Oct 30",
                 imageUrl: "https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?auto=format&fit=crop&w=800&q=80",
-                primaryColor: primaryColor,
               ),
             ],
           ),
         ),
-
-        const SizedBox(height: 12),
-
-        // Indicator Dots
+        const SizedBox(height: 10),
         Row(
           mainAxisAlignment: MainAxisAlignment.center,
-          children: List.generate(3, (index) {
-            final isActive = _activeOfferIndex == index;
+          children: List.generate(2, (index) {
+            final active = _activeOfferIndex == index;
             return AnimatedContainer(
-              duration: const Duration(milliseconds: 300),
+              duration: const Duration(milliseconds: 250),
               margin: const EdgeInsets.symmetric(horizontal: 3),
-              width: isActive ? 18 : 6,
-              height: 6,
+              width: active ? 16 : 6,
+              height: 4,
               decoration: BoxDecoration(
-                color: isActive ? primaryColor : const Color(0xFFD1D5DB),
+                color: active ? LuxuryTheme.primaryGold : Colors.white24,
                 borderRadius: BorderRadius.circular(4),
               ),
             );
@@ -620,42 +819,30 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
     );
   }
 
-  Widget _buildOfferBannerCard({
-    required BuildContext context,
+  Widget _buildOfferCard({
     required String id,
     required String title,
     required String discount,
     required String expiry,
     required String imageUrl,
-    required Color primaryColor,
   }) {
     final isBookmarked = _isOfferBookmarked(id);
 
     return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 6),
+      margin: const EdgeInsets.symmetric(horizontal: 4),
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(20),
-        image: DecorationImage(
-          image: NetworkImage(imageUrl),
-          fit: BoxFit.cover,
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.08),
-            blurRadius: 15,
-            offset: const Offset(0, 6),
-          ),
-        ],
+        borderRadius: BorderRadius.circular(16),
+        image: DecorationImage(image: NetworkImage(imageUrl), fit: BoxFit.cover),
       ),
       child: Container(
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(16),
           gradient: LinearGradient(
             begin: Alignment.centerLeft,
             end: Alignment.centerRight,
             colors: [
-              Colors.black.withOpacity(0.88),
-              Colors.black.withOpacity(0.45),
+              Colors.black.withOpacity(0.9),
+              Colors.black.withOpacity(0.4),
               Colors.transparent,
             ],
           ),
@@ -668,57 +855,25 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 Row(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    const CountdownTimerBadge(
-                      initialDuration: Duration(hours: 4, minutes: 35, seconds: 20),
-                    ),
+                    const CountdownTimerBadge(initialDuration: Duration(hours: 4, minutes: 45, seconds: 10)),
                     const SizedBox(width: 6),
-                    Text(
-                      expiry,
-                      style: const TextStyle(
-                        color: Colors.white70,
-                        fontSize: 9,
+                    Flexible(
+                      child: Text(
+                        expiry,
+                        style: const TextStyle(color: Colors.white70, fontSize: 9),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
                     ),
                   ],
                 ),
                 const SizedBox(height: 6),
-
-                Text(
-                  title,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 16,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                const SizedBox(height: 2),
-
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.baseline,
-                  textBaseline: TextBaseline.alphabetic,
-                  children: [
-                    const Text(
-                      "Up to ",
-                      style: TextStyle(
-                        color: Colors.white70,
-                        fontSize: 12,
-                      ),
-                    ),
-                    Text(
-                      discount,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 30,
-                        fontWeight: FontWeight.w900,
-                      ),
-                    ),
-                  ],
-                ),
+                Text(title, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14)),
+                Text(discount, style: const TextStyle(color: LuxuryTheme.primaryGold, fontSize: 22, fontWeight: FontWeight.w900)),
               ],
             ),
-
-            // Top Right Action Buttons (Bookmark & Share)
             Positioned(
               top: 0,
               right: 0,
@@ -727,70 +882,27 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                   GestureDetector(
                     onTap: () => _shareContent(context, title, "https://seyeya.com/offer/$id"),
                     child: Container(
-                      width: 32,
-                      height: 32,
+                      width: 28,
+                      height: 28,
                       margin: const EdgeInsets.only(right: 6),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withOpacity(0.25),
-                        shape: BoxShape.circle,
-                      ),
-                      child: const Icon(
-                        Icons.share_outlined,
-                        color: Colors.white,
-                        size: 16,
-                      ),
+                      decoration: BoxDecoration(color: Colors.black.withOpacity(0.4), shape: BoxShape.circle),
+                      child: const Icon(Icons.share_outlined, color: Colors.white, size: 14),
                     ),
                   ),
                   GestureDetector(
                     onTap: () => _toggleBookmark(id),
                     child: Container(
-                      width: 32,
-                      height: 32,
-                      decoration: BoxDecoration(
-                        color: Colors.white.withOpacity(0.25),
-                        shape: BoxShape.circle,
-                      ),
+                      width: 28,
+                      height: 28,
+                      decoration: BoxDecoration(color: Colors.black.withOpacity(0.4), shape: BoxShape.circle),
                       child: Icon(
                         isBookmarked ? Icons.bookmark_rounded : Icons.bookmark_border_rounded,
-                        color: isBookmarked ? const Color(0xFFFBBF24) : Colors.white,
-                        size: 18,
+                        color: isBookmarked ? LuxuryTheme.primaryGold : Colors.white,
+                        size: 15,
                       ),
                     ),
                   ),
                 ],
-              ),
-            ),
-
-            // Claim Button Bottom Right
-            Positioned(
-              bottom: 0,
-              right: 0,
-              child: GestureDetector(
-                onTap: () {
-                  HapticFeedback.mediumImpact();
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text("Claimed $title ($discount OFF)! Applied to your account."),
-                      backgroundColor: primaryColor,
-                      behavior: SnackBarBehavior.floating,
-                    ),
-                  );
-                },
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
-                  decoration: BoxDecoration(
-                    color: primaryColor,
-                    borderRadius: BorderRadius.circular(18),
-                  ),
-                  child: const Text(
-                    "Claim",
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 11,
-                    ),
-                  ),
-                ),
               ),
             ),
           ],
@@ -799,249 +911,152 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
     );
   }
 
-  // ================= 3. MODERNIZED CATEGORY CARDS =================
-  Widget _buildCategorySection(BuildContext context, AppState state, Color primaryColor) {
-    final categories = [
-      {"label": "Rooms", "subtext": "12 Available", "icon": Icons.hotel_rounded, "tabIndex": 1},
-      {"label": "Restaurant", "subtext": "35 Dishes", "icon": Icons.restaurant_rounded, "tabIndex": 2},
-      {"label": "Meetings", "subtext": "4 Halls", "icon": Icons.business_center_rounded, "tabIndex": 3},
-      {"label": "Bookings", "subtext": "Active (2)", "icon": Icons.event_note_rounded, "tabIndex": -1},
-    ];
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 20.0),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              const Text(
-                "Category",
-                style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
-                  color: Color(0xFF1F2937),
-                  letterSpacing: -0.3,
-                ),
-              ),
-              TextButton(
-                onPressed: () {
-                  HapticFeedback.lightImpact();
-                },
-                style: TextButton.styleFrom(
-                  padding: EdgeInsets.zero,
-                  minimumSize: Size.zero,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-                child: Text(
-                  "See All",
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: primaryColor,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 14),
-
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-          children: categories.map((cat) {
-            final isSelected = _selectedCategory == cat['label'];
-            final tabIndex = cat['tabIndex'] as int;
-
-            return Semantics(
-              label: "Category: ${cat['label']}",
-              selected: isSelected,
-              button: true,
-              child: GestureDetector(
-                onTap: () {
-                  HapticFeedback.selectionClick();
-                  setState(() {
-                    _selectedCategory = cat['label'] as String;
-                  });
-                  if (tabIndex >= 0) {
-                    widget.onNavigateToTab(tabIndex);
-                  } else {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(builder: (context) => const BookingsHistoryScreen()),
-                    );
-                  }
-                },
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 250),
-                  curve: Curves.easeInOut,
-                  width: 72,
-                  padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
-                  decoration: BoxDecoration(
-                    color: isSelected ? primaryColor : primaryColor.withOpacity(0.12),
-                    borderRadius: BorderRadius.circular(16),
-                    boxShadow: isSelected
-                        ? [
-                            BoxShadow(
-                              color: primaryColor.withOpacity(0.3),
-                              blurRadius: 10,
-                              offset: const Offset(0, 4),
-                            ),
-                          ]
-                        : [],
-                  ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        cat['icon'] as IconData,
-                        color: isSelected ? Colors.white : primaryColor,
-                        size: 24,
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        cat['label'] as String,
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.bold,
-                          color: isSelected ? Colors.white : primaryColor,
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        cat['subtext'] as String,
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontSize: 9,
-                          color: isSelected ? Colors.white70 : const Color(0xFF6B7280),
-                        ),
-                        maxLines: 1,
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            );
-          }).toList(),
-        ),
-      ],
-    );
-  }
-
-  // ================= 4. ELEVATED ROOM CARDS WITH SKELETON LOADER =================
-  Widget _buildPopularSpacesSection(BuildContext context, AppState state, Color primaryColor) {
-    final rooms = state.rooms.take(2).toList();
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 20.0),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              const Text(
-                "Popular Spaces",
-                style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
-                  color: Color(0xFF1F2937),
-                  letterSpacing: -0.3,
-                ),
-              ),
-              TextButton(
-                onPressed: () {
-                  HapticFeedback.lightImpact();
-                  widget.onNavigateToTab(1);
-                },
-                style: TextButton.styleFrom(
-                  padding: EdgeInsets.zero,
-                  minimumSize: Size.zero,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-                child: Text(
-                  "See All",
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: primaryColor,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 14),
-
-        if (rooms.isEmpty)
-          SizedBox(
-            height: 265,
-            child: ListView.builder(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 20),
-              itemCount: 2,
-              itemBuilder: (context, index) => _buildRoomSkeleton(),
-            ),
-          )
-        else
-          SizedBox(
-            height: 265,
-            child: ListView.builder(
-              scrollDirection: Axis.horizontal,
-              physics: const BouncingScrollPhysics(),
-              padding: const EdgeInsets.symmetric(horizontal: 20),
-              itemCount: rooms.length,
-              itemBuilder: (context, index) {
-                final room = rooms[index];
-                return _buildSpaceCard(context, room, primaryColor);
-              },
-            ),
-          ),
-      ],
-    );
-  }
-
-  Widget _buildRoomSkeleton() {
-    return Container(
-      width: 260,
-      margin: const EdgeInsets.only(right: 16),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(20),
-      ),
+  // ================= 4. BESPOKE SERVICE GATEWAYS =================
+  Widget _buildServiceGateways(BuildContext context, AppState state) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 20),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
-            height: 140,
-            decoration: const BoxDecoration(
-              color: Color(0xFFE5E7EB),
-              borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-            ),
+          const Text("Explore the Resort", style: LuxuryTheme.titleMedium),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: _buildGatewayTile(
+                  title: "Residences",
+                  subtitle: "Luxury suites & villas",
+                  icon: Icons.king_bed_rounded,
+                  onTap: () => widget.onNavigateToTab(1),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _buildGatewayTile(
+                  title: "Dining",
+                  subtitle: "Fine cuisine & wine",
+                  icon: Icons.restaurant_rounded,
+                  onTap: () => widget.onNavigateToTab(2),
+                ),
+              ),
+            ],
           ),
-          Padding(
-            padding: const EdgeInsets.all(12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Container(width: 140, height: 14, color: const Color(0xFFE5E7EB)),
-                const SizedBox(height: 8),
-                Container(width: 100, height: 10, color: const Color(0xFFF3F4F6)),
-                const SizedBox(height: 12),
-                Container(width: 80, height: 14, color: const Color(0xFFE5E7EB)),
-              ],
-            ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: _buildGatewayTile(
+                  title: "Conferences",
+                  subtitle: "Executive boardrooms",
+                  icon: Icons.business_center_rounded,
+                  onTap: () => widget.onNavigateToTab(3),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _buildGatewayTile(
+                  title: "My Itinerary",
+                  subtitle: "Active bookings",
+                  icon: Icons.event_note_rounded,
+                  onTap: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (_) => const BookingsHistoryScreen()),
+                    );
+                  },
+                ),
+              ),
+            ],
           ),
         ],
       ),
     );
   }
 
-  Widget _buildSpaceCard(BuildContext context, Room room, Color primaryColor) {
+  Widget _buildGatewayTile({
+    required String title,
+    required String subtitle,
+    required IconData icon,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      onTap: () {
+        HapticFeedback.selectionClick();
+        onTap();
+      },
+      child: Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: LuxuryTheme.surface,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: LuxuryTheme.borderLight),
+        ),
+        child: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: LuxuryTheme.primaryGold.withOpacity(0.12),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Icon(icon, color: LuxuryTheme.primaryGold, size: 20),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(title, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13)),
+                  const SizedBox(height: 2),
+                  Text(subtitle, style: LuxuryTheme.bodySmall, maxLines: 1, overflow: TextOverflow.ellipsis),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ================= 5. SIGNATURE SUITES SPOTLIGHT =================
+  Widget _buildSignatureSuitesSection(BuildContext context, AppState state) {
+    final rooms = state.rooms.take(3).toList();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text("Signature Accommodations", style: LuxuryTheme.titleMedium),
+              GestureDetector(
+                onTap: () => widget.onNavigateToTab(1),
+                child: const Text("View All →", style: TextStyle(color: LuxuryTheme.primaryGold, fontSize: 12, fontWeight: FontWeight.bold)),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        SizedBox(
+          height: 220,
+          child: ListView.builder(
+            scrollDirection: Axis.horizontal,
+            physics: const BouncingScrollPhysics(),
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            itemCount: rooms.length,
+            itemBuilder: (context, index) {
+              final room = rooms[index];
+              return _buildRoomCard(room, state);
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildRoomCard(Room room, AppState state) {
     final isFav = _isRoomFavorite(room.id);
 
     return GestureDetector(
@@ -1049,22 +1064,16 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
         HapticFeedback.lightImpact();
         Navigator.push(
           context,
-          MaterialPageRoute(builder: (context) => RoomDetailScreen(room: room)),
+          MaterialPageRoute(builder: (_) => RoomDetailScreen(room: room)),
         );
       },
       child: Container(
-        width: 260,
-        margin: const EdgeInsets.only(right: 16),
+        width: 220,
+        margin: const EdgeInsets.symmetric(horizontal: 4),
         decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(20),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withOpacity(0.04),
-              blurRadius: 12,
-              offset: const Offset(0, 4),
-            ),
-          ],
+          color: LuxuryTheme.surface,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: LuxuryTheme.borderLight),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1072,183 +1081,63 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
             Stack(
               children: [
                 ClipRRect(
-                  borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+                  borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
                   child: Image.network(
                     room.imageUrl.isNotEmpty
                         ? room.imageUrl
-                        : "https://images.unsplash.com/photo-1590490360182-c33d57733427?auto=format&fit=crop&w=800&q=80",
-                    height: 140,
+                        : "https://images.unsplash.com/photo-1590490360182-c33d57733427?auto=format&fit=crop&w=400&q=80",
+                    height: 120,
                     width: double.infinity,
                     fit: BoxFit.cover,
-                    errorBuilder: (context, error, stackTrace) {
-                      return Container(
-                        height: 140,
-                        color: const Color(0xFFE5E7EB),
-                        child: const Icon(Icons.meeting_room, color: Colors.grey),
-                      );
-                    },
-                  ),
-                ),
-
-                // Available Status Badge Top-Left
-                Positioned(
-                  top: 10,
-                  left: 10,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withOpacity(0.95),
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: const [
-                        Icon(Icons.circle, color: Color(0xFF10B981), size: 7),
-                        SizedBox(width: 4),
-                        Text(
-                          "Available",
-                          style: TextStyle(
-                            fontSize: 10,
-                            fontWeight: FontWeight.bold,
-                            color: Color(0xFF1F2937),
-                          ),
-                        ),
-                      ],
+                    errorBuilder: (context, error, stackTrace) => Container(
+                      height: 120,
+                      width: double.infinity,
+                      color: LuxuryTheme.surface,
+                      alignment: Alignment.center,
+                      child: const Icon(
+                        Icons.king_bed_rounded,
+                        color: LuxuryTheme.primaryGold,
+                        size: 32,
+                      ),
                     ),
                   ),
                 ),
-
-                // Rating Badge
                 Positioned(
-                  bottom: 10,
-                  left: 10,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                    decoration: BoxDecoration(
-                      color: Colors.black.withOpacity(0.6),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(
-                          Icons.star_rounded,
-                          color: Color(0xFFF59E0B),
-                          size: 13,
-                        ),
-                        const SizedBox(width: 3),
-                        Text(
-                          room.rating.toStringAsFixed(1),
-                          style: const TextStyle(
-                            fontSize: 10,
-                            fontWeight: FontWeight.bold,
-                            color: Colors.white,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-
-                // Favorite Heart Top-Right
-                Positioned(
-                  top: 10,
-                  right: 10,
+                  top: 8,
+                  right: 8,
                   child: GestureDetector(
                     onTap: () => _toggleFavoriteRoom(room.id),
                     child: Container(
-                      width: 32,
-                      height: 32,
-                      decoration: const BoxDecoration(
-                        color: Colors.white,
-                        shape: BoxShape.circle,
-                      ),
+                      width: 28,
+                      height: 28,
+                      decoration: BoxDecoration(color: Colors.black.withOpacity(0.5), shape: BoxShape.circle),
                       child: Icon(
                         isFav ? Icons.favorite_rounded : Icons.favorite_outline_rounded,
-                        color: const Color(0xFFEF4444),
-                        size: 18,
+                        color: isFav ? const Color(0xFFEF4444) : Colors.white,
+                        size: 16,
                       ),
                     ),
                   ),
                 ),
               ],
             ),
-
-            // Card Content & Quick Book Button
             Padding(
-              padding: const EdgeInsets.all(12.0),
+              padding: const EdgeInsets.all(10),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
                     room.name,
-                    style: const TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.bold,
-                      color: Color(0xFF1F2937),
-                    ),
+                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
-                  const SizedBox(height: 4),
-
-                  // Capacity & Wi-Fi Specs
-                  Row(
-                    children: [
-                      const Icon(Icons.people_outline, size: 13, color: Color(0xFF6B7280)),
-                      const SizedBox(width: 3),
-                      Text(
-                        "${room.capacity} Guests",
-                        style: const TextStyle(fontSize: 10, color: Color(0xFF6B7280)),
-                      ),
-                      const SizedBox(width: 8),
-                      const Icon(Icons.wifi, size: 13, color: Color(0xFF6B7280)),
-                      const SizedBox(width: 3),
-                      const Text(
-                        "Free Wi-Fi",
-                        style: TextStyle(fontSize: 10, color: Color(0xFF6B7280)),
-                      ),
-                    ],
-                  ),
-
-                  const SizedBox(height: 10),
-
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        "\$${room.pricePerNight.toInt()}/day",
-                        style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.bold,
-                          color: primaryColor,
-                        ),
-                      ),
-                      GestureDetector(
-                        onTap: () {
-                          HapticFeedback.mediumImpact();
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(builder: (context) => RoomDetailScreen(room: room)),
-                          );
-                        },
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                          decoration: BoxDecoration(
-                            color: primaryColor,
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: const Text(
-                            "Book Now",
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontSize: 10,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
+                  const SizedBox(height: 2),
+                  Text("${room.capacity} Guests • ${room.size}", style: LuxuryTheme.bodySmall),
+                  const SizedBox(height: 6),
+                  Text(
+                    state.formatPrice(room.pricePerNight),
+                    style: const TextStyle(color: LuxuryTheme.primaryGold, fontSize: 13, fontWeight: FontWeight.bold),
                   ),
                 ],
               ),
@@ -1259,52 +1148,28 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
     );
   }
 
-  // ================= 5. REVAMPED DINING SECTION =================
-  Widget _buildDiningSection(BuildContext context, AppState state, Color primaryColor) {
-    final menuItems = state.menu.take(4).toList();
+  // ================= 6. GOURMET DINING PREVIEW =================
+  Widget _buildGourmetDiningSection(BuildContext context, AppState state) {
+    final menuItems = state.menu.take(3).toList();
     if (menuItems.isEmpty) return const SizedBox.shrink();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 20.0),
+          padding: const EdgeInsets.symmetric(horizontal: 20),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Text(
-                "Chef Recommendations",
-                style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
-                  color: Color(0xFF1F2937),
-                  letterSpacing: -0.3,
-                ),
-              ),
-              TextButton(
-                onPressed: () {
-                  HapticFeedback.lightImpact();
-                  widget.onNavigateToTab(2);
-                },
-                style: TextButton.styleFrom(
-                  padding: EdgeInsets.zero,
-                  minimumSize: Size.zero,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-                child: Text(
-                  "See All",
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: primaryColor,
-                  ),
-                ),
+              const Text("Chef Recommendations", style: LuxuryTheme.titleMedium),
+              GestureDetector(
+                onTap: () => widget.onNavigateToTab(2),
+                child: const Text("Full Menu →", style: TextStyle(color: LuxuryTheme.primaryGold, fontSize: 12, fontWeight: FontWeight.bold)),
               ),
             ],
           ),
         ),
-        const SizedBox(height: 14),
-
+        const SizedBox(height: 12),
         ListView.builder(
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
@@ -1313,156 +1178,64 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
           itemBuilder: (context, index) {
             final item = menuItems[index];
             return Container(
-              margin: const EdgeInsets.only(bottom: 12),
+              margin: const EdgeInsets.only(bottom: 10),
               padding: const EdgeInsets.all(10),
               decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(16),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withOpacity(0.03),
-                    blurRadius: 8,
-                    offset: const Offset(0, 2),
-                  ),
-                ],
+                color: LuxuryTheme.surface,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: LuxuryTheme.borderLight),
               ),
               child: Row(
                 children: [
-                  Stack(
-                    children: [
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(12),
-                        child: Image.network(
-                          item.imageUrl,
-                          width: 72,
-                          height: 72,
-                          fit: BoxFit.cover,
-                          errorBuilder: (context, error, stackTrace) => Container(
-                            width: 72,
-                            height: 72,
-                            color: Colors.grey[200],
-                            child: const Icon(Icons.restaurant, color: Colors.grey),
-                          ),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(10),
+                    child: Image.network(
+                      item.imageUrl,
+                      width: 64,
+                      height: 64,
+                      fit: BoxFit.cover,
+                      errorBuilder: (context, error, stackTrace) => Container(
+                        width: 64,
+                        height: 64,
+                        color: LuxuryTheme.surface,
+                        alignment: Alignment.center,
+                        child: const Icon(
+                          Icons.restaurant_rounded,
+                          color: LuxuryTheme.primaryGold,
+                          size: 24,
                         ),
                       ),
-                      if (item.rating >= 4.5)
-                        Positioned(
-                          top: 4,
-                          left: 4,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFFBBF24),
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: const Text(
-                              "Chef's Choice",
-                              style: TextStyle(
-                                fontSize: 7,
-                                fontWeight: FontWeight.bold,
-                                color: Colors.black,
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
+                    ),
                   ),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                item.name,
-                                style: const TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.bold,
-                                  color: Color(0xFF1F2937),
-                                ),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                            if (item.isVegetarian) ...[
-                              const SizedBox(width: 4),
-                              const Text("🌱", style: TextStyle(fontSize: 11)),
-                            ],
-                            if (item.isSpicy) ...[
-                              const SizedBox(width: 4),
-                              const Text("🌶", style: TextStyle(fontSize: 11)),
-                            ],
-                          ],
-                        ),
+                        Text(item.name, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13)),
+                        const SizedBox(height: 2),
+                        Text(item.description, style: LuxuryTheme.bodySmall, maxLines: 1, overflow: TextOverflow.ellipsis),
                         const SizedBox(height: 4),
-                        Row(
-                          children: [
-                            const Icon(Icons.star_rounded, color: Color(0xFFF59E0B), size: 13),
-                            const SizedBox(width: 2),
-                            Text(
-                              item.rating.toStringAsFixed(1),
-                              style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF374151)),
-                            ),
-                            const SizedBox(width: 8),
-                            const Icon(Icons.access_time, size: 11, color: Color(0xFF9CA3AF)),
-                            const SizedBox(width: 2),
-                            Text(
-                              item.prepTime,
-                              style: const TextStyle(fontSize: 10, color: Color(0xFF6B7280)),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          "UGX ${item.price.toStringAsFixed(0)}",
-                          style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.bold,
-                            color: primaryColor,
-                          ),
-                        ),
+                        Text(state.formatPrice(item.price), style: const TextStyle(color: LuxuryTheme.primaryGold, fontWeight: FontWeight.bold, fontSize: 12)),
                       ],
                     ),
                   ),
-
-                  // Quick Order / Add Button
-                  Semantics(
-                    label: "Add ${item.name} to order",
-                    button: true,
-                    child: GestureDetector(
-                      onTap: () {
-                        HapticFeedback.mediumImpact();
-                        state.addToCart(item);
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text("${item.name} added to order!"),
-                            duration: const Duration(seconds: 1),
-                            backgroundColor: primaryColor,
-                            behavior: SnackBarBehavior.floating,
-                          ),
-                        );
-                      },
-                      child: Container(
-                        width: 36,
-                        height: 36,
-                        decoration: BoxDecoration(
-                          color: primaryColor,
-                          shape: BoxShape.circle,
-                          boxShadow: [
-                            BoxShadow(
-                              color: primaryColor.withOpacity(0.3),
-                              blurRadius: 6,
-                            ),
-                          ],
+                  GestureDetector(
+                    onTap: () {
+                      HapticFeedback.mediumImpact();
+                      state.addToCart(item);
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text("Added ${item.name} to cart!"),
+                          backgroundColor: LuxuryTheme.primaryGold,
+                          duration: const Duration(seconds: 1),
                         ),
-                        child: const Icon(
-                          Icons.add_rounded,
-                          color: Colors.white,
-                          size: 22,
-                        ),
-                      ),
+                      );
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: const BoxDecoration(color: LuxuryTheme.primaryGold, shape: BoxShape.circle),
+                      child: const Icon(Icons.add_shopping_cart_rounded, color: Colors.black, size: 16),
                     ),
                   ),
                 ],
@@ -1473,61 +1246,11 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
       ],
     );
   }
-
-  // ================= 6. IN-APP REVIEW PROMPT BANNER =================
-  Widget _buildReviewPromptCard(BuildContext context, Color primaryColor) {
-    return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 20),
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: primaryColor.withOpacity(0.08),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: primaryColor.withOpacity(0.2)),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 48,
-            height: 48,
-            decoration: BoxDecoration(
-              color: primaryColor,
-              shape: BoxShape.circle,
-            ),
-            child: const Icon(Icons.rate_review_rounded, color: Colors.white, size: 24),
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: const [
-                Text(
-                  "Rate Your Stay & Dining",
-                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Color(0xFF1F2937)),
-                ),
-                SizedBox(height: 2),
-                Text(
-                  "Help us improve your experience",
-                  style: TextStyle(fontSize: 11, color: Color(0xFF6B7280)),
-                ),
-              ],
-            ),
-          ),
-          ElevatedButton(
-            onPressed: () => _showInAppReviewPrompt(context),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: primaryColor,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-            ),
-            child: const Text("Rate Us", style: TextStyle(fontSize: 11, color: Colors.white, fontWeight: FontWeight.bold)),
-          ),
-        ],
-      ),
-    );
-  }
 }
 
-// ================= ISOLATED COUNTDOWN TIMER WIDGET =================
+// ============================================================================
+// ISOLATED COUNTDOWN TIMER WIDGET
+// ============================================================================
 class CountdownTimerBadge extends StatefulWidget {
   final Duration initialDuration;
   const CountdownTimerBadge({super.key, required this.initialDuration});
@@ -1575,22 +1298,22 @@ class _CountdownTimerBadgeState extends State<CountdownTimerBadge> {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       decoration: BoxDecoration(
         color: const Color(0xFFEF4444),
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(8),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Icon(Icons.timer_outlined, color: Colors.white, size: 11),
+          const Icon(Icons.timer_outlined, color: Colors.white, size: 10),
           const SizedBox(width: 3),
           Text(
             _formatDuration(_remaining),
             style: const TextStyle(
               color: Colors.white,
               fontWeight: FontWeight.bold,
-              fontSize: 10,
+              fontSize: 9,
             ),
           ),
         ],

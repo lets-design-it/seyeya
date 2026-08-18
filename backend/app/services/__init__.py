@@ -689,10 +689,27 @@ class RestaurantOrderService:
                 self.db.add(order_item)
                 total += total_price
             
-            # Delivery fee is handled directly from the request payload
+            # Calculate delivery distance & fee if delivery lat/lng provided
             charge = Decimal(0)
-            if delivery_option == "Delivery":
-                if delivery_charge is not None:
+            if delivery_option in ["Delivery", "Remote", "Outside"]:
+                if delivery_lat is not None and delivery_lng is not None:
+                    from app.models import DeliveryPricing
+                    from app.utils.haversine import calculate_haversine_distance
+                    res = await self.db.execute(select(DeliveryPricing).where(DeliveryPricing.is_active == True))
+                    pricing = res.scalars().first()
+                    if pricing:
+                        dist_km = calculate_haversine_distance(
+                            float(pricing.restaurant_lat), float(pricing.restaurant_lng),
+                            float(delivery_lat), float(delivery_lng)
+                        )
+                        if pricing.maximum_delivery_distance_km and Decimal(dist_km) > pricing.maximum_delivery_distance_km:
+                            raise ValueError(f"Delivery location ({dist_km:.1f} km) exceeds maximum delivery radius of {pricing.maximum_delivery_distance_km} km")
+                        
+                        computed_charge = Decimal(dist_km) * pricing.price_per_km
+                        if pricing.minimum_delivery_fee and computed_charge < pricing.minimum_delivery_fee:
+                            computed_charge = pricing.minimum_delivery_fee
+                        charge = round(computed_charge, 2)
+                elif delivery_charge is not None:
                     charge = delivery_charge
                 
                 order.delivery_charge = charge
