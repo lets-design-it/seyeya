@@ -2,6 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { AuthProvider, useAuth, ProtectedRoute } from './context/AuthContext';
 import { NotificationProvider } from './context/NotificationContext';
 import { ThemeProvider } from './context/ThemeContext';
+import { VatProvider } from './context/VatContext';
+import { CurrencyProvider } from './context/CurrencyContext';
 import { DashboardLayout } from './layouts/DashboardLayout';
 import { ClientLayout } from './layouts/ClientLayout';
 import { TooltipProvider } from './components/ui/tooltip';
@@ -113,10 +115,12 @@ const CRMApp: React.FC = () => {
       case 'rooms':
       case 'rooms-reservations':
       case 'rooms-rooms':
-      case 'rooms-categories': {
+      case 'rooms-categories':
+      case 'rooms-amenities':
+      case 'rooms-policies': {
         const subTab = activeStaffTab === 'rooms' 
           ? 'reservations' 
-          : (activeStaffTab.split('-')[1] as 'reservations' | 'rooms' | 'categories');
+          : (activeStaffTab.split('-')[1] as 'reservations' | 'rooms' | 'categories' | 'amenities' | 'policies');
         return (
           <ProtectedRoute>
             <Rooms 
@@ -202,9 +206,13 @@ function App() {
     <ThemeProvider>
       <TooltipProvider>
         <NotificationProvider>
-          <AuthProvider>
-            <CRMApp />
-          </AuthProvider>
+          <VatProvider>
+            <CurrencyProvider>
+              <AuthProvider>
+                <CRMApp />
+              </AuthProvider>
+            </CurrencyProvider>
+          </VatProvider>
         </NotificationProvider>
       </TooltipProvider>
     </ThemeProvider>

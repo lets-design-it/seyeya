@@ -433,6 +433,29 @@ async def cancel_restaurant_order(
         )
 
 
+@router.delete("/orders/{order_id}/hard", response_model=dict)
+async def delete_restaurant_order(
+    order_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(get_current_user)
+):
+    """Hard delete a restaurant order"""
+    try:
+        service = RestaurantOrderService(db)
+        deleted = await service.delete_order(order_id)
+        if not deleted:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Order not found"
+            )
+        return {"status": "success", "message": "Order deleted successfully"}
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(e)
+        )
+
+
 @router.post("/orders/{order_id}/reviews", response_model=CustomerReviewResponse)
 async def create_review(
     order_id: int,
@@ -513,15 +536,15 @@ async def get_active_delivery_pricing(db: AsyncSession = Depends(get_db)):
 @router.post("/delivery-pricing/calculate", response_model=DeliveryCalculationResponse)
 async def calculate_delivery_pricing(request: DeliveryCalculationRequest, db: AsyncSession = Depends(get_db)):
     """Calculate the delivery fee for a given location"""
-    import sys
-    import logging
-    from app.utils.haversine import calculate_haversine_distance
+    from sqlalchemy.future import select
+    from app.models import DeliveryPricing
+    from app.utils.haversine import get_driving_distance_km
     from decimal import Decimal
     
     logger = logging.getLogger("uvicorn.error")
     pricing = await _get_or_create_active_pricing(db)
         
-    distance_km = calculate_haversine_distance(
+    distance_km = await get_driving_distance_km(
         float(pricing.restaurant_lat), float(pricing.restaurant_lng),
         float(request.delivery_lat), float(request.delivery_lng)
     )
@@ -549,9 +572,12 @@ async def calculate_delivery_pricing(request: DeliveryCalculationRequest, db: As
         sys.stderr.flush()
         return res
         
-    calculated_fee = Decimal(distance_km) * pricing.price_per_km
-    if pricing.minimum_delivery_fee and calculated_fee < pricing.minimum_delivery_fee:
-        calculated_fee = pricing.minimum_delivery_fee
+    if distance_km < 1.0:
+        calculated_fee = pricing.minimum_delivery_fee or Decimal(0)
+    else:
+        calculated_fee = Decimal(distance_km) * pricing.price_per_km
+        if pricing.minimum_delivery_fee and calculated_fee < pricing.minimum_delivery_fee:
+            calculated_fee = pricing.minimum_delivery_fee
         
     res = DeliveryCalculationResponse(
         is_deliverable=True,
