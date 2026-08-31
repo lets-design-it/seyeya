@@ -1,8 +1,13 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../theme/hotel_theme.dart';
 import '../../widgets/glass_widgets.dart';
 import '../../state/app_state.dart';
 
+
+// ============================================================================
+// PAYMENT METHODS SCREEN
+// ============================================================================
 class PaymentMethodsScreen extends StatefulWidget {
   const PaymentMethodsScreen({super.key});
 
@@ -27,25 +32,30 @@ class _PaymentMethodsScreenState extends State<PaymentMethodsScreen> {
     super.dispose();
   }
 
-  void _showAddCardDialog(BuildContext context, AppState state) {
+  void _showAddCardModal(BuildContext context, AppState state) {
     _holderController.clear();
     _numberController.clear();
     _expiryController.clear();
     _cvvController.clear();
     _selectedCardType = "Visa Premium";
 
-    showDialog(
+    showModalBottomSheet(
       context: context,
-      barrierDismissible: true,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
       builder: (context) {
         return StatefulBuilder(
-          builder: (context, setDialogState) {
-            return Dialog(
-              backgroundColor: Colors.transparent,
-              child: GlassCard(
-                blur: 20,
-                radius: 24,
-                padding: const EdgeInsets.all(20),
+          builder: (context, setModalState) {
+            return Padding(
+              padding: EdgeInsets.only(
+                bottom: MediaQuery.of(context).viewInsets.bottom,
+              ),
+              child: Container(
+                decoration: const BoxDecoration(
+                  color: LuxuryTheme.surface,
+                  borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+                ),
+                padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
                 child: SingleChildScrollView(
                   physics: const BouncingScrollPhysics(),
                   child: Form(
@@ -54,55 +64,60 @@ class _PaymentMethodsScreenState extends State<PaymentMethodsScreen> {
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
+                        Center(
+                          child: Container(
+                            width: 44,
+                            height: 4,
+                            decoration: BoxDecoration(
+                              color: Colors.white24,
+                              borderRadius: BorderRadius.circular(2),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 18),
                         Row(
-                          children: [
-                            Icon(Icons.add_card_outlined, color: HotelTheme.primaryGold),
-                            SizedBox(width: 10),
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: const [
                             Text(
-                              "ADD PAYMENT CARD",
+                              "Add Payment Method",
                               style: TextStyle(
-                                color: HotelTheme.primaryGold,
+                                color: Colors.white,
+                                fontSize: 18,
                                 fontWeight: FontWeight.bold,
-                                letterSpacing: 1.0,
-                                fontSize: 13,
                               ),
                             ),
+                            Icon(Icons.credit_card_rounded, color: LuxuryTheme.primaryGold, size: 22),
                           ],
                         ),
-                        const SizedBox(height: 12),
+                        const SizedBox(height: 6),
+                        const Text(
+                          "Encrypted & stored securely for instant checkouts",
+                          style: TextStyle(color: LuxuryTheme.textMuted, fontSize: 12),
+                        ),
+                        const SizedBox(height: 16),
                         const Divider(color: Colors.white10),
                         const SizedBox(height: 8),
 
                         // Cardholder Name
-                        TextFormField(
+                        _buildInputField(
+                          label: "CARDHOLDER FULL NAME",
                           controller: _holderController,
-                          style: TextStyle(color: HotelTheme.textPrimary, fontSize: 13),
-                          decoration: InputDecoration(
-                            labelText: "CARDHOLDER NAME",
-                            labelStyle: TextStyle(color: HotelTheme.primaryGold, fontSize: 9, fontWeight: FontWeight.bold),
-                            hintText: "e.g., Alexandra Sterling",
-                            enabledBorder: UnderlineInputBorder(borderSide: BorderSide(color: Colors.white10)),
-                            focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: HotelTheme.primaryGold)),
-                          ),
-                          validator: (value) => value == null || value.isEmpty ? 'Enter cardholder name' : null,
+                          hint: "e.g., Alexandra Sterling",
+                          icon: Icons.person_outline_rounded,
+                          validator: (v) => v == null || v.isEmpty ? 'Enter cardholder name' : null,
                         ),
                         const SizedBox(height: 12),
 
                         // Card Number
-                        TextFormField(
+                        _buildInputField(
+                          label: "CARD NUMBER",
                           controller: _numberController,
-                          keyboardType: TextInputType.number,
-                          style: TextStyle(color: HotelTheme.textPrimary, fontSize: 13),
-                          decoration: InputDecoration(
-                            labelText: "CARD NUMBER",
-                            labelStyle: TextStyle(color: HotelTheme.primaryGold, fontSize: 9, fontWeight: FontWeight.bold),
-                            hintText: "16-digit card number",
-                            enabledBorder: UnderlineInputBorder(borderSide: BorderSide(color: Colors.white10)),
-                            focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: HotelTheme.primaryGold)),
-                          ),
-                          validator: (value) {
-                            if (value == null || value.isEmpty) return 'Enter card number';
-                            if (value.replaceAll(RegExp(r'\s+\b|\b\s+'), '').length < 16) return 'Invalid card number length';
+                          hint: "16-digit card number",
+                          icon: Icons.credit_card_rounded,
+                          keyboard: TextInputType.number,
+                          validator: (v) {
+                            if (v == null || v.isEmpty) return 'Enter card number';
+                            if (v.replaceAll(RegExp(r'\s+'), '').length < 16) return 'Enter full 16 digits';
                             return null;
                           },
                         ),
@@ -112,118 +127,111 @@ class _PaymentMethodsScreenState extends State<PaymentMethodsScreen> {
                         Row(
                           children: [
                             Expanded(
-                              child: TextFormField(
+                              child: _buildInputField(
+                                label: "EXPIRY DATE",
                                 controller: _expiryController,
-                                style: TextStyle(color: HotelTheme.textPrimary, fontSize: 13),
-                                decoration: InputDecoration(
-                                  labelText: "EXPIRY DATE",
-                                  labelStyle: TextStyle(color: HotelTheme.primaryGold, fontSize: 9, fontWeight: FontWeight.bold),
-                                  hintText: "MM/YY",
-                                  enabledBorder: UnderlineInputBorder(borderSide: BorderSide(color: Colors.white10)),
-                                  focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: HotelTheme.primaryGold)),
-                                ),
-                                validator: (value) {
-                                  if (value == null || value.isEmpty) return 'Enter expiry';
-                                  if (!value.contains('/')) return 'Use MM/YY';
+                                hint: "MM/YY",
+                                icon: Icons.calendar_today_rounded,
+                                keyboard: TextInputType.datetime,
+                                validator: (v) {
+                                  if (v == null || v.isEmpty) return 'Required';
+                                  if (!v.contains('/')) return 'MM/YY';
                                   return null;
                                 },
                               ),
                             ),
-                            const SizedBox(width: 16),
+                            const SizedBox(width: 12),
                             Expanded(
-                              child: TextFormField(
+                              child: _buildInputField(
+                                label: "SECURITY CVV",
                                 controller: _cvvController,
-                                keyboardType: TextInputType.number,
-                                obscureText: true,
-                                style: TextStyle(color: HotelTheme.textPrimary, fontSize: 13),
-                                decoration: InputDecoration(
-                                  labelText: "CVV",
-                                  labelStyle: TextStyle(color: HotelTheme.primaryGold, fontSize: 9, fontWeight: FontWeight.bold),
-                                  hintText: "3 digits",
-                                  enabledBorder: UnderlineInputBorder(borderSide: BorderSide(color: Colors.white10)),
-                                  focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: HotelTheme.primaryGold)),
-                                ),
-                                validator: (value) {
-                                  if (value == null || value.isEmpty) return 'Enter CVV';
-                                  if (value.length < 3) return 'Invalid CVV';
+                                hint: "3 digits",
+                                icon: Icons.lock_outline_rounded,
+                                obscure: true,
+                                keyboard: TextInputType.number,
+                                validator: (v) {
+                                  if (v == null || v.isEmpty) return 'Required';
+                                  if (v.length < 3) return '3 digits min';
                                   return null;
                                 },
                               ),
                             ),
                           ],
                         ),
-                        const SizedBox(height: 16),
+                        const SizedBox(height: 14),
 
-                        // Card Brand Select
-                        Text(
-                          "CARD TYPE",
-                          style: TextStyle(color: HotelTheme.primaryGold, fontSize: 9, fontWeight: FontWeight.bold),
+                        // Card Type Selector
+                        const Text(
+                          "CARD TIER / NETWORK",
+                          style: TextStyle(color: LuxuryTheme.primaryGold, fontSize: 10, fontWeight: FontWeight.bold),
                         ),
-                        DropdownButton<String>(
-                          value: _selectedCardType,
-                          dropdownColor: HotelTheme.backgroundCards,
-                          isExpanded: true,
-                          underline: Container(height: 1, color: Colors.white10),
-                          style: TextStyle(color: HotelTheme.textPrimary, fontSize: 13),
-                          items: <String>["Visa Premium", "Mastercard Elite", "American Express Black"].map((String value) {
-                            return DropdownMenuItem<String>(
-                              value: value,
-                              child: Text(value),
-                            );
-                          }).toList(),
-                          onChanged: (val) {
-                            if (val != null) {
-                              setDialogState(() {
-                                _selectedCardType = val;
-                              });
-                            }
-                          },
+                        const SizedBox(height: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 14),
+                          decoration: BoxDecoration(
+                            color: LuxuryTheme.background,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: LuxuryTheme.borderLight),
+                          ),
+                          child: DropdownButton<String>(
+                            value: _selectedCardType,
+                            dropdownColor: LuxuryTheme.surface,
+                            isExpanded: true,
+                            underline: const SizedBox(),
+                            style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600),
+                            icon: const Icon(Icons.keyboard_arrow_down_rounded, color: LuxuryTheme.primaryGold),
+                            items: const [
+                              DropdownMenuItem(value: "Visa Premium", child: Text("Visa Premium")),
+                              DropdownMenuItem(value: "Mastercard Elite", child: Text("Mastercard Elite")),
+                              DropdownMenuItem(value: "American Express Black", child: Text("American Express Black")),
+                            ],
+                            onChanged: (val) {
+                              if (val != null) {
+                                setModalState(() => _selectedCardType = val);
+                              }
+                            },
+                          ),
                         ),
-                        const SizedBox(height: 28),
+                        const SizedBox(height: 24),
 
-                        // Action Buttons
-                        Row(
-                          children: [
-                            Expanded(
-                              child: GlassButton(
-                                height: 44,
-                                onTap: () => Navigator.of(context).pop(),
-                                child: const Text("CANCEL"),
-                              ),
+                        // Actions
+                        SizedBox(
+                          width: double.infinity,
+                          height: 50,
+                          child: ElevatedButton(
+                            onPressed: () {
+                              if (_formKey.currentState!.validate()) {
+                                final numberRaw = _numberController.text.replaceAll(RegExp(r'\s+'), '');
+                                final lastFour = numberRaw.substring(numberRaw.length - 4);
+
+                                final newCard = PaymentCard(
+                                  id: "card_${DateTime.now().millisecondsSinceEpoch}",
+                                  cardholderName: _holderController.text,
+                                  cardNumber: "**** **** **** $lastFour",
+                                  expiryDate: _expiryController.text,
+                                  cardType: _selectedCardType,
+                                );
+
+                                state.addPaymentCard(newCard);
+                                Navigator.of(context).pop();
+
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    content: Text("Payment card added securely!"),
+                                    backgroundColor: LuxuryTheme.accentEmerald,
+                                  ),
+                                );
+                              }
+                            },
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: LuxuryTheme.primaryGold,
+                              foregroundColor: Colors.black,
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                             ),
-                            const SizedBox(width: 16),
-                            Expanded(
-                              child: GoldButton(
-                                height: 44,
-                                onTap: () {
-                                  if (_formKey.currentState!.validate()) {
-                                    final numberRaw = _numberController.text.replaceAll(RegExp(r'\s+'), '');
-                                    final lastFour = numberRaw.substring(numberRaw.length - 4);
-                                    
-                                    final newCard = PaymentCard(
-                                      id: "card_${DateTime.now().millisecondsSinceEpoch}",
-                                      cardholderName: _holderController.text,
-                                      cardNumber: "**** **** **** $lastFour",
-                                      expiryDate: _expiryController.text,
-                                      cardType: _selectedCardType,
-                                    );
-
-                                    state.addPaymentCard(newCard);
-                                    Navigator.of(context).pop();
-                                    
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      SnackBar(
-                                        content: Text("Payment card added successfully"),
-                                        backgroundColor: HotelTheme.backgroundCards,
-                                      ),
-                                    );
-                                  }
-                                },
-                                child: const Text("SAVE CARD"),
-                              ),
-                            ),
-                          ],
+                            child: const Text("SAVE CARD TO FOLIO", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                          ),
                         ),
+                        const SizedBox(height: 12),
                       ],
                     ),
                   ),
@@ -236,67 +244,99 @@ class _PaymentMethodsScreenState extends State<PaymentMethodsScreen> {
     );
   }
 
+  static Widget _buildInputField({
+    required String label,
+    required TextEditingController controller,
+    required String hint,
+    IconData? icon,
+    bool obscure = false,
+    TextInputType keyboard = TextInputType.text,
+    String? Function(String?)? validator,
+  }) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+      decoration: BoxDecoration(
+        color: LuxuryTheme.background,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: LuxuryTheme.borderLight),
+      ),
+      child: TextFormField(
+        controller: controller,
+        keyboardType: keyboard,
+        obscureText: obscure,
+        style: const TextStyle(color: Colors.white, fontSize: 13),
+        decoration: InputDecoration(
+          labelText: label,
+          labelStyle: const TextStyle(color: LuxuryTheme.primaryGold, fontSize: 10, fontWeight: FontWeight.bold),
+          hintText: hint,
+          hintStyle: const TextStyle(color: Colors.white24, fontSize: 12),
+          prefixIcon: icon != null ? Icon(icon, color: LuxuryTheme.textMuted, size: 18) : null,
+          border: InputBorder.none,
+        ),
+        validator: validator,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = AppStateProvider.of(context);
 
-    return Container(
-      decoration: BoxDecoration(
-        gradient: HotelTheme.bgGradient,
-      ),
-      child: Scaffold(
-        backgroundColor: Colors.transparent,
-        appBar: AppBar(
-          backgroundColor: Colors.transparent,
-          elevation: 0,
-          leading: IconButton(
-            icon: Icon(Icons.arrow_back_ios_new_rounded, color: HotelTheme.primaryGold, size: 20),
-            onPressed: () => Navigator.of(context).pop(),
-          ),
-          title: Text(
-            "PAYMENT METHODS",
-            style: TextStyle(
-              color: HotelTheme.primaryGold,
-              fontWeight: FontWeight.bold,
-              letterSpacing: 1.5,
-              fontSize: 16,
-            ),
+    return Scaffold(
+      backgroundColor: LuxuryTheme.background,
+      appBar: AppBar(
+        backgroundColor: LuxuryTheme.background,
+        elevation: 0,
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back_ios_new_rounded, color: Colors.white, size: 18),
+          onPressed: () => Navigator.of(context).pop(),
+        ),
+        title: const Text(
+          "Saved Payment Methods",
+          style: TextStyle(
+            color: Colors.white,
+            fontWeight: FontWeight.bold,
+            letterSpacing: -0.3,
+            fontSize: 17,
           ),
         ),
-        body: Column(
-          children: [
-            Expanded(
-              child: state.paymentCards.isEmpty
-                  ? _buildEmptyState()
-                  : ListView.builder(
-                      physics: const BouncingScrollPhysics(),
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                      itemCount: state.paymentCards.length,
-                      itemBuilder: (context, index) {
-                        final card = state.paymentCards[index];
-                        return _buildCreditCard(context, card, state);
-                      },
-                    ),
-            ),
-            SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.all(16.0),
-                child: GoldButton(
-                  width: double.infinity,
-                  onTap: () => _showAddCardDialog(context, state),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(Icons.add, color: HotelTheme.backgroundDark, size: 20),
-                      SizedBox(width: 8),
-                      Text("ADD NEW CARD"),
-                    ],
+        centerTitle: true,
+      ),
+      body: Column(
+        children: [
+          Expanded(
+            child: state.paymentCards.isEmpty
+                ? _buildEmptyState()
+                : ListView.builder(
+                    physics: const BouncingScrollPhysics(),
+                    padding: const EdgeInsets.fromLTRB(20, 12, 20, 100),
+                    itemCount: state.paymentCards.length,
+                    itemBuilder: (context, index) {
+                      final card = state.paymentCards[index];
+                      return _buildCreditCard(context, card, state);
+                    },
+                  ),
+          ),
+          SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.all(20.0),
+              child: SizedBox(
+                width: double.infinity,
+                height: 52,
+                child: ElevatedButton.icon(
+                  onPressed: () => _showAddCardModal(context, state),
+                  icon: const Icon(Icons.add_rounded, size: 20),
+                  label: const Text("ADD NEW CARD", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, letterSpacing: 0.5)),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: LuxuryTheme.primaryGold,
+                    foregroundColor: Colors.black,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                   ),
                 ),
               ),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -309,23 +349,23 @@ class _PaymentMethodsScreenState extends State<PaymentMethodsScreen> {
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             Container(
-              padding: const EdgeInsets.all(24),
+              padding: const EdgeInsets.all(20),
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: Colors.white.withOpacity(0.02),
-                border: Border.all(color: Colors.white.withOpacity(0.04)),
+                color: LuxuryTheme.surface,
+                border: Border.all(color: LuxuryTheme.borderLight),
               ),
-              child: Icon(Icons.credit_card_off_outlined, size: 48, color: HotelTheme.textMuted),
+              child: const Icon(Icons.credit_card_off_outlined, size: 44, color: LuxuryTheme.primaryGold),
             ),
-            const SizedBox(height: 20),
-            Text(
+            const SizedBox(height: 18),
+            const Text(
               "No Payment Cards Saved",
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: HotelTheme.textPrimary),
+              style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: Colors.white),
             ),
             const SizedBox(height: 8),
-            Text(
-              "Add a credit card to enable quick premium checkouts for rooms, conferences, and gourmet restaurant dining orders.",
-              style: TextStyle(fontSize: 12, color: HotelTheme.textSecondary, height: 1.4),
+            const Text(
+              "Add a payment card to enable instant contactless checkouts for suites, gastronomy orders, and conference halls.",
+              style: TextStyle(fontSize: 12, color: LuxuryTheme.textMuted, height: 1.4),
               textAlign: TextAlign.center,
             ),
           ],
@@ -336,125 +376,153 @@ class _PaymentMethodsScreenState extends State<PaymentMethodsScreen> {
 
   Widget _buildCreditCard(BuildContext context, PaymentCard card, AppState state) {
     return Container(
-      margin: const EdgeInsets.only(bottom: 16),
+      margin: const EdgeInsets.only(bottom: 18),
+      height: 180,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(22),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            LuxuryTheme.surfaceLight,
+            LuxuryTheme.surface,
+            const Color(0xFF020617),
+          ],
+        ),
+        border: Border.all(color: LuxuryTheme.primaryGold.withOpacity(0.35)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.4),
+            blurRadius: 16,
+            offset: const Offset(0, 8),
+          ),
+        ],
+      ),
       child: Stack(
         children: [
-          // Glassmorphic Credit Card Design
-          GlassCard(
-            blur: 15,
-            radius: 20,
-            padding: const EdgeInsets.all(24),
-            gradient: LinearGradient(
-              colors: [
-                Colors.white.withOpacity(0.08),
-                Colors.white.withOpacity(0.02),
-                HotelTheme.primaryGold.withOpacity(0.03),
-              ],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-            ),
-            child: SizedBox(
-              height: 140,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Container(
-                        width: 40,
-                        height: 30,
-                        decoration: BoxDecoration(
-                          gradient: const LinearGradient(
-                            colors: [
-                              Color(0xFFF9D976),
-                              Color(0xFFE9B646),
-                              Color(0xFFC1932E),
-                            ],
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                          ),
-                          borderRadius: BorderRadius.circular(6),
-                          border: Border.all(color: Colors.white24, width: 0.8),
-                        ),
-                      ),
-                      Text(
-                        card.cardType.toUpperCase(),
-                        style: TextStyle(
-                          color: HotelTheme.primaryGold,
-                          fontWeight: FontWeight.bold,
-                          letterSpacing: 1.2,
-                          fontSize: 12,
-                        ),
-                      ),
-                    ],
-                  ),
-                  Text(
-                    card.cardNumber,
-                    style: TextStyle(
-                      color: HotelTheme.textPrimary,
-                      fontSize: 18,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: 3.5,
-                      fontFamily: 'monospace',
-                    ),
-                  ),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            "CARD HOLDER",
-                            style: TextStyle(color: HotelTheme.textMuted, fontSize: 8, letterSpacing: 1.0),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            card.cardholderName.toUpperCase(),
-                            style: TextStyle(
-                              color: HotelTheme.textPrimary,
-                              fontWeight: FontWeight.bold,
-                              fontSize: 13,
-                            ),
-                          ),
-                        ],
-                      ),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          Text(
-                            "EXPIRES",
-                            style: TextStyle(color: HotelTheme.textMuted, fontSize: 8, letterSpacing: 1.0),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            card.expiryDate,
-                            style: TextStyle(
-                              color: HotelTheme.textPrimary,
-                              fontWeight: FontWeight.bold,
-                              fontSize: 13,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ],
-              ),
+          // Background Watermark Texture
+          Positioned(
+            right: -20,
+            bottom: -20,
+            child: Icon(
+              Icons.credit_card_rounded,
+              size: 150,
+              color: Colors.white.withOpacity(0.025),
             ),
           ),
-          
+
+          Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                // Top: Chip + Card Brand
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    // Gold EMV Chip Simulation
+                    Container(
+                      width: 38,
+                      height: 28,
+                      decoration: BoxDecoration(
+                        gradient: const LinearGradient(
+                          colors: [Color(0xFFF9D976), Color(0xFFE9B646), Color(0xFFC1932E)],
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                        ),
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(color: Colors.white24, width: 0.5),
+                      ),
+                    ),
+                    Row(
+                      children: [
+                        const Icon(Icons.contactless_rounded, color: Colors.white38, size: 20),
+                        const SizedBox(width: 8),
+                        Text(
+                          card.cardType.toUpperCase(),
+                          style: const TextStyle(
+                            color: LuxuryTheme.primaryGold,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 1.2,
+                            fontSize: 11,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+
+                // Card Number (Monospace)
+                Text(
+                  card.cardNumber,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 18,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: 3.0,
+                    fontFamily: 'monospace',
+                  ),
+                ),
+
+                // Bottom: Cardholder + Expiry
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          "CARDHOLDER",
+                          style: TextStyle(color: LuxuryTheme.textMuted, fontSize: 8, letterSpacing: 1.0, fontWeight: FontWeight.bold),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          card.cardholderName.toUpperCase(),
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 13,
+                          ),
+                        ),
+                      ],
+                    ),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        const Text(
+                          "EXPIRES",
+                          style: TextStyle(color: LuxuryTheme.textMuted, fontSize: 8, letterSpacing: 1.0, fontWeight: FontWeight.bold),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          card.expiryDate,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 13,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+
+          // Delete Action Icon Button
           Positioned(
-            top: 12,
-            right: 12,
-            child: InteractiveCard(
+            top: 10,
+            right: 10,
+            child: GestureDetector(
               onTap: () {
+                HapticFeedback.lightImpact();
                 state.removePaymentCard(card.id);
                 ScaffoldMessenger.of(context).showSnackBar(
                   const SnackBar(
                     content: Text("Payment card removed"),
+                    backgroundColor: Color(0xFFEF4444),
                     duration: Duration(seconds: 2),
                   ),
                 );
@@ -462,14 +530,13 @@ class _PaymentMethodsScreenState extends State<PaymentMethodsScreen> {
               child: Container(
                 padding: const EdgeInsets.all(6),
                 decoration: BoxDecoration(
-                  color: Colors.black38,
+                  color: Colors.black.withOpacity(0.3),
                   shape: BoxShape.circle,
-                  border: Border.all(color: Colors.white10),
                 ),
-                child: Icon(
-                  Icons.delete_outline,
-                  color: HotelTheme.accentOrange,
-                  size: 16,
+                child: const Icon(
+                  Icons.close_rounded,
+                  color: Colors.white60,
+                  size: 14,
                 ),
               ),
             ),

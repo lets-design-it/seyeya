@@ -58,7 +58,7 @@ class MenuExtra {
       id: json['extra_id'] ?? 0,
       menuItemId: json['menu_item_id'] ?? 0,
       name: json['extra_name'] ?? '',
-      price: (double.tryParse(json['price']?.toString() ?? '0') ?? 0.0) / 3700.0,
+      price: double.tryParse(json['price']?.toString() ?? '0') ?? 0.0,
       isAvailable: json['is_available'] ?? true,
     );
   }
@@ -84,7 +84,7 @@ class MenuChoice {
       id: json['choice_id'] ?? 0,
       menuItemId: json['menu_item_id'] ?? 0,
       name: json['choice_name'] ?? '',
-      price: (double.tryParse(json['price']?.toString() ?? '0') ?? 0.0) / 3700.0,
+      price: double.tryParse(json['price']?.toString() ?? '0') ?? 0.0,
       isAvailable: json['is_available'] ?? true,
     );
   }
@@ -110,7 +110,7 @@ class MenuAccompaniment {
       id: json['accompaniment_id'] ?? 0,
       menuItemId: json['menu_item_id'] ?? 0,
       name: json['accompaniment_name'] ?? '',
-      price: (double.tryParse(json['price']?.toString() ?? '0') ?? 0.0) / 3700.0,
+      price: double.tryParse(json['price']?.toString() ?? '0') ?? 0.0,
       isAvailable: json['is_available'] ?? true,
     );
   }
@@ -155,7 +155,7 @@ class FoodItem {
 
     double price = 0.0;
     if (json['price'] != null) {
-      price = (double.tryParse(json['price'].toString()) ?? 0.0) / 3700.0;
+      price = double.tryParse(json['price'].toString()) ?? 0.0;
     }
 
     String prepTime = "15 min";
@@ -361,8 +361,11 @@ class FoodOrder {
   final String id;
   final List<CartItem> items;
   final DateTime orderTime;
-  final String deliveryMethod; // "Room Service" or "Restaurant Table"
-  final String destinationDetail; // e.g. "Room 402" or "Table #12"
+  final String deliveryMethod; // "Room Service", "Table", or "Delivery"
+  final String destinationDetail; // e.g. "Room 402", "Table #12", "Address..."
+  final double subtotal;
+  final double deliveryFee;
+  final double taxAmount;
   final double totalPrice;
   final String orderReference;
   String status; // "Preparing", "Out for Delivery", "Delivered"
@@ -373,6 +376,9 @@ class FoodOrder {
     required this.orderTime,
     required this.deliveryMethod,
     required this.destinationDetail,
+    required this.subtotal,
+    required this.deliveryFee,
+    required this.taxAmount,
     required this.totalPrice,
     required this.orderReference,
     this.status = "Preparing",
@@ -392,7 +398,7 @@ class FoodOrder {
           id: menuItemId.toString(),
           name: "Dish #$menuItemId",
           description: "",
-          price: (double.tryParse(itemJson['unit_price']?.toString() ?? '0') ?? 0.0) / 3700.0,
+          price: double.tryParse(itemJson['unit_price']?.toString() ?? '0') ?? 0.0,
           imageUrl: "https://images.unsplash.com/photo-1546964124-0cce460f38ef?auto=format&fit=crop&w=600&q=80",
           categoryId: 0,
           prepTime: "15 min",
@@ -447,14 +453,28 @@ class FoodOrder {
       status = "Cancelled";
     }
     
+    final double rawSubtotal = double.tryParse(json['sub_total']?.toString() ?? '0') ?? 0.0;
+    final double rawDelivery = double.tryParse(json['delivery_charge']?.toString() ?? '0') ?? 0.0;
+    final double rawTax = double.tryParse(json['tax_amount']?.toString() ?? '0') ?? 0.0;
+    final double rawTotal = double.tryParse(json['total_amount']?.toString() ?? '0') ?? 0.0;
+
+    final double itemsSubtotalUSD = cartItems.fold(0.0, (sum, item) => sum + item.totalPrice);
+    final double finalSubtotal = rawSubtotal > 0 ? rawSubtotal : itemsSubtotalUSD;
+    final double finalDelivery = rawDelivery;
+    final double finalTax = rawTax > 0 ? rawTax : (finalSubtotal * 0.18);
+    final double finalTotal = rawTotal > 0 ? rawTotal : (finalSubtotal + finalDelivery + finalTax);
+
     return FoodOrder(
       id: (json['order_id'] ?? '').toString(),
       items: cartItems,
       orderTime: json['created_at'] != null ? DateTime.tryParse(json['created_at']) ?? DateTime.now() : DateTime.now(),
-      deliveryMethod: json['delivery_option'] == 'Remote' ? 'Delivery' : 'Room Service',
+      deliveryMethod: (json['delivery_option'] == 'Remote' || json['delivery_option'] == 'Outside') ? 'Delivery' : 'Room Service',
       destinationDetail: json['delivery_address'] ?? '',
-      totalPrice: (double.tryParse(json['total_amount']?.toString() ?? '0') ?? 0.0) / 3700.0,
-      orderReference: json['order_number'] ?? '',
+      subtotal: finalSubtotal,
+      deliveryFee: finalDelivery,
+      taxAmount: finalTax,
+      totalPrice: finalTotal,
+      orderReference: json['order_number'] ?? json['order_reference'] ?? '',
       status: status,
     );
   }

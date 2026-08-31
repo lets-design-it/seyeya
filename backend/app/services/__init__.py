@@ -157,7 +157,6 @@ class AuthService:
         self.db.add(login_log)
         self.db.add(session)
         await self.db.commit()
-        await self.db.refresh(user)
         
         return user, access_token, refresh_token
 

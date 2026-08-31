@@ -205,3 +205,37 @@ static Color get glassBorder =>
     );
   }
 }
+
+// ============================================================================
+// LUXURY DESIGN TOKENS (Deep Obsidian Main Theme)
+// ============================================================================
+class LuxuryTheme {
+  static const Color background = Color(0xFF0F172A); // Deep Obsidian
+  static const Color surface = Color(0xFF1E293B);    // Elevated Slate
+  static const Color surfaceLight = Color(0xFF334155);
+  static const Color primaryGold = Color(0xFFD4AF37); // Luxury Warm Gold
+  static const Color accentEmerald = Color(0xFF10B981);
+  static const Color textPrimary = Color(0xFFF8FAFC);
+  static const Color textMuted = Color(0xFF94A3B8);
+  static const Color borderLight = Color(0x1AFFFFFF);
+
+  static const TextStyle titleLarge = TextStyle(
+    color: textPrimary,
+    fontSize: 22,
+    fontWeight: FontWeight.w700,
+    letterSpacing: -0.5,
+  );
+
+  static const TextStyle titleMedium = TextStyle(
+    color: textPrimary,
+    fontSize: 16,
+    fontWeight: FontWeight.w600,
+    letterSpacing: -0.3,
+  );
+
+  static const TextStyle bodySmall = TextStyle(
+    color: textMuted,
+    fontSize: 12,
+    fontWeight: FontWeight.w400,
+  );
+}

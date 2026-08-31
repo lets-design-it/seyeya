@@ -11,39 +11,7 @@ import '../restaurant/restaurant_screens.dart';
 import '../conference/conference_screens.dart';
 import '../bookings/bookings_history_screen.dart';
 
-// ============================================================================
-// LUXURY DESIGN TOKENS
-// ============================================================================
-class LuxuryTheme {
-  static const Color background = Color(0xFF0F172A); // Deep Obsidian
-  static const Color surface = Color(0xFF1E293B);    // Elevated Slate
-  static const Color surfaceLight = Color(0xFF334155);
-  static const Color primaryGold = Color(0xFFD4AF37); // Luxury Warm Gold
-  static const Color accentEmerald = Color(0xFF10B981);
-  static const Color textPrimary = Color(0xFFF8FAFC);
-  static const Color textMuted = Color(0xFF94A3B8);
-  static const Color borderLight = Color(0x1AFFFFFF);
 
-  static const TextStyle titleLarge = TextStyle(
-    color: textPrimary,
-    fontSize: 22,
-    fontWeight: FontWeight.w700,
-    letterSpacing: -0.5,
-  );
-
-  static const TextStyle titleMedium = TextStyle(
-    color: textPrimary,
-    fontSize: 16,
-    fontWeight: FontWeight.w600,
-    letterSpacing: -0.3,
-  );
-
-  static const TextStyle bodySmall = TextStyle(
-    color: textMuted,
-    fontSize: 12,
-    fontWeight: FontWeight.w400,
-  );
-}
 
 // ============================================================================
 // REDESIGNED LUXURY HOME SCREEN
@@ -253,16 +221,17 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
 
                 const SizedBox(height: 24),
 
-                // 3. CURATED EXPERIENCES & FLASH OFFERS
-                _buildExclusiveOffersSection(context),
-
-                const SizedBox(height: 28),
-
                 // 4. BESPOKE SERVICE GATEWAYS
                 _buildServiceGateways(context, state),
 
                 const SizedBox(height: 28),
 
+                // 3. CURATED EXPERIENCES & FLASH OFFERS
+                _buildExclusiveOffersSection(context),
+
+                const SizedBox(height: 28),
+
+                
                 // 5. SIGNATURE SUITES SPOTLIGHT
                 _buildSignatureSuitesSection(context, state),
 
@@ -484,7 +453,7 @@ Widget _buildEditorialHero(BuildContext context, AppState state) {
   final topInset = MediaQuery.of(context).padding.top;
 
   return SizedBox(
-    height: 380,
+    height: 320,
     width: double.infinity,
     child: Stack(
       children: [

@@ -3,10 +3,12 @@ import 'dart:convert';
 import 'dart:io' show Platform;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:http/http.dart' as http;
 import '../models/room.dart';
 import '../models/food_item.dart';
 import '../models/conference_room.dart';
+import '../theme/hotel_theme.dart';
 
 String _overrideBaseUrl = '';
 
@@ -16,28 +18,29 @@ void setCustomBaseUrl(String url) {
 
 List<String> get candidateBaseUrls {
   final List<String> list = [];
-  if (_overrideBaseUrl.trim().isNotEmpty) {
-    list.add(_overrideBaseUrl.trim().replaceAll(RegExp(r'/$'), ''));
+  final cleanedOverride = _overrideBaseUrl.trim().replaceAll(RegExp(r'/$'), '');
+  if (cleanedOverride.isNotEmpty) {
+    list.add(cleanedOverride.replaceAll('localhost', '127.0.0.1'));
   }
   if (kIsWeb) {
-    final host = Uri.base.host;
-    final webHost = (host.isEmpty || host == 'localhost') ? '127.0.0.1' : host;
-    list.add('http://$webHost:8000');
-  } else {
-    // 127.0.0.1 (ADB reverse for physical Android devices & local desktop)
+    // 127.0.0.1 first to avoid Windows IPv6 (::1) localhost resolution timeouts in Chrome
     list.add('http://127.0.0.1:8000');
-    // 10.0.2.2 (Android Emulator standard)
+    final webHost = Uri.base.host.isNotEmpty ? Uri.base.host.replaceAll('localhost', '127.0.0.1') : '127.0.0.1';
+    if (webHost != '127.0.0.1') {
+      list.add('http://$webHost:8000');
+    }
+  } else {
+    // Mobile / Android
+    list.add('http://127.0.0.1:8000');
     list.add('http://10.0.2.2:8000');
-    // Local Wi-Fi network host IP
     list.add('http://10.0.100.10:8000');
-    list.add('http://localhost:8000');
   }
   return list.toSet().toList();
 }
 
 String get baseUrl {
   if (_overrideBaseUrl.trim().isNotEmpty) {
-    return _overrideBaseUrl.trim().replaceAll(RegExp(r'/$'), '');
+    return _overrideBaseUrl.trim().replaceAll(RegExp(r'/$'), '').replaceAll('localhost', '127.0.0.1');
   }
   return candidateBaseUrls.first;
 }
@@ -45,7 +48,7 @@ String get baseUrl {
 Future<http.Response> _httpGetWithFallback(
   String path, {
   Map<String, String>? headers,
-  Duration timeoutPerHost = const Duration(seconds: 10),
+  Duration timeoutPerHost = const Duration(seconds: 14),
 }) async {
   final candidates = candidateBaseUrls;
   Object? lastError;
@@ -54,7 +57,7 @@ Future<http.Response> _httpGetWithFallback(
     try {
       final url = Uri.parse('$host$path');
       final response = await http.get(url, headers: headers).timeout(timeoutPerHost);
-      _overrideBaseUrl = host;
+      _overrideBaseUrl = host.replaceAll('localhost', '127.0.0.1');
       return response;
     } catch (e) {
       lastError = e;
@@ -72,7 +75,7 @@ Future<http.Response> _httpPostWithFallback(
   String path, {
   Map<String, String>? headers,
   Object? body,
-  Duration timeoutPerHost = const Duration(seconds: 10),
+  Duration timeoutPerHost = const Duration(seconds: 14),
 }) async {
   final candidates = candidateBaseUrls;
   Object? lastError;
@@ -87,7 +90,7 @@ Future<http.Response> _httpPostWithFallback(
     try {
       final url = Uri.parse('$host$path');
       final response = await http.post(url, headers: reqHeaders, body: reqBody).timeout(timeoutPerHost);
-      _overrideBaseUrl = host;
+      _overrideBaseUrl = host.replaceAll('localhost', '127.0.0.1');
       return response;
     } catch (e) {
       lastError = e;
@@ -105,7 +108,7 @@ Future<http.Response> _httpPatchWithFallback(
   String path, {
   Map<String, String>? headers,
   Object? body,
-  Duration timeoutPerHost = const Duration(seconds: 10),
+  Duration timeoutPerHost = const Duration(seconds: 14),
 }) async {
   final candidates = candidateBaseUrls;
   Object? lastError;
@@ -114,7 +117,7 @@ Future<http.Response> _httpPatchWithFallback(
     try {
       final url = Uri.parse('$host$path');
       final response = await http.patch(url, headers: headers, body: body).timeout(timeoutPerHost);
-      _overrideBaseUrl = host;
+      _overrideBaseUrl = host.replaceAll('localhost', '127.0.0.1');
       return response;
     } catch (e) {
       lastError = e;
@@ -206,6 +209,7 @@ class DeliveryPricing {
 class AppState extends ChangeNotifier {
   AppState() {
     fetchRooms(showLoadingSpinner: false);
+    fetchMenu(showLoadingSpinner: false);
     fetchConferenceData(showLoadingSpinner: false);
     fetchDeliveryPricing();
   }
@@ -313,34 +317,40 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  double convertPrice(double priceInUsd) {
-    if (_selectedCurrency == "UGX") {
-      return priceInUsd * 3700;
+  double convertPrice(double price) {
+    if (_selectedCurrency == "USD") {
+      return price / 3700.0;
     }
-    return priceInUsd;
+    return price;
   }
 
-  String formatPrice(double priceInUsd) {
-    final double converted = convertPrice(priceInUsd);
-    if (_selectedCurrency == "UGX") {
-      final RegExp reg = RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))');
-      final String Function(Match) mathFunc = (Match match) => '${match[1]},';
-      final String formatted = converted.round().toString().replaceAllMapped(reg, mathFunc);
-      return "UGX $formatted";
-    } else {
+  String formatPrice(double price) {
+    if (_selectedCurrency == "USD") {
+      final double converted = price / 3700.0;
       if (converted == converted.toInt()) {
         return "\$${converted.toInt()}";
       }
       return "\$${converted.toStringAsFixed(2)}";
+    } else {
+      final RegExp reg = RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))');
+      final String Function(Match) mathFunc = (Match match) => '${match[1]},';
+      final String formatted = price.round().toString().replaceAllMapped(reg, mathFunc);
+      return "UGX $formatted";
     }
   }
 
-  bool _isDarkMode = false; // Default is light mode (false)
-  bool get isDarkMode => _isDarkMode;
+  bool _isLightMode = false; // Default is Deep Obsidian dark mode (false)
+  bool get isLightMode => _isLightMode;
+  bool get isDarkMode => !_isLightMode;
 
-  void toggleTheme(bool val) {
-    _isDarkMode = val;
+  void toggleLightMode(bool val) {
+    _isLightMode = val;
+    HotelTheme.isDarkMode = !val;
     notifyListeners();
+  }
+
+  void toggleTheme(bool isDark) {
+    toggleLightMode(!isDark);
   }
 
   Future<void> fetchUserProfile() async {
@@ -385,6 +395,8 @@ class AppState extends ChangeNotifier {
         );
         notifyListeners();
         fetchFoodOrders();
+        fetchRoomReservations();
+        fetchConferenceReservations();
       }
     } catch (e) {
       debugPrint("Failed to fetch user profile: $e");
@@ -436,7 +448,6 @@ class AppState extends ChangeNotifier {
       rethrow;
     }
   }
-
 
   Future<void> register(String name, String email, String phone, String password) async {
     try {
@@ -494,6 +505,9 @@ class AppState extends ChangeNotifier {
       phone: "",
       profilePicUrl: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=150&q=80",
     );
+    roomReservations.clear();
+    foodOrders.clear();
+    conferenceReservations.clear();
     notifyListeners();
   }
 
@@ -616,7 +630,7 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
   // Accommodation State
-  List<Room> rooms = List.from(Room.mockRooms);
+  List<Room> rooms = [];
   List<RoomCategoryModel> roomCategories = [];
   bool isLoadingRooms = false;
 
@@ -633,7 +647,7 @@ class AppState extends ChangeNotifier {
             description: cat.description,
             rating: 4.9,
             reviewsCount: 92,
-            pricePerNight: cat.baseRate > 0 ? cat.baseRate : 150.0,
+            pricePerNight: cat.baseRate > 0 ? cat.baseRate : 250000.0,
             imageUrl: cat.imageUrl,
             amenities: cat.amenities,
             capacity: cat.maxOccupancy,
@@ -666,11 +680,11 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  List<FoodItem> menu = List.from(FoodItem.mockMenu);
-  List<MenuCategory> categories = List.from(MenuCategory.mockCategories);
+  List<FoodItem> menu = [];
+  List<MenuCategory> categories = [];
   bool isLoadingMenu = false;
   
-  List<ConferenceRoom> conferenceHalls = List.from(ConferenceRoom.mockConferenceRooms);
+  List<ConferenceRoom> conferenceHalls = [];
   List<ConferenceResource> conferenceResources = [];
   List<ConferenceMealPackage> conferenceMealPackages = [];
   bool isLoadingConference = false;
@@ -878,8 +892,26 @@ class AppState extends ChangeNotifier {
     return reservation;
   }
 
+  void notifyListenersSafe() {
+    final phase = SchedulerBinding.instance.schedulerPhase;
+    if (phase == SchedulerPhase.persistentCallbacks || phase == SchedulerPhase.transientCallbacks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        notifyListeners();
+      });
+    } else {
+      notifyListeners();
+    }
+  }
+
   Future<void> fetchRoomReservations() async {
-    final custId = userProfile.customerId ?? 1;
+    if (!_isLoggedIn || userProfile.customerId == null) {
+      if (roomReservations.isNotEmpty) {
+        roomReservations.clear();
+        notifyListenersSafe();
+      }
+      return;
+    }
+    final custId = userProfile.customerId!;
 
     try {
       final url = Uri.parse('$baseUrl/api/v1/accommodation/reservations?customer_id=$custId');
@@ -894,7 +926,7 @@ class AppState extends ChangeNotifier {
         final fetched = list.map((item) => RoomReservation.fromJson(item, rooms)).toList();
         roomReservations.clear();
         roomReservations.addAll(fetched);
-        notifyListeners();
+        notifyListenersSafe();
       }
     } catch (e) {
       debugPrint("Error fetching room reservations: $e");
@@ -905,7 +937,13 @@ class AppState extends ChangeNotifier {
 
   // Food Order Actions
   Future<void> fetchFoodOrders() async {
-    if (_accessToken == null || userProfile.customerId == null) return;
+    if (!_isLoggedIn || userProfile.customerId == null) {
+      if (foodOrders.isNotEmpty) {
+        foodOrders.clear();
+        notifyListenersSafe();
+      }
+      return;
+    }
     
     final url = Uri.parse('$baseUrl/api/v1/restaurant/orders?customer_id=${userProfile.customerId}');
     try {
@@ -923,7 +961,7 @@ class AppState extends ChangeNotifier {
         for (var orderJson in ordersJson) {
           foodOrders.add(FoodOrder.fromJson(orderJson, menu));
         }
-        notifyListeners();
+        notifyListenersSafe();
       }
     } catch (e) {
       debugPrint("Error fetching food orders: $e");
@@ -978,7 +1016,7 @@ class AppState extends ChangeNotifier {
         '/api/v1/restaurant/orders',
         headers: headers,
         body: body,
-        timeoutPerHost: const Duration(seconds: 8),
+        timeoutPerHost: const Duration(seconds: 12),
       );
 
       if (response.statusCode == 200 || response.statusCode == 201) {
@@ -988,6 +1026,10 @@ class AppState extends ChangeNotifier {
         foodOrders.insert(0, newOrder);
         clearCart();
         notifyListeners();
+        
+        // Fetch user food orders to keep history in sync with DB
+        fetchFoodOrders();
+        
         return newOrder;
       }
     } catch (e) {
@@ -995,13 +1037,18 @@ class AppState extends ChangeNotifier {
     }
 
     // Fallback: create order locally so user experience is never blocked!
+    final sub = savedCart.fold(0.0, (sum, item) => sum + item.totalPrice);
+    final tax = sub * 0.18;
     final localOrder = FoodOrder(
       id: "ord_${DateTime.now().millisecondsSinceEpoch}",
       items: savedCart,
       orderTime: DateTime.now(),
       deliveryMethod: deliveryMethod,
       destinationDetail: destinationDetail,
-      totalPrice: savedCart.fold(0.0, (sum, item) => sum + item.totalPrice),
+      subtotal: sub,
+      deliveryFee: 0.0,
+      taxAmount: tax,
+      totalPrice: sub + tax,
       orderReference: "FOOD-${_generateRandomRef()}",
       status: "Preparing",
     );
@@ -1052,7 +1099,13 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> fetchConferenceReservations() async {
-    if (!_isLoggedIn || userProfile.customerId == null) return;
+    if (!_isLoggedIn || userProfile.customerId == null) {
+      if (conferenceReservations.isNotEmpty) {
+        conferenceReservations.clear();
+        notifyListenersSafe();
+      }
+      return;
+    }
     try {
       final url = Uri.parse('$baseUrl/api/v1/conference/reservations?customer_id=${userProfile.customerId}');
       final response = await http.get(
@@ -1068,7 +1121,7 @@ class AppState extends ChangeNotifier {
         for (var j in jsonList) {
           conferenceReservations.add(ConferenceReservation.fromJson(j, conferenceHalls));
         }
-        notifyListeners();
+        notifyListenersSafe();
       }
     } catch (e) {
       debugPrint("Error fetching conference reservations: $e");
@@ -1096,8 +1149,7 @@ class AppState extends ChangeNotifier {
     final endHourStr = "${endHour.toString().padLeft(2, '0')}:${startTime.minute.toString().padLeft(2, '0')}:00";
 
     final roomCharge = room.hourlyRate * durationHours;
-    final amenityCharge = selectedAmenities.length * 15.0 * durationHours;
-    final calculatedTotal = totalPriceOverride ?? (roomCharge + amenityCharge);
+    final calculatedTotal = totalPriceOverride ?? roomCharge;
 
     final bookingRef = "CONF-${_generateRandomRef()}";
 

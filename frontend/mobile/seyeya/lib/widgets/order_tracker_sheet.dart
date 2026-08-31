@@ -339,9 +339,35 @@ class _OrderTrackerSheetState extends State<OrderTrackerSheet> {
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            const Text("Total (inc. taxes & service)", style: TextStyle(color: Colors.white70, fontSize: 12)),
+                            const Text("Subtotal", style: TextStyle(color: Colors.white70, fontSize: 12)),
+                            Text(state.formatPrice(widget.order.subtotal), style: const TextStyle(color: Colors.white, fontSize: 12)),
+                          ],
+                        ),
+                        if (widget.order.deliveryFee > 0) ...[
+                          const SizedBox(height: 4),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              const Text("Delivery Fee", style: TextStyle(color: Colors.white70, fontSize: 12)),
+                              Text(state.formatPrice(widget.order.deliveryFee), style: const TextStyle(color: Colors.white, fontSize: 12)),
+                            ],
+                          ),
+                        ],
+                        const SizedBox(height: 4),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            const Text("VAT Tax (18%)", style: TextStyle(color: Colors.white70, fontSize: 12)),
+                            Text(state.formatPrice(widget.order.taxAmount), style: const TextStyle(color: Colors.white, fontSize: 12)),
+                          ],
+                        ),
+                        const Divider(color: Colors.white10, height: 16),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            const Text("Grand Total", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14)),
                             Text(
-                              state.formatPrice(widget.order.totalPrice + 5.0),
+                              state.formatPrice(widget.order.totalPrice),
                               style: TextStyle(color: HotelTheme.primaryGold, fontWeight: FontWeight.bold, fontSize: 16),
                             ),
                           ],

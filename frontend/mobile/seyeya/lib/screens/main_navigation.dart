@@ -1,5 +1,6 @@
 import 'dart:ui';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../theme/hotel_theme.dart';
 import '../widgets/glass_widgets.dart';
 import '../state/app_state.dart';
@@ -9,6 +10,11 @@ import 'restaurant/restaurant_screens.dart';
 import 'conference/conference_screens.dart';
 import 'profile/profile_screen.dart';
 
+
+
+// ============================================================================
+// MAIN NAVIGATION SHELL
+// ============================================================================
 class MainNavigation extends StatefulWidget {
   final int initialTab;
   const MainNavigation({super.key, this.initialTab = 0});
@@ -31,80 +37,101 @@ class _MainNavigationState extends State<MainNavigation> {
   }
 
   void setTab(int index) {
+    HapticFeedback.selectionClick();
     setState(() {
       _currentIndex = index;
     });
   }
 
   void _showNotificationsBottomSheet(BuildContext context) {
+    HapticFeedback.lightImpact();
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.transparent,
       builder: (context) {
-        return GlassCard(
-          blur: 35,
-          radius: 36,
+        return Container(
+          decoration: const BoxDecoration(
+            color: LuxuryTheme.surface,
+            borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+          ),
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
           child: SingleChildScrollView(
+            physics: const BouncingScrollPhysics(),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Center(
                   child: Container(
-                    width: 50,
+                    width: 44,
                     height: 4,
                     decoration: BoxDecoration(
-                      color: Colors.white10,
+                      color: Colors.white24,
                       borderRadius: BorderRadius.circular(2),
                     ),
                   ),
                 ),
-                const SizedBox(height: 20),
+                const SizedBox(height: 18),
                 Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Icon(Icons.notifications, color: HotelTheme.primaryGold),
-                    const SizedBox(width: 10),
-                    const Text(
-                      "Notifications",
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w700,
-                        fontSize: 18,
+                    Row(
+                      children: const [
+                        Icon(Icons.notifications_active_rounded, color: LuxuryTheme.primaryGold, size: 22),
+                        SizedBox(width: 10),
+                        Text(
+                          "Resort Notifications",
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 18,
+                          ),
+                        ),
+                      ],
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: LuxuryTheme.primaryGold.withOpacity(0.15),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: const Text(
+                        "3 UNREAD",
+                        style: TextStyle(
+                          color: LuxuryTheme.primaryGold,
+                          fontWeight: FontWeight.bold,
+                          fontSize: 9,
+                          letterSpacing: 0.5,
+                        ),
                       ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 6),
-                const Text(
-                  "3 unread messages",
-                  style: TextStyle(color: Colors.white38, fontSize: 12),
-                ),
                 const SizedBox(height: 16),
-                Divider(
-                  color: Colors.white.withOpacity(.08),
-                  thickness: 1,
-                ),
-                const SizedBox(height: 8),
+                const Divider(color: Colors.white10, height: 1),
+                const SizedBox(height: 12),
                 _buildNotificationItem(
-                  "Exclusive Offer",
-                  "Enjoy 15% off at the Royal Spa & Wellness Center today with your suite reservation.",
+                  "Exclusive Member Privilege",
+                  "Enjoy 15% off at the Royal Wellness Spa today with your current suite reservation.",
                   "Today • 10:40 AM",
                   true,
+                  Icons.spa_rounded,
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 10),
                 _buildNotificationItem(
-                  "Dining Order Status",
-                  "Your order has been received by the kitchen and is being custom-crafted by our gourmet chef.",
+                  "Kitchen Order In Progress",
+                  "Your gourmet room service selection is being prepared by our executive chef.",
                   "Today • 09:15 AM",
                   false,
+                  Icons.restaurant_rounded,
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 10),
                 _buildNotificationItem(
                   "Welcome to Seyeya",
-                  "We are thrilled to host you at the Seyeya Royal Grand. Let us know if we can enhance your stay.",
+                  "We are delighted to host your stay. Reach out to the concierge desk anytime.",
                   "Yesterday • 14:20 PM",
                   false,
+                  Icons.hotel_class_rounded,
                 ),
                 const SizedBox(height: 24),
               ],
@@ -115,25 +142,26 @@ class _MainNavigationState extends State<MainNavigation> {
     );
   }
 
-  Widget _buildNotificationItem(String title, String desc, String time, bool isUnread) {
+  Widget _buildNotificationItem(String title, String desc, String time, bool isUnread, IconData icon) {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: Colors.white.withOpacity(.04),
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: Colors.white.withOpacity(.06)),
+        color: LuxuryTheme.background,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: isUnread ? LuxuryTheme.primaryGold.withOpacity(0.35) : LuxuryTheme.borderLight,
+        ),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Container(
-            margin: const EdgeInsets.only(top: 4),
-            width: 8,
-            height: 8,
+            padding: const EdgeInsets.all(8),
             decoration: BoxDecoration(
-              color: isUnread ? HotelTheme.primaryGold : Colors.transparent,
+              color: isUnread ? LuxuryTheme.primaryGold.withOpacity(0.15) : Colors.white.withOpacity(0.04),
               shape: BoxShape.circle,
             ),
+            child: Icon(icon, color: isUnread ? LuxuryTheme.primaryGold : LuxuryTheme.textMuted, size: 18),
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -143,20 +171,24 @@ class _MainNavigationState extends State<MainNavigation> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text(
-                      title,
-                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
+                    Expanded(
+                      child: Text(
+                        title,
+                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
                     Text(
                       time,
-                      style: TextStyle(color: HotelTheme.textMuted, fontSize: 10),
+                      style: const TextStyle(color: LuxuryTheme.textMuted, fontSize: 10),
                     ),
                   ],
                 ),
-                const SizedBox(height: 6),
+                const SizedBox(height: 4),
                 Text(
                   desc,
-                  style: TextStyle(color: HotelTheme.textSecondary, fontSize: 11, height: 1.4),
+                  style: const TextStyle(color: LuxuryTheme.textMuted, fontSize: 11, height: 1.4),
                 ),
               ],
             ),
@@ -181,169 +213,61 @@ class _MainNavigationState extends State<MainNavigation> {
       const ProfileScreen(),
     ];
 
-    return Container(
-      decoration: BoxDecoration(
-        gradient: HotelTheme.bgGradient,
+    return Scaffold(
+      backgroundColor: LuxuryTheme.background,
+      extendBody: true,
+      body: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 350),
+        transitionBuilder: (child, animation) {
+          final curved = CurvedAnimation(
+            parent: animation,
+            curve: Curves.easeOutCubic,
+          );
+          return FadeTransition(
+            opacity: curved,
+            child: child,
+          );
+        },
+        child: KeyedSubtree(
+          key: ValueKey<int>(_currentIndex),
+          child: _screens![_currentIndex],
+        ),
       ),
-      child: Scaffold(
-        backgroundColor: Colors.transparent,
-        extendBody: true,
-        appBar: (_currentIndex == 0 || _currentIndex == 1 || _currentIndex == 2 || _currentIndex == 3)
-            ? null
-            : AppBar(
-                backgroundColor: Colors.transparent,
-          elevation: 0,
-          scrolledUnderElevation: 0,
-          toolbarHeight: 78,
-          flexibleSpace: ClipRect(
-            child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 15.0, sigmaY: 15.0),
-              child: Container(
-                decoration: BoxDecoration(
-                  color: HotelTheme.backgroundDark.withOpacity(.45),
-                  border: Border(
-                    bottom: BorderSide(
-                      color: Colors.white.withOpacity(.08),
-                      width: 1.0,
-                    ),
-                  ),
+      bottomNavigationBar: _buildLuxuryFloatingNavBar(state),
+    );
+  }
+
+  // --- FLOATING FROSTED GLASS NAVIGATION DOCK ---
+  Widget _buildLuxuryFloatingNavBar(AppState state) {
+    return Padding(
+      padding: const EdgeInsets.only(left: 18, right: 18, bottom: 22),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(36),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+          child: Container(
+            height: 70,
+            decoration: BoxDecoration(
+              color: LuxuryTheme.surface.withOpacity(0.85),
+              borderRadius: BorderRadius.circular(36),
+              border: Border.all(color: Colors.white.withOpacity(0.12)),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withOpacity(0.4),
+                  blurRadius: 24,
+                  offset: const Offset(0, 10),
                 ),
-              ),
+              ],
             ),
-          ),
-          title: Image.asset(
-            'assets/images/logo_no_tagline.png',
-            height: 40,
-            fit: BoxFit.contain,
-          ),
-          centerTitle: false,
-          actions: [
-            Center(
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  InteractiveCard(
-                    onTap: () => _showNotificationsBottomSheet(context),
-                    child: Stack(
-                      clipBehavior: Clip.none,
-                      children: [
-                        const Icon(
-                          Icons.notifications_outlined,
-                          color: Colors.white,
-                          size: 26,
-                        ),
-                        Positioned(
-                          right: 0,
-                          top: 0,
-                          child: Container(
-                            decoration: const BoxDecoration(
-                              color: Color(0xFFE15252),
-                              shape: BoxShape.circle,
-                            ),
-                            constraints: const BoxConstraints(
-                              minWidth: 8,
-                              minHeight: 8,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 20),
-                  InteractiveCard(
-                    onTap: () {
-                      setState(() {
-                        _currentIndex = 4; // Navigate to account tab
-                      });
-                    },
-                    child: Container(
-                      margin: const EdgeInsets.only(right: 16),
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        border: Border.all(color: HotelTheme.primaryGold.withOpacity(.55), width: 1),
-                      ),
-                      child: ClipOval(
-                        child: Image.network(
-                          state.userProfile.profilePicUrl,
-                          width: 42,
-                          height: 42,
-                          fit: BoxFit.cover,
-                          errorBuilder: (context, error, stackTrace) {
-                            return Container(
-                              width: 42,
-                              height: 42,
-                              color: HotelTheme.backgroundCards,
-                              child: Icon(Icons.person, color: HotelTheme.primaryGold, size: 20),
-                            );
-                          },
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-        body: AnimatedSwitcher(
-          duration: const Duration(milliseconds: 400),
-          transitionBuilder: (child, animation) {
-            final curved = CurvedAnimation(
-              parent: animation,
-              curve: Curves.easeOutCubic,
-            );
-            return FadeTransition(
-              opacity: curved,
-              child: SlideTransition(
-                position: Tween<Offset>(
-                  begin: const Offset(.08, 0),
-                  end: Offset.zero,
-                ).animate(curved),
-                child: child,
-              ),
-            );
-          },
-          child: KeyedSubtree(
-            key: ValueKey<int>(_currentIndex),
-            child: _screens![_currentIndex],
-          ),
-        ),
-        bottomNavigationBar: Padding(
-          padding: const EdgeInsets.only(left: 18, right: 18, bottom: 22),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(35),
-            child: BackdropFilter(
-              filter: ImageFilter.blur(
-                sigmaX: 20,
-                sigmaY: 20,
-              ),
-              child: Container(
-                height: 72,
-                decoration: BoxDecoration(
-                  color: HotelTheme.backgroundCards.withOpacity(.75),
-                  borderRadius: BorderRadius.circular(35),
-                  border: Border.all(
-                    color: Colors.white.withOpacity(.12),
-                  ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withOpacity(0.25),
-                      blurRadius: 20,
-                      offset: const Offset(0, 10),
-                    ),
-                  ],
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceAround,
-                  children: [
-                    _buildNavItem(0, Icons.home_outlined, Icons.home, "Home"),
-                    _buildNavItem(1, Icons.meeting_room_outlined, Icons.meeting_room, "Rooms"),
-                    _buildNavItem(2, Icons.restaurant_outlined, Icons.restaurant, "Dining", badgeCount: state.cartCount),
-                    _buildNavItem(3, Icons.business_outlined, Icons.business, "Meetings"),
-                    _buildNavItem(4, Icons.person_outline, Icons.person, "Account"),
-                  ],
-                ),
-              ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceAround,
+              children: [
+                _buildNavItem(0, Icons.home_outlined, Icons.home_rounded, "Home"),
+                _buildNavItem(1, Icons.king_bed_outlined, Icons.king_bed_rounded, "Suites"),
+                _buildNavItem(2, Icons.restaurant_outlined, Icons.restaurant_rounded, "Dining", badgeCount: state.cartCount),
+                _buildNavItem(3, Icons.business_center_outlined, Icons.business_center_rounded, "Events"),
+                _buildNavItem(4, Icons.person_outline_rounded, Icons.person_rounded, "Account"),
+              ],
             ),
           ),
         ),
@@ -353,16 +277,11 @@ class _MainNavigationState extends State<MainNavigation> {
 
   Widget _buildNavItem(int index, IconData outlineIcon, IconData filledIcon, String label, {int badgeCount = 0}) {
     final isSelected = _currentIndex == index;
-    final activeColor = HotelTheme.primaryGold;
-    final inactiveColor = HotelTheme.textSecondary;
+    final activeColor = LuxuryTheme.primaryGold;
+    final inactiveColor = LuxuryTheme.textMuted;
 
-    return InteractiveCard(
-      scaleFactor: 0.9,
-      onTap: () {
-        setState(() {
-          _currentIndex = index;
-        });
-      },
+    return GestureDetector(
+      onTap: () => setTab(index),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 300),
         curve: Curves.easeOutCubic,
@@ -371,14 +290,11 @@ class _MainNavigationState extends State<MainNavigation> {
           horizontal: isSelected ? 16.0 : 10.0,
         ),
         decoration: BoxDecoration(
-          color: isSelected
-              ? HotelTheme.primaryGold.withOpacity(.15)
-              : Colors.transparent,
+          color: isSelected ? LuxuryTheme.primaryGold.withOpacity(0.15) : Colors.transparent,
           borderRadius: BorderRadius.circular(30),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
-          mainAxisAlignment: MainAxisAlignment.center,
           children: [
             Stack(
               clipBehavior: Clip.none,
@@ -386,7 +302,7 @@ class _MainNavigationState extends State<MainNavigation> {
                 Icon(
                   isSelected ? filledIcon : outlineIcon,
                   color: isSelected ? activeColor : inactiveColor,
-                  size: 24,
+                  size: 22,
                 ),
                 if (badgeCount > 0)
                   Positioned(
@@ -395,7 +311,7 @@ class _MainNavigationState extends State<MainNavigation> {
                     child: Container(
                       padding: const EdgeInsets.all(3),
                       decoration: const BoxDecoration(
-                        color: Color(0xFFD94F4F),
+                        color: LuxuryTheme.accentEmerald,
                         shape: BoxShape.circle,
                       ),
                       constraints: const BoxConstraints(
@@ -416,17 +332,13 @@ class _MainNavigationState extends State<MainNavigation> {
               ],
             ),
             if (isSelected) ...[
-              const SizedBox(width: 8),
-              AnimatedSize(
-                duration: const Duration(milliseconds: 300),
-                curve: Curves.easeOutCubic,
-                child: Text(
-                  label,
-                  style: TextStyle(
-                    color: activeColor,
-                    fontSize: 12,
-                    fontWeight: FontWeight.bold,
-                  ),
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style: TextStyle(
+                  color: activeColor,
+                  fontSize: 12,
+                  fontWeight: FontWeight.bold,
                 ),
               ),
             ],

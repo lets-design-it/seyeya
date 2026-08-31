@@ -10,39 +10,7 @@ import '../main_navigation.dart';
 import '../profile/profile_screen.dart';
 import '../bookings/bookings_history_screen.dart';
 
-// ============================================================================
-// LUXURY DESIGN TOKENS
-// ============================================================================
-class LuxuryTheme {
-  static const Color background = Color(0xFF0F172A); // Deep Obsidian
-  static const Color surface = Color(0xFF1E293B);    // Elevated Slate
-  static const Color surfaceLight = Color(0xFF334155);
-  static const Color primaryGold = Color(0xFFD4AF37); // Luxury Warm Gold
-  static const Color accentEmerald = Color(0xFF10B981);
-  static const Color textPrimary = Color(0xFFF8FAFC);
-  static const Color textMuted = Color(0xFF94A3B8);
-  static const Color borderLight = Color(0x1AFFFFFF);
 
-  static const TextStyle titleLarge = TextStyle(
-    color: textPrimary,
-    fontSize: 22,
-    fontWeight: FontWeight.w700,
-    letterSpacing: -0.5,
-  );
-
-  static const TextStyle titleMedium = TextStyle(
-    color: textPrimary,
-    fontSize: 16,
-    fontWeight: FontWeight.w600,
-    letterSpacing: -0.3,
-  );
-
-  static const TextStyle bodySmall = TextStyle(
-    color: textMuted,
-    fontSize: 12,
-    fontWeight: FontWeight.w400,
-  );
-}
 
 // ============================================================================
 // 1. CONFERENCE LIST SCREEN
@@ -429,6 +397,7 @@ class _ConferenceListScreenState extends State<ConferenceListScreen> {
                 children: [
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Expanded(
                         child: Text(
@@ -442,13 +411,27 @@ class _ConferenceListScreenState extends State<ConferenceListScreen> {
                           overflow: TextOverflow.ellipsis,
                         ),
                       ),
-                      Text(
-                        state.formatPrice(room.hourlyRate),
-                        style: const TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.bold,
-                          color: LuxuryTheme.primaryGold,
-                        ),
+                      const SizedBox(width: 8),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Text(
+                            "${state.formatPrice(room.hourlyRate)}/hr",
+                            style: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.bold,
+                              color: LuxuryTheme.primaryGold,
+                            ),
+                          ),
+                          Text(
+                            "Half: ${state.formatPrice(room.halfDayRate ?? (room.hourlyRate * 4))} • Full: ${state.formatPrice(room.fullDayRate ?? (room.hourlyRate * 8))}",
+                            style: const TextStyle(
+                              fontSize: 9,
+                              color: LuxuryTheme.textMuted,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                   ),
@@ -539,6 +522,7 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
   DateTime _selectedDate = DateTime.now().add(const Duration(days: 2));
   TimeOfDay _startTime = const TimeOfDay(hour: 9, minute: 0);
   int _durationHours = 4;
+  int _selectedRateType = 0; // 0: Hourly Rate, 1: Half-Day, 2: Full-Day
   final List<String> _selectedAmenities = [];
 
   final Set<int> _selectedResourceIds = {};
@@ -600,10 +584,59 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
     }
   }
 
+  Widget _buildRatePackageOption(int idx, String title, String priceStr, bool isSelected, VoidCallback onTap) {
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 150),
+        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 6),
+        decoration: BoxDecoration(
+          color: isSelected ? LuxuryTheme.primaryGold.withOpacity(0.15) : LuxuryTheme.surface,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: isSelected ? LuxuryTheme.primaryGold : LuxuryTheme.borderLight,
+            width: isSelected ? 1.5 : 1,
+          ),
+        ),
+        child: Column(
+          children: [
+            Text(
+              title,
+              style: TextStyle(
+                color: isSelected ? LuxuryTheme.primaryGold : Colors.white,
+                fontWeight: FontWeight.bold,
+                fontSize: 11,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              priceStr,
+              style: TextStyle(
+                color: isSelected ? LuxuryTheme.primaryGold : LuxuryTheme.textMuted,
+                fontWeight: FontWeight.w600,
+                fontSize: 11,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = AppStateProvider.of(context);
-    final roomCharge = widget.room.hourlyRate * _durationHours;
+    
+    double roomCharge = widget.room.hourlyRate * _durationHours;
+    String rateLabel = "Hall rent (${state.formatPrice(widget.room.hourlyRate)} × $_durationHours hrs)";
+
+    if (_selectedRateType == 1) {
+      roomCharge = widget.room.halfDayRate ?? (widget.room.hourlyRate * 4);
+      rateLabel = "Half-Day Package (4 hrs)";
+    } else if (_selectedRateType == 2) {
+      roomCharge = widget.room.fullDayRate ?? (widget.room.hourlyRate * 8);
+      rateLabel = "Full-Day Package (8 hrs)";
+    }
 
     double resourceCharge = 0.0;
     for (var res in state.conferenceResources) {
@@ -623,8 +656,7 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
       }
     }
 
-    final amenityCharge = _selectedAmenities.length * 15.0 * _durationHours;
-    final grandTotal = roomCharge + resourceCharge + mealCharge + amenityCharge;
+    final grandTotal = roomCharge + resourceCharge + mealCharge;
 
     return Scaffold(
       backgroundColor: LuxuryTheme.background,
@@ -684,6 +716,50 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
                       ),
                     ],
                   ),
+                ),
+                const SizedBox(height: 24),
+
+                // Rate Package Options
+                const Text("Select Rate Package", style: LuxuryTheme.titleMedium),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _buildRatePackageOption(
+                        0,
+                        "Hourly Rate",
+                        "${state.formatPrice(widget.room.hourlyRate)}/hr",
+                        _selectedRateType == 0,
+                        () => setState(() => _selectedRateType = 0),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _buildRatePackageOption(
+                        1,
+                        "Half Day (4h)",
+                        state.formatPrice(widget.room.halfDayRate ?? (widget.room.hourlyRate * 4)),
+                        _selectedRateType == 1,
+                        () => setState(() {
+                          _selectedRateType = 1;
+                          _durationHours = 4;
+                        }),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _buildRatePackageOption(
+                        2,
+                        "Full Day (8h)",
+                        state.formatPrice(widget.room.fullDayRate ?? (widget.room.hourlyRate * 8)),
+                        _selectedRateType == 2,
+                        () => setState(() {
+                          _selectedRateType = 2;
+                          _durationHours = 8;
+                        }),
+                      ),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 24),
 
@@ -946,40 +1022,31 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
                   const SizedBox(height: 24),
                 ],
 
-                // Extra Amenities Checklist
-                Text("Extra Amenities (+${state.formatPrice(15.0)}/hr)", style: LuxuryTheme.titleMedium),
+                // Hall Amenities Display
+                const Text("Included Hall Amenities", style: LuxuryTheme.titleMedium),
                 const SizedBox(height: 10),
-                ...widget.room.amenities.map((amenity) {
-                  final hasAmenity = _selectedAmenities.contains(amenity);
-                  return Container(
-                    margin: const EdgeInsets.only(bottom: 8),
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(12),
-                      onTap: () => _toggleAmenity(amenity),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                        decoration: BoxDecoration(
-                          color: hasAmenity ? LuxuryTheme.primaryGold.withOpacity(0.15) : LuxuryTheme.surface,
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: hasAmenity ? LuxuryTheme.primaryGold : LuxuryTheme.borderLight),
-                        ),
-                        child: Row(
-                          children: [
-                            Icon(
-                              hasAmenity ? Icons.check_box : Icons.check_box_outline_blank,
-                              color: hasAmenity ? LuxuryTheme.primaryGold : LuxuryTheme.textMuted,
-                              size: 20,
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Text(amenity, style: const TextStyle(fontSize: 13, color: Colors.white)),
-                            ),
-                          ],
-                        ),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: widget.room.amenities.map((amenity) {
+                    return Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: LuxuryTheme.surface,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: LuxuryTheme.borderLight),
                       ),
-                    ),
-                  );
-                }),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.check_circle_outline_rounded, color: LuxuryTheme.accentEmerald, size: 16),
+                          const SizedBox(width: 6),
+                          Text(amenity, style: const TextStyle(fontSize: 12, color: Colors.white, fontWeight: FontWeight.w500)),
+                        ],
+                      ),
+                    );
+                  }).toList(),
+                ),
                 const SizedBox(height: 24),
 
                 // Invoice Summary
@@ -994,7 +1061,7 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
                   ),
                   child: Column(
                     children: [
-                      _buildSummaryRow("Hall rent (${state.formatPrice(widget.room.hourlyRate)} x $_durationHours hrs)", state.formatPrice(roomCharge)),
+                      _buildSummaryRow(rateLabel, state.formatPrice(roomCharge)),
                       if (resourceCharge > 0) ...[
                         const SizedBox(height: 8),
                         _buildSummaryRow("AV Resources (${_selectedResourceIds.length} items)", state.formatPrice(resourceCharge)),
@@ -1002,10 +1069,6 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
                       if (mealCharge > 0) ...[
                         const SizedBox(height: 8),
                         _buildSummaryRow("Catering ($_mealParticipants participants)", state.formatPrice(mealCharge)),
-                      ],
-                      if (_selectedAmenities.isNotEmpty) ...[
-                        const SizedBox(height: 8),
-                        _buildSummaryRow("Amenities (${_selectedAmenities.length} items)", state.formatPrice(amenityCharge)),
                       ],
                       const Divider(color: Colors.white10, height: 24),
                       Row(

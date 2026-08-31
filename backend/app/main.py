@@ -2,7 +2,7 @@
 SEYEYA Courts Integrated Booking & Reservation System
 Main FastAPI application
 """
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
 from app.core.config import settings
@@ -28,7 +28,11 @@ async def lifespan(app: FastAPI):
     # Startup
     os.makedirs(settings.UPLOAD_DIR, exist_ok=True)
     async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+        tables_exist = await conn.run_sync(
+            lambda sync_conn: sync_conn.dialect.has_table(sync_conn, "users")
+        )
+        if not tables_exist:
+            await conn.run_sync(Base.metadata.create_all)
     
     # Seed default conference halls, resources & meal packages if empty
     from sqlalchemy.orm import sessionmaker
@@ -44,9 +48,9 @@ async def lifespan(app: FastAPI):
             h1 = ConferenceHall(
                 hall_name="Royal Opal Grand Ballroom",
                 capacity=350,
-                hourly_rate=Decimal("250.00"),
-                half_day_rate=Decimal("900.00"),
-                full_day_rate=Decimal("1500.00"),
+                hourly_rate=Decimal("250000.00"),
+                half_day_rate=Decimal("900000.00"),
+                full_day_rate=Decimal("1500000.00"),
                 description="A colossal, majestic hall perfect for keynote conferences, award banquets, and major symposiums.",
                 amenities="Concert PA & Sound, Dual Laser Projectors, Configurable Stage, Dimmable LED RGB Lighting, Dedicated Wi-Fi",
                 is_active=True
@@ -54,9 +58,9 @@ async def lifespan(app: FastAPI):
             h2 = ConferenceHall(
                 hall_name="The Obsidian Executive Boardroom",
                 capacity=20,
-                hourly_rate=Decimal("75.00"),
-                half_day_rate=Decimal("250.00"),
-                full_day_rate=Decimal("450.00"),
+                hourly_rate=Decimal("75000.00"),
+                half_day_rate=Decimal("250000.00"),
+                full_day_rate=Decimal("450000.00"),
                 description="Designed for high-profile executive decisions. Features ergonomic seating, oak conference table, and 4K display panels.",
                 amenities="Ultra HD Display, Video Conferencing System, Smart Whiteboard, Privacy Glass, Catering Service",
                 is_active=True
@@ -64,46 +68,56 @@ async def lifespan(app: FastAPI):
             h3 = ConferenceHall(
                 hall_name="Sapphire Seminar Studio",
                 capacity=60,
-                hourly_rate=Decimal("110.00"),
-                half_day_rate=Decimal("400.00"),
-                full_day_rate=Decimal("700.00"),
+                hourly_rate=Decimal("110000.00"),
+                half_day_rate=Decimal("400000.00"),
+                full_day_rate=Decimal("700000.00"),
                 description="A flexible seminar room ideal for mid-sized interactive workshops, academic training, and collaborative focus groups.",
                 amenities="4K Short-throw Projector, Wireless Mics, Moveable Acoustic Dividers, Self-service Coffee Station",
                 is_active=True
             )
             session.add_all([h1, h2, h3])
             await session.commit()
+        else:
+            hall_stmt = await session.execute(select(ConferenceHall))
+            for h in hall_stmt.scalars().all():
+                if h.hourly_rate and h.hourly_rate < Decimal("1000"):
+                    h.hourly_rate = h.hourly_rate * Decimal("1000")
+                if h.half_day_rate and h.half_day_rate < Decimal("1000"):
+                    h.half_day_rate = h.half_day_rate * Decimal("1000")
+                if h.full_day_rate and h.full_day_rate < Decimal("1000"):
+                    h.full_day_rate = h.full_day_rate * Decimal("1000")
+            await session.commit()
 
         res_stmt = await session.execute(select(ConferenceResource))
         existing_res = res_stmt.scalars().all()
         if not existing_res:
             session.add_all([
-                ConferenceResource(resource_name="Concert Sound & PA System", daily_rate=Decimal("50.00"), quantity=5, is_available=True),
-                ConferenceResource(resource_name="Dual 4K Laser Projector", daily_rate=Decimal("40.00"), quantity=4, is_available=True),
-                ConferenceResource(resource_name="Smart Interactive Whiteboard", daily_rate=Decimal("30.00"), quantity=6, is_available=True),
-                ConferenceResource(resource_name="Podium & Presentation Stage", daily_rate=Decimal("25.00"), quantity=3, is_available=True),
-                ConferenceResource(resource_name="Dedicated High-Speed Router", daily_rate=Decimal("20.00"), quantity=8, is_available=True),
+                ConferenceResource(resource_name="Concert Sound & PA System", daily_rate=Decimal("185000.00"), quantity=5, is_available=True),
+                ConferenceResource(resource_name="Dual 4K Laser Projector", daily_rate=Decimal("150000.00"), quantity=4, is_available=True),
+                ConferenceResource(resource_name="Smart Interactive Whiteboard", daily_rate=Decimal("110000.00"), quantity=6, is_available=True),
+                ConferenceResource(resource_name="Podium & Presentation Stage", daily_rate=Decimal("90000.00"), quantity=3, is_available=True),
+                ConferenceResource(resource_name="Dedicated High-Speed Router", daily_rate=Decimal("75000.00"), quantity=8, is_available=True),
             ])
             await session.commit()
         else:
             for r in existing_res:
-                if r.daily_rate > Decimal("1000"):
-                    r.daily_rate = (r.daily_rate / Decimal("3700")).quantize(Decimal("0.01"))
+                if r.daily_rate < Decimal("1000"):
+                    r.daily_rate = r.daily_rate * Decimal("1000")
             await session.commit()
 
         meal_stmt = await session.execute(select(ConferenceMealPackage))
         existing_meals = meal_stmt.scalars().all()
         if not existing_meals:
             session.add_all([
-                ConferenceMealPackage(package_name="Gourmet Coffee & Tea Break", price_per_person=Decimal("12.00"), description="Freshly brewed Ugandan coffee, teas, pastries, and fruit slices.", min_participants=10, is_active=True),
-                ConferenceMealPackage(package_name="Executive Buffet Lunch", price_per_person=Decimal("25.00"), description="Sumptuous 3-course international & local buffet with fresh juice bar.", min_participants=15, is_active=True),
-                ConferenceMealPackage(package_name="Royal Gala Banquet Dinner", price_per_person=Decimal("40.00"), description="5-course plated luxury dinner with champagne toast.", min_participants=20, is_active=True),
+                ConferenceMealPackage(package_name="Gourmet Coffee & Tea Break", price_per_person=Decimal("45000.00"), description="Freshly brewed Ugandan coffee, teas, pastries, and fruit slices.", min_participants=10, is_active=True),
+                ConferenceMealPackage(package_name="Executive Buffet Lunch", price_per_person=Decimal("95000.00"), description="Sumptuous 3-course international & local buffet with fresh juice bar.", min_participants=15, is_active=True),
+                ConferenceMealPackage(package_name="Royal Gala Banquet Dinner", price_per_person=Decimal("150000.00"), description="5-course plated luxury dinner with champagne toast.", min_participants=20, is_active=True),
             ])
             await session.commit()
         else:
             for m in existing_meals:
-                if m.price_per_person > Decimal("1000"):
-                    m.price_per_person = (m.price_per_person / Decimal("3700")).quantize(Decimal("0.01"))
+                if m.price_per_person < Decimal("1000"):
+                    m.price_per_person = m.price_per_person * Decimal("1000")
             await session.commit()
             
         # Seed Room Categories & Units with Child Data
@@ -112,9 +126,9 @@ async def lifespan(app: FastAPI):
         )
         cat_count = await session.execute(select(func.count(RoomCategory.room_category_id)))
         if cat_count.scalar_one() == 0:
-            c1 = RoomCategory(category_name="Seyeya Deluxe Safari Cottage", description="A luxurious private cottage overlooking the Nile...", base_rate_usd=Decimal("100"), is_active=True)
-            c2 = RoomCategory(category_name="Executive Twin Room", description="Perfect for business travelers or friends traveling together...", base_rate_usd=Decimal("75"), is_active=True)
-            c3 = RoomCategory(category_name="Seyeya Royal Honeymoon Suite", description="The peak of luxury. Provides a completely secluded villa feel...", base_rate_usd=Decimal("150"), is_active=True)
+            c1 = RoomCategory(category_name="Seyeya Deluxe Safari Cottage", description="A luxurious private cottage overlooking the Nile...", base_rate_usd=Decimal("370000.00"), is_active=True)
+            c2 = RoomCategory(category_name="Executive Twin Room", description="Perfect for business travelers or friends traveling together...", base_rate_usd=Decimal("250000.00"), is_active=True)
+            c3 = RoomCategory(category_name="Seyeya Royal Honeymoon Suite", description="The peak of luxury. Provides a completely secluded villa feel...", base_rate_usd=Decimal("550000.00"), is_active=True)
             session.add_all([c1, c2, c3])
             await session.commit()
 
@@ -185,6 +199,12 @@ async def lifespan(app: FastAPI):
                 ])
 
             await session.commit()
+        else:
+            cat_stmt = await session.execute(select(RoomCategory))
+            for c in cat_stmt.scalars().all():
+                if c.base_rate_usd and c.base_rate_usd < Decimal("1000"):
+                    c.base_rate_usd = c.base_rate_usd * Decimal("3700")
+            await session.commit()
         
     yield
     
@@ -208,6 +228,25 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def add_pna_header(request: Request, call_next):
+    if request.method == "OPTIONS":
+        from fastapi import Response
+        origin = request.headers.get("origin", "*")
+        response = Response(status_code=200)
+        response.headers["Access-Control-Allow-Origin"] = origin
+        response.headers["Access-Control-Allow-Credentials"] = "true"
+        response.headers["Access-Control-Allow-Methods"] = "*"
+        response.headers["Access-Control-Allow-Headers"] = "*"
+        response.headers["Access-Control-Allow-Private-Network"] = "true"
+        return response
+
+    response = await call_next(request)
+    response.headers["Access-Control-Allow-Private-Network"] = "true"
+    return response
+
 
 
 # Include routers

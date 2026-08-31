@@ -10,6 +10,7 @@ import '../../widgets/checkout_payment_sheet.dart';
 import '../../widgets/location_picker_sheet.dart';
 import '../../state/app_state.dart';
 import '../../models/food_item.dart';
+import '../../widgets/error_dialog.dart';
 import '../main_navigation.dart';
 import '../profile/profile_screen.dart';
 import '../bookings/bookings_history_screen.dart';
@@ -2617,7 +2618,8 @@ class _FoodCartScreenState extends State<FoodCartScreen> {
       if (!isDeliverable) return 0.0;
       final rawCharge = _backendDeliveryCalculation!['delivery_charge'];
       if (rawCharge != null) {
-        return double.tryParse(rawCharge.toString()) ?? 0.0;
+        final ugxCharge = double.tryParse(rawCharge.toString()) ?? 0.0;
+        return ugxCharge;
       }
     }
     
@@ -2650,8 +2652,7 @@ class _FoodCartScreenState extends State<FoodCartScreen> {
 
   Widget _buildDeliveryTypeChip(String title, IconData icon) {
     final isSelected = _deliveryMethod == title;
-    return Expanded(
-      child: GestureDetector(
+    return GestureDetector(
         onTap: () {
           HapticFeedback.selectionClick();
           setState(() {
@@ -2720,8 +2721,7 @@ class _FoodCartScreenState extends State<FoodCartScreen> {
             ],
           ),
         ),
-      ),
-    );
+      );
   }
 
   @override
@@ -2729,7 +2729,8 @@ class _FoodCartScreenState extends State<FoodCartScreen> {
     final state = AppStateProvider.of(context);
     final subtotal = state.cartTotal;
     final deliveryFee = _calculateDeliveryFee(state);
-    final total = subtotal + deliveryFee;
+    final vatTax = subtotal * 0.18;
+    final total = subtotal + deliveryFee + vatTax;
     final isDeliverable = _deliveryMethod != "For Delivery" ||
         (_deliveryLatitude != null &&
          _deliveryLongitude != null &&
@@ -3089,13 +3090,24 @@ class _FoodCartScreenState extends State<FoodCartScreen> {
                                     "Distance: ${_backendDeliveryCalculation!['distance_km'] ?? '0'} km",
                                     style: const TextStyle(color: DiningTheme.textMuted, fontSize: 11),
                                   ),
-                                  Text(
-                                    "${_backendDeliveryCalculation!['message'] ?? ''}",
-                                    style: const TextStyle(color: DiningTheme.accentEmerald, fontSize: 11),
-                                  ),
+                                  // Text(
+                                  //   "${_backendDeliveryCalculation!['message'] ?? ''}",
+                                  //   style: const TextStyle(color: DiningTheme.accentEmerald, fontSize: 11),
+                                  // ),
                                 ],
                               ),
                             ],
+                            const SizedBox(height: 8),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                const Text("VAT Tax (18%)",
+                                    style: TextStyle(color: Colors.white70, fontSize: 12)),
+                                Text(state.formatPrice(vatTax),
+                                    style: const TextStyle(
+                                        color: Colors.white, fontWeight: FontWeight.bold)),
+                              ],
+                            ),
                             const Divider(color: Colors.white10, height: 20),
                             Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -3156,7 +3168,7 @@ class _FoodCartScreenState extends State<FoodCartScreen> {
                                           showDialog(
                                             context: context,
                                             barrierDismissible: false,
-                                            builder: (context) =>
+                                            builder: (dialogCtx) =>
                                                 const Center(child: CircularProgressIndicator()),
                                           );
 
@@ -3169,30 +3181,37 @@ class _FoodCartScreenState extends State<FoodCartScreen> {
                                             );
 
                                             if (!mounted) return;
-                                            Navigator.pop(context);
+                                            // Pop progress dialog safely
+                                            if (Navigator.of(context, rootNavigator: true).canPop()) {
+                                              Navigator.of(context, rootNavigator: true).pop();
+                                            }
 
-                                            if (Navigator.canPop(context)) {
-                                              Navigator.pop(context);
+                                            // Pop CartViewSheet if present
+                                            if (Navigator.of(context).canPop()) {
+                                              Navigator.of(context).pop();
                                             }
 
                                             final foodSummaryMap = <String, String>{};
+                                            foodSummaryMap["Order Reference"] = order.orderReference;
                                             for (var it in order.items) {
                                               foodSummaryMap[it.foodItem.name] =
                                                   "${it.quantity}x (${state.formatPrice(it.totalPrice)})";
                                             }
-                                            foodSummaryMap["Orderer"] = "$ordererName ($ordererPhone)";
-                                            foodSummaryMap["Delivery Type"] = _deliveryMethod;
-                                            foodSummaryMap["Destination"] = finalDest;
-                                            if (deliveryFee > 0) {
+                                            foodSummaryMap["Subtotal"] = state.formatPrice(order.subtotal);
+                                            if (order.deliveryFee > 0) {
                                               foodSummaryMap["Delivery Charge"] =
-                                                  state.formatPrice(deliveryFee);
+                                                  state.formatPrice(order.deliveryFee);
                                             }
                                             if (_selectedZone != null) {
                                               foodSummaryMap["Delivery Zone"] = _selectedZone!.name;
                                             }
+                                            foodSummaryMap["VAT Tax (18%)"] = state.formatPrice(order.taxAmount);
+                                            foodSummaryMap["Orderer"] = "$ordererName ($ordererPhone)";
+                                            foodSummaryMap["Delivery Type"] = _deliveryMethod;
+                                            foodSummaryMap["Destination"] = finalDest;
                                             foodSummaryMap["Payment"] = paymentMethod.toUpperCase();
-                                            foodSummaryMap["Total Cost"] =
-                                                state.formatPrice(order.totalPrice + deliveryFee);
+                                            foodSummaryMap["Grand Total"] =
+                                                state.formatPrice(order.totalPrice);
 
                                             showDialog(
                                               context: context,
@@ -3206,26 +3225,18 @@ class _FoodCartScreenState extends State<FoodCartScreen> {
                                                   Navigator.of(context).pushAndRemoveUntil(
                                                     MaterialPageRoute(
                                                         builder: (context) =>
-                                                            const MainNavigation(initialTab: 0)),
-                                                    (route) => false,
-                                                  );
-                                                  Navigator.of(context).push(
-                                                    MaterialPageRoute(
-                                                        builder: (context) =>
                                                             const BookingsHistoryScreen()),
+                                                    (route) => false,
                                                   );
                                                 },
                                               ),
                                             );
                                           } catch (e) {
                                             if (!mounted) return;
-                                            Navigator.pop(context);
-                                            ScaffoldMessenger.of(context).showSnackBar(
-                                              SnackBar(
-                                                content: Text("Failed to place order: $e"),
-                                                backgroundColor: Colors.red[800],
-                                              ),
-                                            );
+                                            if (Navigator.of(context, rootNavigator: true).canPop()) {
+                                              Navigator.of(context, rootNavigator: true).pop();
+                                            }
+                                            ErrorDialog.show(context, e.toString().replaceAll("Exception: ", ""), title: "Order Failed");
                                           }
                                         },
                                       );
