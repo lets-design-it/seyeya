@@ -131,7 +131,7 @@ async def get_all_rooms_list(
             selectinload(Room.category).selectinload(RoomCategory.bathroom_features),
             selectinload(Room.category).selectinload(RoomCategory.room_facilities),
             selectinload(Room.category).selectinload(RoomCategory.images),
-            selectinload(Room.category).selectinload(RoomCategory.amenity_assignments).selectinload(RoomAmenity.amenity).selectinload(Amenity.category),
+            selectinload(Room.category).selectinload(RoomCategory.amenity_assignments).selectinload(RoomAmenity.amenity),
             selectinload(Room.category).selectinload(RoomCategory.available_rates),
             selectinload(Room.category).selectinload(RoomCategory.policies).selectinload(RoomPolicy.policy)
         )
@@ -236,7 +236,7 @@ async def create_reservation(
         if adults_count > max_occ:
             raise ValueError(f"Room maximum capacity is {max_occ} adults. You cannot add {adults_count} adults.")
         
-        rate_per_night = getattr(room.category, 'base_rate', getattr(room.category, 'base_rate_usd', 0))
+        rate_per_night = getattr(room.category, 'base_rate', 0)
         total_amount = rate_per_night * num_nights
         
         reservation = await service.create_reservation(
@@ -506,7 +506,7 @@ async def get_all_categories(
             selectinload(RoomCategory.bathroom_features),
             selectinload(RoomCategory.room_facilities),
             selectinload(RoomCategory.images),
-            selectinload(RoomCategory.amenity_assignments).selectinload(RoomAmenity.amenity).selectinload(Amenity.category),
+            selectinload(RoomCategory.amenity_assignments).selectinload(RoomAmenity.amenity),
             selectinload(RoomCategory.available_rates),
             selectinload(RoomCategory.policies).selectinload(RoomPolicy.policy)
         )
@@ -631,7 +631,7 @@ async def create_room_category(
             selectinload(RoomCategory.bathroom_features),
             selectinload(RoomCategory.room_facilities),
             selectinload(RoomCategory.images),
-            selectinload(RoomCategory.amenity_assignments).selectinload(RoomAmenity.amenity).selectinload(Amenity.category),
+            selectinload(RoomCategory.amenity_assignments).selectinload(RoomAmenity.amenity),
             selectinload(RoomCategory.available_rates),
             selectinload(RoomCategory.policies).selectinload(RoomPolicy.policy)
         )
@@ -821,7 +821,7 @@ async def update_room_category(
             selectinload(RoomCategory.bathroom_features),
             selectinload(RoomCategory.room_facilities),
             selectinload(RoomCategory.images),
-            selectinload(RoomCategory.amenity_assignments).selectinload(RoomAmenity.amenity).selectinload(Amenity.category),
+            selectinload(RoomCategory.amenity_assignments).selectinload(RoomAmenity.amenity),
             selectinload(RoomCategory.available_rates),
             selectinload(RoomCategory.policies).selectinload(RoomPolicy.policy)
         )
