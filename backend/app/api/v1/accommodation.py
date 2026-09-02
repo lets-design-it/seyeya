@@ -40,13 +40,14 @@ async def get_room_categories(
     db: AsyncSession = Depends(get_db)
 ):
     """Get all room categories with available inventory count, photo, and room specifications"""
+    print("--> ENTERED GET_ROOM_CATEGORIES")
     from app.models import RoomCategory, Room
     from sqlalchemy.orm import selectinload
     
     try:
         result = await db.execute(
             select(RoomCategory)
-            .options(selectinload(RoomCategory.rooms).selectinload(Room.images))
+            .options(selectinload(RoomCategory.rooms), selectinload(RoomCategory.images))
             .order_by(RoomCategory.category_name)
         )
         categories = result.scalars().all()
@@ -85,16 +86,19 @@ async def get_room_categories(
                 if getattr(first_rm, 'room_size', None):
                     unit = getattr(first_rm, 'room_size_unit', 'm²') or 'm²'
                     rm_size = f"{first_rm.room_size} {unit}"
-                if not img_url:
-                    if getattr(first_rm, 'images', None) and len(first_rm.images) > 0:
-                        img_obj = first_rm.images[0]
-                        img_url = getattr(img_obj, 'image_url', getattr(img_obj, 'photo_url', None))
+
+            if not img_url and getattr(cat, 'images', None) and len(cat.images) > 0:
+                img_obj = cat.images[0]
+                img_url = getattr(img_obj, 'image_url', getattr(img_obj, 'photo_url', None))
+
+            rate_val = cat.base_rate if hasattr(cat, 'base_rate') and cat.base_rate is not None else 250000.0
 
             cat_dict = {
                 "room_category_id": cat.room_category_id,
                 "category_name": cat.category_name,
                 "description": clean_desc,
-                "base_rate_usd": cat.base_rate_usd,
+                "base_rate": rate_val,
+                "base_rate_usd": float(rate_val),
                 "is_active": getattr(cat, 'is_active', True),
                 "available_count": avail_count,
                 "image_url": img_url,
@@ -223,8 +227,14 @@ async def create_reservation(
             adults_count = request.num_adults
             children_count = request.num_children
             
-        if adults_count > room.max_occupancy:
-            raise ValueError(f"Room maximum capacity is {room.max_occupancy} adults. You cannot add {adults_count} adults.")
+        max_occ = getattr(room, 'max_occupancy', None)
+        if max_occ is None and hasattr(room, 'category') and room.category:
+            max_occ = getattr(room.category, 'max_occupancy', None)
+        if max_occ is None:
+            max_occ = 2
+
+        if adults_count > max_occ:
+            raise ValueError(f"Room maximum capacity is {max_occ} adults. You cannot add {adults_count} adults.")
         
         rate_per_night = getattr(room.category, 'base_rate', getattr(room.category, 'base_rate_usd', 0))
         total_amount = rate_per_night * num_nights

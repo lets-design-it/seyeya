@@ -1,4 +1,5 @@
 import 'dart:ui' as ui;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:video_player/video_player.dart';
 
@@ -17,31 +18,39 @@ class VideoBackground extends StatefulWidget {
 }
 
 class _VideoBackgroundState extends State<VideoBackground> {
-  late VideoPlayerController _controller;
+  VideoPlayerController? _controller;
   bool _isInitialized = false;
 
   @override
   void initState() {
     super.initState();
-    // Initialize the video controller with the network URL
-    _controller = VideoPlayerController.networkUrl(Uri.parse(widget.videoUrl))
-      ..initialize().then((_) {
+    // Skip video player on desktop platforms where native video decoders aren't supported
+    final isDesktop = !kIsWeb && 
+        (defaultTargetPlatform == TargetPlatform.windows || 
+         defaultTargetPlatform == TargetPlatform.linux || 
+         defaultTargetPlatform == TargetPlatform.macOS);
+
+    if (!isDesktop) {
+      final controller = VideoPlayerController.networkUrl(Uri.parse(widget.videoUrl));
+      _controller = controller;
+      controller.initialize().then((_) {
         if (mounted) {
           setState(() {
             _isInitialized = true;
           });
-          _controller.setVolume(0.0); // Muted for background play
-          _controller.setLooping(true); // Loop indefinitely
-          _controller.play(); // Auto-start playback
+          controller.setVolume(0.0); // Muted for background play
+          controller.setLooping(true); // Loop indefinitely
+          controller.play(); // Auto-start playback
         }
       }).catchError((error) {
         debugPrint("Video background initialization failed: $error");
       });
+    }
   }
 
   @override
   void dispose() {
-    _controller.dispose();
+    _controller?.dispose();
     super.dispose();
   }
 
@@ -64,16 +73,16 @@ class _VideoBackgroundState extends State<VideoBackground> {
         
         // 2. Video Player Layer (fades in smoothly upon initialization)
         AnimatedOpacity(
-          opacity: _isInitialized ? 1.0 : 0.0,
+          opacity: (_isInitialized && _controller != null) ? 1.0 : 0.0,
           duration: const Duration(milliseconds: 1000),
-          child: _isInitialized
+          child: (_isInitialized && _controller != null)
               ? FittedBox(
                   fit: BoxFit.cover,
                   clipBehavior: Clip.hardEdge,
                   child: SizedBox(
-                    width: _controller.value.size.width,
-                    height: _controller.value.size.height,
-                    child: VideoPlayer(_controller),
+                    width: _controller!.value.size.width,
+                    height: _controller!.value.size.height,
+                    child: VideoPlayer(_controller!),
                   ),
                 )
               : const SizedBox.shrink(),

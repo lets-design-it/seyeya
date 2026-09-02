@@ -37,6 +37,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
 
   final PageController _pageController = PageController(viewportFraction: 0.88);
   final ScrollController _scrollController = ScrollController();
+  Timer? _autoSlideTimer;
 
   AnimationController? _fadeController;
   Animation<double>? _fadeAnimation;
@@ -53,6 +54,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
       curve: Curves.easeOut,
     );
     _fadeController!.forward();
+    _startAutoSlideTimer();
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final state = AppStateProvider.of(context);
@@ -62,8 +64,23 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
     });
   }
 
+  void _startAutoSlideTimer() {
+    _autoSlideTimer?.cancel();
+    _autoSlideTimer = Timer.periodic(const Duration(seconds: 4), (timer) {
+      if (_pageController.hasClients) {
+        final nextPage = (_activeOfferIndex + 1) % 2;
+        _pageController.animateToPage(
+          nextPage,
+          duration: const Duration(milliseconds: 600),
+          curve: Curves.easeInOutCubic,
+        );
+      }
+    });
+  }
+
   @override
   void dispose() {
+    _autoSlideTimer?.cancel();
     _pageController.dispose();
     _scrollController.dispose();
     _fadeController?.dispose();
@@ -738,11 +755,6 @@ Widget _buildEditorialHero(BuildContext context, AppState state) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Padding(
-          padding: EdgeInsets.symmetric(horizontal: 20),
-          child: Text("Curated Privileges", style: LuxuryTheme.titleMedium),
-        ),
-        const SizedBox(height: 12),
         SizedBox(
           height: 155,
           child: PageView(
@@ -999,7 +1011,7 @@ Widget _buildEditorialHero(BuildContext context, AppState state) {
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Text("Signature Accommodations", style: LuxuryTheme.titleMedium),
+              const Text("Recommended Suites", style: LuxuryTheme.titleMedium),
               GestureDetector(
                 onTap: () => widget.onNavigateToTab(1),
                 child: const Text("View All →", style: TextStyle(color: LuxuryTheme.primaryGold, fontSize: 12, fontWeight: FontWeight.bold)),
@@ -1130,7 +1142,7 @@ Widget _buildEditorialHero(BuildContext context, AppState state) {
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Text("Chef Recommendations", style: LuxuryTheme.titleMedium),
+              const Text("Signature Dishes", style: LuxuryTheme.titleMedium),
               GestureDetector(
                 onTap: () => widget.onNavigateToTab(2),
                 child: const Text("Full Menu →", style: TextStyle(color: LuxuryTheme.primaryGold, fontSize: 12, fontWeight: FontWeight.bold)),
@@ -1139,78 +1151,114 @@ Widget _buildEditorialHero(BuildContext context, AppState state) {
           ),
         ),
         const SizedBox(height: 12),
-        ListView.builder(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          padding: const EdgeInsets.symmetric(horizontal: 20),
-          itemCount: menuItems.length,
-          itemBuilder: (context, index) {
-            final item = menuItems[index];
-            return Container(
-              margin: const EdgeInsets.only(bottom: 10),
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: LuxuryTheme.surface,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: LuxuryTheme.borderLight),
-              ),
-              child: Row(
-                children: [
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(10),
-                    child: Image.network(
-                      item.imageUrl,
-                      width: 64,
-                      height: 64,
-                      fit: BoxFit.cover,
-                      errorBuilder: (context, error, stackTrace) => Container(
-                        width: 64,
-                        height: 64,
-                        color: LuxuryTheme.surface,
-                        alignment: Alignment.center,
-                        child: const Icon(
-                          Icons.restaurant_rounded,
-                          color: LuxuryTheme.primaryGold,
-                          size: 24,
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+        SizedBox(
+          height: 215,
+          child: ListView.builder(
+            scrollDirection: Axis.horizontal,
+            physics: const BouncingScrollPhysics(),
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            itemCount: menuItems.length,
+            itemBuilder: (context, index) {
+              final item = menuItems[index];
+              return Container(
+                width: 170,
+                margin: const EdgeInsets.symmetric(horizontal: 4),
+                decoration: BoxDecoration(
+                  color: LuxuryTheme.surface,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: LuxuryTheme.borderLight),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Stack(
                       children: [
-                        Text(item.name, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13)),
-                        const SizedBox(height: 2),
-                        Text(item.description, style: LuxuryTheme.bodySmall, maxLines: 1, overflow: TextOverflow.ellipsis),
-                        const SizedBox(height: 4),
-                        Text(state.formatPrice(item.price), style: const TextStyle(color: LuxuryTheme.primaryGold, fontWeight: FontWeight.bold, fontSize: 12)),
+                        ClipRRect(
+                          borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
+                          child: Image.network(
+                            item.imageUrl,
+                            height: 115,
+                            width: double.infinity,
+                            fit: BoxFit.cover,
+                            errorBuilder: (context, error, stackTrace) => Container(
+                              height: 115,
+                              width: double.infinity,
+                              color: LuxuryTheme.surfaceLight,
+                              alignment: Alignment.center,
+                              child: const Icon(
+                                Icons.restaurant_rounded,
+                                color: LuxuryTheme.primaryGold,
+                                size: 32,
+                              ),
+                            ),
+                          ),
+                        ),
+                        Positioned(
+                          bottom: 8,
+                          right: 8,
+                          child: GestureDetector(
+                            onTap: () {
+                              HapticFeedback.mediumImpact();
+                              state.addToCart(item);
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text("Added ${item.name} to cart!"),
+                                  backgroundColor: LuxuryTheme.primaryGold,
+                                  duration: const Duration(seconds: 1),
+                                ),
+                              );
+                            },
+                            child: Container(
+                              width: 30,
+                              height: 30,
+                              decoration: const BoxDecoration(
+                                color: LuxuryTheme.primaryGold,
+                                shape: BoxShape.circle,
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Colors.black38,
+                                    blurRadius: 4,
+                                    offset: Offset(0, 2),
+                                  ),
+                                ],
+                              ),
+                              child: const Icon(Icons.add_shopping_cart_rounded, color: Colors.black, size: 15),
+                            ),
+                          ),
+                        ),
                       ],
                     ),
-                  ),
-                  GestureDetector(
-                    onTap: () {
-                      HapticFeedback.mediumImpact();
-                      state.addToCart(item);
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text("Added ${item.name} to cart!"),
-                          backgroundColor: LuxuryTheme.primaryGold,
-                          duration: const Duration(seconds: 1),
-                        ),
-                      );
-                    },
-                    child: Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: const BoxDecoration(color: LuxuryTheme.primaryGold, shape: BoxShape.circle),
-                      child: const Icon(Icons.add_shopping_cart_rounded, color: Colors.black, size: 16),
+                    Padding(
+                      padding: const EdgeInsets.all(10),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            item.name,
+                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            item.description,
+                            style: LuxuryTheme.bodySmall,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            state.formatPrice(item.price),
+                            style: const TextStyle(color: LuxuryTheme.primaryGold, fontSize: 12, fontWeight: FontWeight.bold),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                ],
-              ),
-            );
-          },
+                  ],
+                ),
+              );
+            },
+          ),
         ),
       ],
     );

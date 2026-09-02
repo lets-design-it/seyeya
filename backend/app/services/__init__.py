@@ -589,7 +589,7 @@ class RestaurantOrderService:
         self.order_repo = RestaurantOrderRepository(db)
         self.menu_repo = MenuRepository(db)
     
-    async def create_order(self, customer_id: Optional[int] = None, items_data: Optional[list] = None, delivery_option: str = "Premises", delivery_lat: Optional[Decimal] = None, delivery_lng: Optional[Decimal] = None, delivery_charge: Optional[Decimal] = None, delivery_address: Optional[str] = None, preferred_time: Optional[datetime] = None, special_instr: Optional[str] = None) -> RestaurantOrder:
+    async def create_order(self, customer_id: Optional[int] = None, items_data: Optional[list] = None, delivery_option: str = "Premises", delivery_lat: Optional[Decimal] = None, delivery_lng: Optional[Decimal] = None, delivery_charge: Optional[Decimal] = None, delivery_address: Optional[str] = None, preferred_time: Optional[datetime] = None, special_instr: Optional[str] = None, seating_location: Optional[str] = None) -> RestaurantOrder:
         """Create a new restaurant order"""
         # Generate unique order number
         order_number = f"ORD-{datetime.utcnow().strftime('%Y')}-{str(uuid.uuid4())[:8].upper()}"
@@ -601,6 +601,7 @@ class RestaurantOrderService:
         order.delivery_lng = delivery_lng
         order.preferred_time = preferred_time
         order.special_instr = special_instr
+        order.seating_location = seating_location
         
         # Add items to order
         if items_data:

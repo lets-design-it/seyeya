@@ -24,7 +24,7 @@ class RoomsListScreen extends StatefulWidget {
 }
 
 class _RoomsListScreenState extends State<RoomsListScreen> with SingleTickerProviderStateMixin {
-  double _maxPrice = 1300.0;
+  double _maxPrice = 5000000.0;
   String _searchQuery = "";
   bool _showFilters = false;
   String? _selectedCategory;
@@ -372,9 +372,9 @@ class _RoomsListScreenState extends State<RoomsListScreen> with SingleTickerProv
               overlayColor: LuxuryTheme.primaryGold.withOpacity(0.12),
             ),
             child: Slider(
-              value: _maxPrice,
-              min: 200,
-              max: 2000,
+              value: _maxPrice.clamp(0.0, 5000000.0),
+              min: 0.0,
+              max: 5000000.0,
               onChanged: (val) => setState(() => _maxPrice = val),
             ),
           ),
@@ -2606,6 +2606,9 @@ class _AdditionalGuestControllers {
   final TextEditingController firstNameController = TextEditingController();
   final TextEditingController lastNameController = TextEditingController();
   final TextEditingController phoneController = TextEditingController();
+  final TextEditingController idNumberController = TextEditingController();
+  final TextEditingController nationalityController = TextEditingController(text: "Ugandan");
+  bool isForeign = false;
 
   _AdditionalGuestControllers({required this.guestNumber, required this.isChild});
 
@@ -2613,6 +2616,8 @@ class _AdditionalGuestControllers {
     firstNameController.dispose();
     lastNameController.dispose();
     phoneController.dispose();
+    idNumberController.dispose();
+    nationalityController.dispose();
   }
 }
 
@@ -2626,6 +2631,9 @@ class _RoomBookingScreenState extends State<RoomBookingScreen> {
   bool _agreeTerms = false;
   String _selectedBedPreference = "1 King Bed";
   String _estimatedArrivalTime = "3:00 PM - 5:00 PM";
+
+  // Identification & Residency
+  bool _isForeignGuest = false;
 
   // Special Request Toggles
   bool _reqHighFloor = false;
@@ -2642,6 +2650,11 @@ class _RoomBookingScreenState extends State<RoomBookingScreen> {
   late TextEditingController _lastNameController;
   late TextEditingController _emailController;
   late TextEditingController _phoneController;
+  late TextEditingController _nationalIdController;
+  late TextEditingController _passportController;
+  late TextEditingController _nationalityController;
+  late TextEditingController _countryOfOriginController;
+  late TextEditingController _purposeOfStayController;
   late TextEditingController _specialRequestsController;
   final List<_AdditionalGuestControllers> _additionalGuestControllers = [];
 
@@ -2673,6 +2686,11 @@ class _RoomBookingScreenState extends State<RoomBookingScreen> {
     _lastNameController = TextEditingController();
     _emailController = TextEditingController();
     _phoneController = TextEditingController();
+    _nationalIdController = TextEditingController();
+    _passportController = TextEditingController();
+    _nationalityController = TextEditingController(text: "Ugandan");
+    _countryOfOriginController = TextEditingController();
+    _purposeOfStayController = TextEditingController(text: "Leisure & Vacation");
     _syncAdditionalGuestControllers();
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -2692,6 +2710,11 @@ class _RoomBookingScreenState extends State<RoomBookingScreen> {
     _lastNameController.dispose();
     _emailController.dispose();
     _phoneController.dispose();
+    _nationalIdController.dispose();
+    _passportController.dispose();
+    _nationalityController.dispose();
+    _countryOfOriginController.dispose();
+    _purposeOfStayController.dispose();
     _specialRequestsController.dispose();
     _promoController.dispose();
     for (final c in _additionalGuestControllers) {
@@ -3174,7 +3197,7 @@ class _RoomBookingScreenState extends State<RoomBookingScreen> {
       children: [
         const Text("2. Primary Guest Information", style: LuxuryTheme.titleMedium),
         const SizedBox(height: 4),
-        const Text("Please fill in contact details for booking voucher & check-in authorization", style: LuxuryTheme.bodySmall),
+        const Text("Please fill in official identification & contact details for check-in verification", style: LuxuryTheme.bodySmall),
         const SizedBox(height: 14),
 
         // Primary Guest Form Card
@@ -3186,18 +3209,111 @@ class _RoomBookingScreenState extends State<RoomBookingScreen> {
             border: Border.all(color: LuxuryTheme.borderLight),
           ),
           child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
                 children: [
-                  Expanded(child: _buildLuxuryInput("First Name", _firstNameController, Icons.person_outline_rounded)),
+                  Expanded(child: _buildLuxuryInput("First Name *", _firstNameController, Icons.person_outline_rounded)),
                   const SizedBox(width: 10),
-                  Expanded(child: _buildLuxuryInput("Last Name", _lastNameController, Icons.person_outline_rounded)),
+                  Expanded(child: _buildLuxuryInput("Last Name *", _lastNameController, Icons.person_outline_rounded)),
                 ],
               ),
               const SizedBox(height: 12),
-              _buildLuxuryInput("Email Address", _emailController, Icons.email_outlined, keyboard: TextInputType.emailAddress),
+              _buildLuxuryInput("Email Address *", _emailController, Icons.email_outlined, keyboard: TextInputType.emailAddress),
               const SizedBox(height: 12),
-              _buildLuxuryInput("Phone Number", _phoneController, Icons.phone_outlined, keyboard: TextInputType.phone),
+              _buildLuxuryInput("Phone Number *", _phoneController, Icons.phone_outlined, keyboard: TextInputType.phone),
+              const SizedBox(height: 16),
+
+              const Text("Residency & Identification Status", style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold)),
+              const SizedBox(height: 8),
+
+              // Residency Selector Segmented Button
+              Row(
+                children: [
+                  Expanded(
+                    child: GestureDetector(
+                      onTap: () => setState(() => _isForeignGuest = false),
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 200),
+                        padding: const EdgeInsets.symmetric(vertical: 10),
+                        decoration: BoxDecoration(
+                          color: !_isForeignGuest ? LuxuryTheme.primaryGold.withOpacity(0.18) : LuxuryTheme.background,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: !_isForeignGuest ? LuxuryTheme.primaryGold : LuxuryTheme.borderLight,
+                            width: !_isForeignGuest ? 1.5 : 1,
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(Icons.badge_outlined, color: !_isForeignGuest ? LuxuryTheme.primaryGold : Colors.white60, size: 16),
+                            const SizedBox(width: 6),
+                            Text(
+                              "National Resident",
+                              style: TextStyle(
+                                color: !_isForeignGuest ? LuxuryTheme.primaryGold : Colors.white70,
+                                fontWeight: !_isForeignGuest ? FontWeight.bold : FontWeight.w500,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: GestureDetector(
+                      onTap: () => setState(() => _isForeignGuest = true),
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 200),
+                        padding: const EdgeInsets.symmetric(vertical: 10),
+                        decoration: BoxDecoration(
+                          color: _isForeignGuest ? LuxuryTheme.primaryGold.withOpacity(0.18) : LuxuryTheme.background,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: _isForeignGuest ? LuxuryTheme.primaryGold : LuxuryTheme.borderLight,
+                            width: _isForeignGuest ? 1.5 : 1,
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(Icons.flight_takeoff_rounded, color: _isForeignGuest ? LuxuryTheme.primaryGold : Colors.white60, size: 16),
+                            const SizedBox(width: 6),
+                            Text(
+                              "Foreign Guest",
+                              style: TextStyle(
+                                color: _isForeignGuest ? LuxuryTheme.primaryGold : Colors.white70,
+                                fontWeight: _isForeignGuest ? FontWeight.bold : FontWeight.w500,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+
+              // Dynamic Identification Fields
+              if (!_isForeignGuest) ...[
+                _buildLuxuryInput("National ID Number (NIN) *", _nationalIdController, Icons.credit_card_outlined),
+                const SizedBox(height: 12),
+                _buildLuxuryInput("Nationality / Country of Citizenship", _nationalityController, Icons.flag_outlined),
+              ] else ...[
+                _buildLuxuryInput("Passport Number *", _passportController, Icons.card_travel_outlined),
+                const SizedBox(height: 12),
+                _buildLuxuryInput("Country of Origin / Travelled From *", _countryOfOriginController, Icons.public_outlined),
+                const SizedBox(height: 12),
+                _buildLuxuryInput("Nationality / Citizenship *", _nationalityController, Icons.flag_outlined),
+              ],
+              const SizedBox(height: 16),
+
+              _buildLuxuryInput("Purpose of Stay (e.g. Vacation, Business, Holiday, Conference)", _purposeOfStayController, Icons.work_outline_rounded),
             ],
           ),
         ),
@@ -3209,7 +3325,7 @@ class _RoomBookingScreenState extends State<RoomBookingScreen> {
           const SizedBox(height: 10),
           ..._additionalGuestControllers.map((gController) {
             return Container(
-              margin: const EdgeInsets.only(bottom: 10),
+              margin: const EdgeInsets.only(bottom: 12),
               padding: const EdgeInsets.all(14),
               decoration: BoxDecoration(
                 color: LuxuryTheme.surface,
@@ -3219,16 +3335,60 @@ class _RoomBookingScreenState extends State<RoomBookingScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    "Guest #${gController.guestNumber} (${gController.isChild ? 'Child' : 'Adult'})",
-                    style: const TextStyle(color: LuxuryTheme.primaryGold, fontWeight: FontWeight.bold, fontSize: 12),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        "Guest #${gController.guestNumber} (${gController.isChild ? 'Child' : 'Adult'})",
+                        style: const TextStyle(color: LuxuryTheme.primaryGold, fontWeight: FontWeight.bold, fontSize: 12),
+                      ),
+                      Row(
+                        children: [
+                          GestureDetector(
+                            onTap: () => setState(() => gController.isForeign = !gController.isForeign),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: gController.isForeign ? LuxuryTheme.primaryGold.withOpacity(0.18) : LuxuryTheme.background,
+                                borderRadius: BorderRadius.circular(6),
+                                border: Border.all(color: gController.isForeign ? LuxuryTheme.primaryGold : LuxuryTheme.borderLight),
+                              ),
+                              child: Text(
+                                gController.isForeign ? "Foreign" : "National",
+                                style: TextStyle(
+                                  color: gController.isForeign ? LuxuryTheme.primaryGold : Colors.white70,
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 10),
                   Row(
                     children: [
                       Expanded(child: _buildLuxuryInput("First Name", gController.firstNameController, Icons.person_outline)),
                       const SizedBox(width: 8),
                       Expanded(child: _buildLuxuryInput("Last Name", gController.lastNameController, Icons.person_outline)),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _buildLuxuryInput(
+                          gController.isForeign ? "Passport Number" : "National ID (NIN)",
+                          gController.idNumberController,
+                          gController.isForeign ? Icons.card_travel_outlined : Icons.credit_card_outlined,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: _buildLuxuryInput("Nationality", gController.nationalityController, Icons.flag_outlined),
+                      ),
                     ],
                   ),
                 ],
@@ -3580,17 +3740,43 @@ class _RoomBookingScreenState extends State<RoomBookingScreen> {
     if (_currentStep < 2) {
       setState(() => _currentStep++);
     } else {
+      final List<String> notesParts = [];
+      if (_purposeOfStayController.text.trim().isNotEmpty) {
+        notesParts.add("Purpose of Stay: ${_purposeOfStayController.text.trim()}");
+      }
+      if (_isForeignGuest && _countryOfOriginController.text.trim().isNotEmpty) {
+        notesParts.add("Travelled From: ${_countryOfOriginController.text.trim()}");
+      }
+      if (_specialRequestsController.text.trim().isNotEmpty) {
+        notesParts.add(_specialRequestsController.text.trim());
+      }
+      final compiledSpecialRequests = notesParts.join(" • ");
+
+      final primaryNationality = _nationalityController.text.trim().isNotEmpty
+          ? _nationalityController.text.trim()
+          : (_isForeignGuest ? _countryOfOriginController.text.trim() : "Ugandan");
+
       final compiledGuests = [
-        {
+        <String, dynamic>{
           'guest_name': "${_firstNameController.text.trim()} ${_lastNameController.text.trim()}".trim(),
           'phone_number': _phoneController.text.trim(),
+          'nationality': primaryNationality,
+          if (!_isForeignGuest && _nationalIdController.text.trim().isNotEmpty)
+            'nin': _nationalIdController.text.trim(),
+          if (_isForeignGuest && _passportController.text.trim().isNotEmpty)
+            'passport_number': _passportController.text.trim(),
           'is_primary': true,
           'is_child': false,
         },
         for (var g in _additionalGuestControllers)
-          {
+          <String, dynamic>{
             'guest_name': "${g.firstNameController.text.trim()} ${g.lastNameController.text.trim()}".trim(),
             'phone_number': g.phoneController.text.trim(),
+            'nationality': g.nationalityController.text.trim().isNotEmpty ? g.nationalityController.text.trim() : "Ugandan",
+            if (!g.isForeign && g.idNumberController.text.trim().isNotEmpty)
+              'nin': g.idNumberController.text.trim(),
+            if (g.isForeign && g.idNumberController.text.trim().isNotEmpty)
+              'passport_number': g.idNumberController.text.trim(),
             'is_primary': false,
             'is_child': g.isChild,
           }
@@ -3610,7 +3796,7 @@ class _RoomBookingScreenState extends State<RoomBookingScreen> {
             lastName: _lastNameController.text,
             email: _emailController.text,
             phone: _phoneController.text,
-            specialRequests: _specialRequestsController.text,
+            specialRequests: compiledSpecialRequests,
             totalPrice: totalPrice,
             guestDetails: compiledGuests,
           ),

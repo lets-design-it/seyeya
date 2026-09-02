@@ -3232,10 +3232,12 @@ class _FoodCartScreenState extends State<FoodCartScreen> {
                                               ),
                                             );
                                           } catch (e) {
-                                            if (!mounted) return;
-                                            if (Navigator.of(context, rootNavigator: true).canPop()) {
-                                              Navigator.of(context, rootNavigator: true).pop();
+                                            if (!context.mounted) return;
+                                            final nav = Navigator.maybeOf(context, rootNavigator: true);
+                                            if (nav != null && nav.canPop()) {
+                                              nav.pop();
                                             }
+                                            if (!context.mounted) return;
                                             ErrorDialog.show(context, e.toString().replaceAll("Exception: ", ""), title: "Order Failed");
                                           }
                                         },

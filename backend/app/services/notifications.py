@@ -471,8 +471,14 @@ class NotificationService:
             success = False
             error_msg = None
 
-            # Check SMTP settings
-            if not settings.SMTP_USER or not settings.SMTP_PASSWORD:
+            # Check SMTP settings (and filter placeholder credentials)
+            is_placeholder = (
+                not settings.SMTP_USER 
+                or not settings.SMTP_PASSWORD 
+                or "your-email" in settings.SMTP_USER.lower() 
+                or "your-app-password" in settings.SMTP_PASSWORD.lower()
+            )
+            if is_placeholder:
                 # Fallback simulator print
                 print(f"\n[EMAIL SIMULATION] To: {item.recipient_email}")
                 print(f"Subject: {item.subject}")
@@ -480,7 +486,7 @@ class NotificationService:
                 success = True
             else:
                 try:
-                    # Wrap blocking smtplib calls using asyncio.to_thread
+                    # Wrap blocking smtplib calls using asyncio.to_thread with explicit timeout
                     def smtp_send():
                         msg = MIMEMultipart()
                         msg['From'] = settings.SEND_FROM_EMAIL
@@ -488,7 +494,7 @@ class NotificationService:
                         msg['Subject'] = item.subject
                         msg.attach(MIMEText(item.body, 'html'))
                         
-                        server = smtplib.SMTP(settings.SMTP_SERVER, settings.SMTP_PORT)
+                        server = smtplib.SMTP(settings.SMTP_SERVER, settings.SMTP_PORT, timeout=5.0)
                         server.ehlo()
                         server.starttls()
                         server.ehlo()

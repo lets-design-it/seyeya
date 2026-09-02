@@ -202,8 +202,8 @@ async def lifespan(app: FastAPI):
         else:
             cat_stmt = await session.execute(select(RoomCategory))
             for c in cat_stmt.scalars().all():
-                if c.base_rate_usd and c.base_rate_usd < Decimal("1000"):
-                    c.base_rate_usd = c.base_rate_usd * Decimal("3700")
+                if c.base_rate and c.base_rate < Decimal("1000"):
+                    c.base_rate = c.base_rate * Decimal("3700")
             await session.commit()
         
     yield

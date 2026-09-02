@@ -1,6 +1,8 @@
 """
 Restaurant module routes
 """
+import logging
+import sys
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from typing import List, Optional
@@ -308,7 +310,7 @@ async def create_order(
     """Create a new restaurant order"""
     try:
         service = RestaurantOrderService(db)
-        order = await service.create_order(
+        return await service.create_order(
             customer_id=request.customer_id,
             items_data=[item.model_dump() for item in request.items],
             delivery_option=request.delivery_option,
@@ -317,16 +319,9 @@ async def create_order(
             delivery_charge=request.delivery_charge,
             delivery_address=request.delivery_address,
             preferred_time=request.preferred_time,
-            special_instr=request.special_instr
+            special_instr=request.special_instr,
+            seating_location=request.seating_location
         )
-        
-        # Set additional fields
-        order.seating_location = request.seating_location
-        
-        db.add(order)
-        await db.commit()
-        
-        return await service.get_order(order.order_id)
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

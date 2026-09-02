@@ -894,19 +894,22 @@ class RoomCategoryResponse(BaseModel):
     category_name: str
     description: Optional[str] = None
     base_rate: Decimal
-    room_size: Optional[float] = None
+    base_rate_usd: Optional[Decimal] = None
+    room_size: Optional[Union[float, str]] = None
     room_size_unit: Optional[str] = "m²"
     max_occupancy: Optional[int] = None
-    is_active: bool
-    amenities: List[GroupedRoomAmenity] = []
-    beds: List[BedItem] = []
+    available_count: Optional[int] = 0
+    image_url: Optional[str] = None
+    is_active: bool = True
+    amenities: List[Any] = []
+    beds: List[Any] = []
     views: List[str] = []
     bathroom_features: List[str] = []
     room_facilities: List[str] = []
-    images: List[ImageItem] = []
-    photos: List[Union[RoomCategoryPhotoResponse, ImageItem]] = []
-    available_rates: List[RoomRatePlanResponse] = []
-    policies: List[RoomPolicyResponse] = []
+    images: List[Any] = []
+    photos: List[Any] = []
+    available_rates: List[Any] = []
+    policies: List[Any] = []
 
     @model_validator(mode='before')
     @classmethod
