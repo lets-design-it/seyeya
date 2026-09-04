@@ -83,7 +83,7 @@ async def get_all_rooms_list(
             selectinload(Room.category).selectinload(RoomCategory.bathroom_features),
             selectinload(Room.category).selectinload(RoomCategory.room_facilities),
             selectinload(Room.category).selectinload(RoomCategory.images),
-            selectinload(Room.category).selectinload(RoomCategory.amenity_assignments).selectinload(RoomAmenity.amenity),
+            selectinload(Room.category).selectinload(RoomCategory.amenity_assignments).selectinload(RoomAmenity.amenity).selectinload(Amenity.category),
             selectinload(Room.category).selectinload(RoomCategory.available_rates),
             selectinload(Room.category).selectinload(RoomCategory.policies).selectinload(RoomPolicy.policy)
         )
@@ -440,6 +440,31 @@ async def check_out(
 # =====================================================================
 # ADDITIONAL ENDPOINTS FOR WORKSPACE CRUD & LISTING
 # =====================================================================
+
+@router.get("/categories", response_model=List[RoomCategoryResponse])
+async def get_all_categories(
+    db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(get_current_user)
+):
+    """Retrieve all room categories"""
+    from app.models import RoomCategory, RoomCategoryPhoto, RoomBed, RoomView, RoomBathroomFeature, RoomFacility, RoomImage, RoomAmenity, Amenity, RoomRatePlan, RoomPolicy
+    from sqlalchemy.orm import selectinload
+    result = await db.execute(
+        select(RoomCategory)
+        .options(
+            selectinload(RoomCategory.photos),
+            selectinload(RoomCategory.beds),
+            selectinload(RoomCategory.views),
+            selectinload(RoomCategory.bathroom_features),
+            selectinload(RoomCategory.room_facilities),
+            selectinload(RoomCategory.images),
+            selectinload(RoomCategory.amenity_assignments).selectinload(RoomAmenity.amenity).selectinload(Amenity.category),
+            selectinload(RoomCategory.available_rates),
+            selectinload(RoomCategory.policies).selectinload(RoomPolicy.policy)
+        )
+        .order_by(RoomCategory.room_category_id)
+    )
+    return result.scalars().all()
 
 
 @router.post("/categories", response_model=RoomCategoryResponse)
