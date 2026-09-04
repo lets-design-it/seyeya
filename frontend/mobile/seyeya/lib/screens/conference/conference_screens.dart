@@ -1159,21 +1159,36 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
                                     context: context,
                                     barrierDismissible: false,
                                     builder: (context) {
+                                      final isCompany = paymentDetails['is_company'] == true || paymentMethod == 'invoice';
+                                      final companyName = paymentDetails['company_name']?.toString() ?? '';
+                                      final taxId = paymentDetails['tax_id']?.toString() ?? '';
+
+                                      final Map<String, String> dialogDetails = {
+                                        "Account Type": isCompany ? "COMPANY BOOKING" : "INDIVIDUAL BOOKING",
+                                      };
+                                      if (isCompany && companyName.isNotEmpty) {
+                                        dialogDetails["Company"] = companyName;
+                                        if (taxId.isNotEmpty) dialogDetails["Tax ID / TIN"] = taxId;
+                                      }
+                                      dialogDetails.addAll({
+                                        "Representative": "$ordererName ($ordererPhone)",
+                                        "Hall Name": reservation.conferenceRoom.name,
+                                        "Reserved Date": "${reservation.date.day}/${reservation.date.month}/${reservation.date.year}",
+                                        "Start Time": reservation.startTime.format(context),
+                                        "Duration": "${reservation.durationHours} hours",
+                                        "Seating Layout": reservation.setupLayout,
+                                        "Booking Ref": reservation.bookingReference,
+                                        "Payment Method": paymentMethod == 'invoice' ? "CORPORATE INVOICE (NET 30)" : paymentMethod.toUpperCase(),
+                                        "Total Charges": state.formatPrice(reservation.totalPrice),
+                                      });
+
                                       return BookingSuccessDialog(
-                                        title: "Venue Reserved!",
-                                        subtitle: "Your conference hall is booked and confirmed.",
+                                        title: isCompany ? "Corporate Reservation Confirmed!" : "Venue Reserved!",
+                                        subtitle: paymentMethod == 'invoice'
+                                            ? "Corporate invoice issued to $ordererEmail for 30-day wire settlement."
+                                            : "Your conference hall booking is confirmed.",
                                         bookingType: 'conference',
-                                        details: {
-                                          "Orderer": "$ordererName ($ordererPhone)",
-                                          "Hall Name": reservation.conferenceRoom.name,
-                                          "Reserved Date": "${reservation.date.day}/${reservation.date.month}/${reservation.date.year}",
-                                          "Start Time": reservation.startTime.format(context),
-                                          "Duration": "${reservation.durationHours} hours",
-                                          "Seating Layout": reservation.setupLayout,
-                                          "Booking Ref": reservation.bookingReference,
-                                          "Payment": paymentMethod.toUpperCase(),
-                                          "Total Charges": state.formatPrice(reservation.totalPrice),
-                                        },
+                                        details: dialogDetails,
                                         onViewBookings: () {
                                           Navigator.of(context).pushAndRemoveUntil(
                                             MaterialPageRoute(builder: (context) => const MainNavigation(initialTab: 0)),

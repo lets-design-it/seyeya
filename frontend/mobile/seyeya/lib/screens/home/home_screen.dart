@@ -927,13 +927,26 @@ Widget _buildEditorialHero(BuildContext context, AppState state) {
             children: [
               Expanded(
                 child: _buildGatewayTile(
-                  title: "Conferences",
-                  subtitle: "Executive boardrooms",
-                  icon: Icons.business_center_rounded,
+                  title: "Resort Events",
+                  subtitle: "Concerts & Festivals",
+                  icon: Icons.event_available_rounded,
                   onTap: () => widget.onNavigateToTab(3),
                 ),
               ),
               const SizedBox(width: 10),
+              Expanded(
+                child: _buildGatewayTile(
+                  title: "Conferences",
+                  subtitle: "Halls & Boardrooms",
+                  icon: Icons.business_center_rounded,
+                  onTap: () => widget.onNavigateToTab(4),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
               Expanded(
                 child: _buildGatewayTile(
                   title: "My Itinerary",

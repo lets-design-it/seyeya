@@ -10,6 +10,34 @@ int _safeParseInt(dynamic val, [int fallback = 0]) {
   return int.tryParse(val.toString()) ?? fallback;
 }
 
+String cleanDescription(String? raw) {
+  if (raw == null || raw.trim().isEmpty) return "";
+  String text = raw.trim();
+
+  // 1. Check if description has pipe-separated sections ('|') from CRM/Admin export
+  if (text.contains('|')) {
+    final parts = text.split('|');
+    if (parts.isNotEmpty && parts[0].trim().isNotEmpty) {
+      text = parts[0].trim();
+    }
+  }
+
+  // 2. Remove URLs (http://... or https://... or /uploads/...)
+  text = text.replaceAll(RegExp(r'https?://[^\s,]+', caseSensitive: false), '');
+  text = text.replaceAll(RegExp(r'/uploads/[^\s,]+', caseSensitive: false), '');
+
+  // 3. Remove multiline/appended sections starting with Amenities, Features, Facilities, Image, Photo, Specs, etc.
+  text = text.replaceAll(RegExp(r'(Amenities|Features|Facilities|Images?|Photos?|Image\s*URL|Photo\s*URL|Specs|Specifications|Capacity|Bedding|View|Size|Rates|Policies)\s*:[\s\S]*$', caseSensitive: false), '');
+
+  // 4. Remove inline key-values like "Amenities: ..."
+  text = text.replaceAll(RegExp(r'(Amenities|Features|Facilities|Images?|Photos?|Image\s*URL|Photo\s*URL)\s*:[^,.]*', caseSensitive: false), '');
+
+  // 5. Clean up any trailing punctuation/dashes/colons/commas/spaces
+  text = text.replaceAll(RegExp(r'[\s,:\-–]+$'), '').trim();
+
+  return text;
+}
+
 class RoomCategoryModel {
   final int id;
   final String name;
@@ -21,6 +49,11 @@ class RoomCategoryModel {
   final int maxOccupancy;
   final String roomSize;
   final List<String> amenities;
+  final List<Map<String, dynamic>> availableRates;
+  final List<Map<String, dynamic>> policies;
+  final List<Map<String, dynamic>> rawAmenitiesGrouped;
+  final String bedType;
+  final List<String> galleryImages;
 
   RoomCategoryModel({
     required this.id,
@@ -31,14 +64,34 @@ class RoomCategoryModel {
     this.availableCount = 0,
     required this.imageUrl,
     this.maxOccupancy = 2,
-    this.roomSize = "45 m²",
+    this.roomSize = "",
     this.amenities = const [],
+    this.availableRates = const [],
+    this.policies = const [],
+    this.rawAmenitiesGrouped = const [],
+    this.bedType = "",
+    this.galleryImages = const [],
   });
 
   factory RoomCategoryModel.fromJson(Map<String, dynamic> json) {
     List<String> amList = [];
+    List<Map<String, dynamic>> groupedAms = [];
     if (json['amenities'] != null && json['amenities'] is List) {
-      amList = (json['amenities'] as List).map((e) => e.toString()).toList();
+      for (var item in json['amenities']) {
+        if (item is String) {
+          amList.add(item);
+        } else if (item is Map && item['category_name'] != null) {
+          groupedAms.add(Map<String, dynamic>.from(item));
+          final catName = item['category_name'].toString();
+          if (item['amenities'] != null && item['amenities'] is List) {
+            for (var sub in item['amenities']) {
+              if (sub is Map && sub['name'] != null) {
+                amList.add(sub['name'].toString());
+              }
+            }
+          }
+        }
+      }
     }
     if (amList.isEmpty) {
       amList = ["Free Wi-Fi", "Air Conditioning", "Private Bathroom", "Smart TV"];
@@ -48,17 +101,101 @@ class RoomCategoryModel {
         ? json['image_url'].toString()
         : "https://images.unsplash.com/photo-1618773928121-c32242e63f39?auto=format&fit=crop&w=600&q=80";
 
+    List<Map<String, dynamic>> rates = [];
+    if (json['available_rates'] != null && json['available_rates'] is List) {
+      final seenNames = <String>{};
+      for (var r in json['available_rates']) {
+        if (r is Map) {
+          final m = Map<String, dynamic>.from(r);
+          final name = (m['rate_name'] ?? m['name'] ?? m['rate_id'] ?? '').toString().trim().toLowerCase();
+          if (name.isNotEmpty) {
+            if (!seenNames.contains(name)) {
+              seenNames.add(name);
+              rates.add(m);
+            }
+          } else {
+            rates.add(m);
+          }
+        }
+      }
+    }
+
+    List<Map<String, dynamic>> pols = [];
+    if (json['policies'] != null && json['policies'] is List) {
+      final seenPolicies = <String>{};
+      for (var p in json['policies']) {
+        if (p is Map) {
+          final m = Map<String, dynamic>.from(p);
+          final polObj = m['policy'];
+          final key = (polObj is Map ? polObj['title'] : m['title'] ?? m['value'] ?? m['id'] ?? '').toString().trim().toLowerCase();
+          if (key.isNotEmpty) {
+            if (!seenPolicies.contains(key)) {
+              seenPolicies.add(key);
+              pols.add(m);
+            }
+          } else {
+            pols.add(m);
+          }
+        }
+      }
+    }
+
+    String bedConfig = "";
+    if (json['beds'] != null && json['beds'] is List && (json['beds'] as List).isNotEmpty) {
+      final bedList = json['beds'] as List;
+      final bedStrings = bedList.map((b) {
+        if (b is Map) {
+          final count = b['quantity'] ?? 1;
+          final type = b['bed_type'] ?? b['type'] ?? 'Bed';
+          return "$count $type";
+        }
+        return b.toString();
+      }).toList();
+      bedConfig = bedStrings.join(" + ");
+    }
+
+    List<String> imageList = [];
+    if (json['images'] != null && json['images'] is List) {
+      for (var img in json['images']) {
+        if (img is Map && img['photo_url'] != null) {
+          imageList.add(img['photo_url'].toString());
+        } else if (img is Map && img['image_url'] != null) {
+          imageList.add(img['image_url'].toString());
+        } else if (img is String && img.isNotEmpty) {
+          imageList.add(img);
+        }
+      }
+    }
+    if (json['photos'] != null && json['photos'] is List) {
+      for (var img in json['photos']) {
+        if (img is Map && img['photo_url'] != null) {
+          imageList.add(img['photo_url'].toString());
+        } else if (img is Map && img['image_url'] != null) {
+          imageList.add(img['image_url'].toString());
+        } else if (img is String && img.isNotEmpty) {
+          imageList.add(img);
+        }
+      }
+    }
+
+    final roomSizeStr = json['room_size'] != null ? "${json['room_size']} ${json['room_size_unit'] ?? 'm²'}" : "";
+
     return RoomCategoryModel(
       id: _safeParseInt(json['room_category_id']),
       name: json['category_name']?.toString() ?? 'Deluxe Room',
-      description: json['description']?.toString() ?? "Experience luxurious accommodation designed with ultra-modern elegance and top-tier amenities.",
-      baseRate: _safeParseDouble(json['base_rate_usd'], 250000.0),
+      description: cleanDescription(json['description']?.toString()),
+      baseRate: _safeParseDouble(json['base_rate_usd'] ?? json['base_rate'], 0.0),
       isActive: json['is_active'] ?? true,
       availableCount: _safeParseInt(json['available_count'], 0),
       imageUrl: photo,
       maxOccupancy: _safeParseInt(json['max_occupancy'], 2),
-      roomSize: json['room_size']?.toString() ?? "45 m²",
+      roomSize: roomSizeStr,
       amenities: amList,
+      availableRates: rates,
+      policies: pols,
+      rawAmenitiesGrouped: groupedAms,
+      bedType: bedConfig,
+      galleryImages: imageList,
     );
   }
 }
@@ -79,6 +216,8 @@ class Room {
   final int? categoryId;
   final String categoryName;
 
+  String get cleanDescriptionText => cleanDescription(description);
+
   String get safeCategoryName {
     try {
       final dynamic val = categoryName;
@@ -90,6 +229,9 @@ class Room {
   }
 
   final List<String> galleryImages;
+  final List<Map<String, dynamic>> availableRates;
+  final List<Map<String, dynamic>> policies;
+  final List<Map<String, dynamic>> rawAmenitiesGrouped;
 
   const Room({
     required this.id,
@@ -107,6 +249,9 @@ class Room {
     this.isAvailable = true,
     this.categoryId,
     this.categoryName = "Deluxe",
+    this.availableRates = const [],
+    this.policies = const [],
+    this.rawAmenitiesGrouped = const [],
   });
 
   factory Room.fromJson(Map<String, dynamic> json) {
@@ -130,6 +275,8 @@ class Room {
       price = _safeParseDouble(json['price_per_night'], 250000.0);
     } else if (json['base_rate_usd'] != null) {
       price = _safeParseDouble(json['base_rate_usd'], 250000.0);
+    } else if (json['base_rate'] != null) {
+      price = _safeParseDouble(json['base_rate'], 250000.0);
     }
 
     List<String> imageList = [];
@@ -161,12 +308,26 @@ class Room {
         : "https://images.unsplash.com/photo-1618773928121-c32242e63f39?auto=format&fit=crop&w=600&q=80";
 
     List<String> roomAmenities = [];
+    List<Map<String, dynamic>> groupedAms = [];
     if (json['amenities'] != null && json['amenities'] is String) {
       roomAmenities = (json['amenities'] as String)
           .split(',')
           .map((e) => e.trim())
           .where((e) => e.isNotEmpty)
           .toList();
+    } else if (json['amenities'] != null && json['amenities'] is List) {
+      for (var item in json['amenities']) {
+        if (item is String) {
+          roomAmenities.add(item);
+        } else if (item is Map && item['category_name'] != null && item['amenities'] is List) {
+          groupedAms.add(Map<String, dynamic>.from(item));
+          for (var sub in item['amenities']) {
+            if (sub is Map && sub['name'] != null) {
+              roomAmenities.add(sub['name'].toString());
+            }
+          }
+        }
+      }
     }
     if (json['views'] != null && json['views'] is List) {
       roomAmenities.addAll((json['views'] as List).map((e) => e.toString()));
@@ -198,6 +359,45 @@ class Room {
       bedConfig = bedStrings.join(" + ");
     }
 
+    List<Map<String, dynamic>> rates = [];
+    if (json['available_rates'] != null && json['available_rates'] is List) {
+      final seenNames = <String>{};
+      for (var r in json['available_rates']) {
+        if (r is Map) {
+          final m = Map<String, dynamic>.from(r);
+          final name = (m['rate_name'] ?? m['name'] ?? m['rate_id'] ?? '').toString().trim().toLowerCase();
+          if (name.isNotEmpty) {
+            if (!seenNames.contains(name)) {
+              seenNames.add(name);
+              rates.add(m);
+            }
+          } else {
+            rates.add(m);
+          }
+        }
+      }
+    }
+
+    List<Map<String, dynamic>> pols = [];
+    if (json['policies'] != null && json['policies'] is List) {
+      final seenPolicies = <String>{};
+      for (var p in json['policies']) {
+        if (p is Map) {
+          final m = Map<String, dynamic>.from(p);
+          final polObj = m['policy'];
+          final key = (polObj is Map ? polObj['title'] : m['title'] ?? m['value'] ?? m['id'] ?? '').toString().trim().toLowerCase();
+          if (key.isNotEmpty) {
+            if (!seenPolicies.contains(key)) {
+              seenPolicies.add(key);
+              pols.add(m);
+            }
+          } else {
+            pols.add(m);
+          }
+        }
+      }
+    }
+
     final roomId = (json['id'] ?? json['room_id'] ?? json['room_category_id'] ?? 0).toString();
     final roomName = (json['category_name'] != null && (json['category_name'] as String).isNotEmpty)
         ? json['category_name']
@@ -205,28 +405,31 @@ class Room {
             ? json['category']['category_name']
             : (json['room_name'] != null && (json['room_name'] as String).isNotEmpty)
                 ? json['room_name']
-                : "Deluxe Suite";
+                : "Suite";
 
     final roomSize = json['room_size'] != null
         ? "${json['room_size']} ${json['room_size_unit'] ?? 'm²'}"
-        : "45 m²";
+        : "";
 
     return Room(
       id: roomId,
       name: roomName,
-      description: json['description'] ?? "Experience luxurious accommodation designed with ultra-modern elegance and top-tier amenities.",
-      rating: 4.9,
-      reviewsCount: 96,
+      description: cleanDescription(json['description']?.toString()),
+      rating: _safeParseDouble(json['rating'] ?? json['average_rating'], 0.0),
+      reviewsCount: _safeParseInt(json['reviews_count'], 0),
       pricePerNight: price,
       imageUrl: mainImage,
-      galleryImages: imageList.isNotEmpty ? imageList : [mainImage],
+      galleryImages: imageList.isNotEmpty ? imageList : (mainImage.isNotEmpty ? [mainImage] : []),
       amenities: roomAmenities,
+      rawAmenitiesGrouped: groupedAms,
       capacity: (json['max_occupancy'] as num?)?.toInt() ?? 2,
       size: roomSize,
       bedType: bedConfig,
-      isAvailable: json['room_status'] == 'Available',
+      isAvailable: json['room_status'] == 'Available' || (json['available_count'] != null && (json['available_count'] as num) > 0),
       categoryId: catId,
       categoryName: catName,
+      availableRates: rates,
+      policies: pols,
     );
   }
 

@@ -39,76 +39,28 @@ async def get_available_rooms(
 async def get_room_categories(
     db: AsyncSession = Depends(get_db)
 ):
-    """Get all room categories with available inventory count, photo, and room specifications"""
-    print("--> ENTERED GET_ROOM_CATEGORIES")
-    from app.models import RoomCategory, Room
+    """Get all room categories with full specifications, rates, policies, and amenities"""
+    from app.models import RoomCategory, RoomAmenity, Amenity, RoomPolicy
     from sqlalchemy.orm import selectinload
     
     try:
         result = await db.execute(
             select(RoomCategory)
-            .options(selectinload(RoomCategory.rooms), selectinload(RoomCategory.images))
+            .options(
+                selectinload(RoomCategory.rooms),
+                selectinload(RoomCategory.photos),
+                selectinload(RoomCategory.beds),
+                selectinload(RoomCategory.views),
+                selectinload(RoomCategory.bathroom_features),
+                selectinload(RoomCategory.room_facilities),
+                selectinload(RoomCategory.images),
+                selectinload(RoomCategory.amenity_assignments).selectinload(RoomAmenity.amenity).selectinload(Amenity.category),
+                selectinload(RoomCategory.available_rates),
+                selectinload(RoomCategory.policies).selectinload(RoomPolicy.policy)
+            )
             .order_by(RoomCategory.category_name)
         )
-        categories = result.scalars().all()
-        
-        response_list = []
-        for cat in categories:
-            avail_count = sum(1 for r in cat.rooms if getattr(r, 'room_status', '') == 'Available')
-            img_url = None
-            max_occ = 2
-            rm_size = "45 m²"
-            amenity_list = ["Free Wi-Fi", "Air Conditioning", "Private Bathroom"]
-            clean_desc = cat.description or "Experience luxurious accommodation designed with ultra-modern elegance and top-tier amenities."
-
-            if cat.description and "|" in cat.description:
-                parts = [p.strip() for p in cat.description.split("|")]
-                if len(parts) >= 1 and parts[0]:
-                    clean_desc = parts[0]
-                if len(parts) >= 2 and parts[1]:
-                    try:
-                        digits = [int(s) for s in parts[1].split() if s.isdigit()]
-                        if digits:
-                            max_occ = digits[0]
-                    except Exception:
-                        pass
-                if len(parts) >= 3 and parts[2]:
-                    parsed_am = [a.strip() for a in parts[2].split(",") if a.strip()]
-                    if parsed_am:
-                        amenity_list = parsed_am
-                if len(parts) >= 4 and parts[3] and parts[3].startswith("http"):
-                    img_url = parts[3]
-
-            if cat.rooms:
-                first_rm = cat.rooms[0]
-                if not max_occ or max_occ == 2:
-                    max_occ = getattr(first_rm, 'max_occupancy', None) or 2
-                if getattr(first_rm, 'room_size', None):
-                    unit = getattr(first_rm, 'room_size_unit', 'm²') or 'm²'
-                    rm_size = f"{first_rm.room_size} {unit}"
-
-            if not img_url and getattr(cat, 'images', None) and len(cat.images) > 0:
-                img_obj = cat.images[0]
-                img_url = getattr(img_obj, 'image_url', getattr(img_obj, 'photo_url', None))
-
-            rate_val = cat.base_rate if hasattr(cat, 'base_rate') and cat.base_rate is not None else 250000.0
-
-            cat_dict = {
-                "room_category_id": cat.room_category_id,
-                "category_name": cat.category_name,
-                "description": clean_desc,
-                "base_rate": rate_val,
-                "base_rate_usd": float(rate_val),
-                "is_active": getattr(cat, 'is_active', True),
-                "available_count": avail_count,
-                "image_url": img_url,
-                "max_occupancy": max_occ,
-                "room_size": rm_size,
-                "amenities": amenity_list,
-            }
-            response_list.append(cat_dict)
-
-        return response_list
+        return result.scalars().all()
     except Exception as e:
         import traceback
         traceback.print_exc()
@@ -489,31 +441,6 @@ async def check_out(
 # ADDITIONAL ENDPOINTS FOR WORKSPACE CRUD & LISTING
 # =====================================================================
 
-@router.get("/categories", response_model=List[RoomCategoryResponse])
-async def get_all_categories(
-    db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(get_current_user)
-):
-    """Retrieve all room categories"""
-    from app.models import RoomCategory, RoomCategoryPhoto, RoomBed, RoomView, RoomBathroomFeature, RoomFacility, RoomImage, RoomAmenity, Amenity, RoomRatePlan, RoomPolicy
-    from sqlalchemy.orm import selectinload
-    result = await db.execute(
-        select(RoomCategory)
-        .options(
-            selectinload(RoomCategory.photos),
-            selectinload(RoomCategory.beds),
-            selectinload(RoomCategory.views),
-            selectinload(RoomCategory.bathroom_features),
-            selectinload(RoomCategory.room_facilities),
-            selectinload(RoomCategory.images),
-            selectinload(RoomCategory.amenity_assignments).selectinload(RoomAmenity.amenity),
-            selectinload(RoomCategory.available_rates),
-            selectinload(RoomCategory.policies).selectinload(RoomPolicy.policy)
-        )
-        .order_by(RoomCategory.room_category_id)
-    )
-    return result.scalars().all()
-
 
 @router.post("/categories", response_model=RoomCategoryResponse)
 async def create_room_category(
@@ -643,8 +570,7 @@ async def create_room_category(
 @router.get("/categories/{category_id}", response_model=RoomCategoryResponse)
 async def get_room_category(
     category_id: int,
-    db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(get_current_user)
+    db: AsyncSession = Depends(get_db)
 ):
     """Retrieve a single room category by ID"""
     from app.models import RoomCategory, RoomAmenity, Amenity, RoomPolicy

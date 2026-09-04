@@ -8,6 +8,7 @@ import 'home/home_screen.dart';
 import 'accommodation/accommodation_screens.dart';
 import 'restaurant/restaurant_screens.dart';
 import 'conference/conference_screens.dart';
+import 'events/events_screen.dart';
 import 'profile/profile_screen.dart';
 
 
@@ -25,7 +26,6 @@ class MainNavigation extends StatefulWidget {
 
 class _MainNavigationState extends State<MainNavigation> {
   late int _currentIndex;
-  List<Widget>? _screens;
 
   @override
   void initState() {
@@ -202,16 +202,19 @@ class _MainNavigationState extends State<MainNavigation> {
   Widget build(BuildContext context) {
     final state = AppStateProvider.of(context);
 
-    _screens ??= [
+    final screens = [
       HomeScreen(
         onNavigateToTab: setTab,
         onNotificationsTap: () => _showNotificationsBottomSheet(context),
       ),
       const RoomsListScreen(),
       const RestaurantMenuScreen(),
+      const EventsScreen(),
       const ConferenceListScreen(),
       const ProfileScreen(),
     ];
+
+    final safeIndex = (_currentIndex >= 0 && _currentIndex < screens.length) ? _currentIndex : 0;
 
     return Scaffold(
       backgroundColor: LuxuryTheme.background,
@@ -229,8 +232,8 @@ class _MainNavigationState extends State<MainNavigation> {
           );
         },
         child: KeyedSubtree(
-          key: ValueKey<int>(_currentIndex),
-          child: _screens![_currentIndex],
+          key: ValueKey<int>(safeIndex),
+          child: screens[safeIndex],
         ),
       ),
       bottomNavigationBar: _buildLuxuryFloatingNavBar(state),
@@ -240,13 +243,14 @@ class _MainNavigationState extends State<MainNavigation> {
   // --- FLOATING FROSTED GLASS NAVIGATION DOCK ---
   Widget _buildLuxuryFloatingNavBar(AppState state) {
     return Padding(
-      padding: const EdgeInsets.only(left: 18, right: 18, bottom: 22),
+      padding: const EdgeInsets.only(left: 10, right: 10, bottom: 20),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(36),
         child: BackdropFilter(
           filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
           child: Container(
             height: 70,
+            padding: const EdgeInsets.symmetric(horizontal: 4),
             decoration: BoxDecoration(
               color: LuxuryTheme.surface.withOpacity(0.85),
               borderRadius: BorderRadius.circular(36),
@@ -265,8 +269,9 @@ class _MainNavigationState extends State<MainNavigation> {
                 _buildNavItem(0, Icons.home_outlined, Icons.home_rounded, "Home"),
                 _buildNavItem(1, Icons.king_bed_outlined, Icons.king_bed_rounded, "Suites"),
                 _buildNavItem(2, Icons.restaurant_outlined, Icons.restaurant_rounded, "Dining", badgeCount: state.cartCount),
-                _buildNavItem(3, Icons.business_center_outlined, Icons.business_center_rounded, "Events"),
-                _buildNavItem(4, Icons.person_outline_rounded, Icons.person_rounded, "Account"),
+                _buildNavItem(3, Icons.event_available_outlined, Icons.event_available_rounded, "Events"),
+                _buildNavItem(4, Icons.business_center_outlined, Icons.business_center_rounded, "Halls"),
+                _buildNavItem(5, Icons.person_outline_rounded, Icons.person_rounded, "Account"),
               ],
             ),
           ),
@@ -287,7 +292,7 @@ class _MainNavigationState extends State<MainNavigation> {
         curve: Curves.easeOutCubic,
         padding: EdgeInsets.symmetric(
           vertical: 8.0,
-          horizontal: isSelected ? 16.0 : 10.0,
+          horizontal: isSelected ? 10.0 : 4.0,
         ),
         decoration: BoxDecoration(
           color: isSelected ? LuxuryTheme.primaryGold.withOpacity(0.15) : Colors.transparent,

@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import '../models/room.dart';
 import '../models/food_item.dart';
 import '../models/conference_room.dart';
+import '../models/event.dart';
 import '../theme/hotel_theme.dart';
 
 String _overrideBaseUrl = '';
@@ -645,17 +646,21 @@ class AppState extends ChangeNotifier {
             id: cat.id.toString(),
             name: cat.name,
             description: cat.description,
-            rating: 4.9,
-            reviewsCount: 92,
-            pricePerNight: cat.baseRate > 0 ? cat.baseRate : 250000.0,
+            rating: 0.0,
+            reviewsCount: 0,
+            pricePerNight: cat.baseRate,
             imageUrl: cat.imageUrl,
+            galleryImages: cat.galleryImages,
             amenities: cat.amenities,
+            rawAmenitiesGrouped: cat.rawAmenitiesGrouped,
             capacity: cat.maxOccupancy,
             size: cat.roomSize,
-            bedType: "1 King Bed",
+            bedType: cat.bedType,
             isAvailable: cat.availableCount > 0,
             categoryId: cat.id,
             categoryName: cat.name,
+            availableRates: cat.availableRates,
+            policies: cat.policies,
           )).toList();
         }
       }
@@ -688,6 +693,9 @@ class AppState extends ChangeNotifier {
   List<ConferenceResource> conferenceResources = [];
   List<ConferenceMealPackage> conferenceMealPackages = [];
   bool isLoadingConference = false;
+
+  List<LodgeEvent> lodgeEvents = [];
+  bool isLoadingEvents = false;
 
   List<ConferenceRoom> get conferenceRooms => conferenceHalls;
 
@@ -1090,10 +1098,32 @@ class AppState extends ChangeNotifier {
       if (_isLoggedIn && userProfile.customerId != null) {
         await fetchConferenceReservations();
       }
+
+      await fetchEvents(showLoadingSpinner: false);
     } catch (e) {
       debugPrint("Error fetching conference data from backend: $e");
     } finally {
       isLoadingConference = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> fetchEvents({bool showLoadingSpinner = true}) async {
+    if (showLoadingSpinner) {
+      isLoadingEvents = true;
+      notifyListeners();
+    }
+
+    try {
+      final resp = await _httpGetWithFallback('/api/v1/conference/events');
+      if (resp.statusCode == 200) {
+        final List<dynamic> jsonList = jsonDecode(resp.body);
+        lodgeEvents = jsonList.map((j) => LodgeEvent.fromJson(j)).toList();
+      }
+    } catch (e) {
+      debugPrint("Error fetching events from backend: $e");
+    } finally {
+      isLoadingEvents = false;
       notifyListeners();
     }
   }

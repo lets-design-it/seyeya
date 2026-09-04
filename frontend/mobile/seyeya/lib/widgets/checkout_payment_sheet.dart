@@ -27,6 +27,9 @@ class CheckoutPaymentSheet extends StatefulWidget {
 class _CheckoutPaymentSheetState extends State<CheckoutPaymentSheet> {
   final _formKey = GlobalKey<FormState>();
   
+  // Booking Account Mode: Company/Corporate vs Individual
+  bool _isCompanyBooking = false;
+
   // Orderer Type: true for Myself, false for On behalf of someone else
   bool _isMyself = true;
   
@@ -34,8 +37,14 @@ class _CheckoutPaymentSheetState extends State<CheckoutPaymentSheet> {
   late TextEditingController _nameController;
   late TextEditingController _phoneController;
   late TextEditingController _emailController;
+
+  // Corporate controllers
+  final _companyNameController = TextEditingController();
+  final _companyTaxIdController = TextEditingController();
+  final _companyAddressController = TextEditingController();
+  final _poNumberController = TextEditingController();
   
-  // Payment methods: 'saved_card', 'new_card', 'room_charge', 'cash'
+  // Payment methods: 'invoice', 'saved_card', 'new_card', 'room_charge', 'cash'
   String _paymentMethod = 'room_charge'; 
   
   // Saved card selection
@@ -58,10 +67,13 @@ class _CheckoutPaymentSheetState extends State<CheckoutPaymentSheet> {
     _emailController = TextEditingController();
     
     // Set default payment method based on booking type
-    if (widget.bookingType == 'food') {
+    if (widget.bookingType == 'conference') {
+      _isCompanyBooking = true;
+      _paymentMethod = 'invoice'; // Default for conference hall is Corporate Invoice
+    } else if (widget.bookingType == 'food') {
       _paymentMethod = 'cash'; // Default for dining is Cash on Delivery/Premises
     } else {
-      _paymentMethod = 'room_charge'; // Default for stays/conferences is Room Charge
+      _paymentMethod = 'room_charge'; // Default for stays is Room Charge
     }
   }
 
@@ -75,9 +87,11 @@ class _CheckoutPaymentSheetState extends State<CheckoutPaymentSheet> {
       _emailController.text = state.userProfile.email;
     }
     
-    if (state.paymentCards.isNotEmpty && _selectedSavedCard == null) {
+    if (state.paymentCards.isNotEmpty && _selectedSavedCard == null && _paymentMethod != 'invoice') {
       _selectedSavedCard = state.paymentCards.first;
-      _paymentMethod = 'saved_card';
+      if (widget.bookingType != 'conference') {
+        _paymentMethod = 'saved_card';
+      }
     }
   }
 
@@ -86,6 +100,10 @@ class _CheckoutPaymentSheetState extends State<CheckoutPaymentSheet> {
     _nameController.dispose();
     _phoneController.dispose();
     _emailController.dispose();
+    _companyNameController.dispose();
+    _companyTaxIdController.dispose();
+    _companyAddressController.dispose();
+    _poNumberController.dispose();
     _holderController.dispose();
     _numberController.dispose();
     _expiryController.dispose();
@@ -173,9 +191,135 @@ class _CheckoutPaymentSheetState extends State<CheckoutPaymentSheet> {
                 ),
                 const Divider(color: Colors.white10, height: 32),
 
-                // Section 1: Orderer Details
+                // Section 1: Booking Category & Account Type
                 Text(
-                  "Orderer Details",
+                  "Booking Account Type",
+                  style: TextStyle(
+                    color: HotelTheme.textPrimary,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 14,
+                    letterSpacing: 0.5,
+                  ),
+                ),
+                const SizedBox(height: 12),
+
+                Row(
+                  children: [
+                    Expanded(
+                      child: InkWell(
+                        onTap: () {
+                          setState(() {
+                            _isCompanyBooking = true;
+                            if (_paymentMethod != 'invoice' && _paymentMethod != 'saved_card' && _paymentMethod != 'new_card') {
+                              _paymentMethod = 'invoice';
+                            }
+                          });
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
+                          decoration: BoxDecoration(
+                            color: _isCompanyBooking ? HotelTheme.primaryGold.withOpacity(0.15) : Colors.white.withOpacity(0.02),
+                            border: Border.all(color: _isCompanyBooking ? HotelTheme.primaryGold : Colors.white10),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(Icons.business_rounded, size: 16, color: _isCompanyBooking ? HotelTheme.primaryGold : HotelTheme.textSecondary),
+                              const SizedBox(width: 6),
+                              Text(
+                                "Company Booking",
+                                style: TextStyle(
+                                  color: _isCompanyBooking ? HotelTheme.primaryGold : HotelTheme.textSecondary,
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: InkWell(
+                        onTap: () {
+                          setState(() {
+                            _isCompanyBooking = false;
+                            if (_paymentMethod == 'invoice') {
+                              _paymentMethod = 'room_charge';
+                            }
+                          });
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
+                          decoration: BoxDecoration(
+                            color: !_isCompanyBooking ? HotelTheme.primaryGold.withOpacity(0.15) : Colors.white.withOpacity(0.02),
+                            border: Border.all(color: !_isCompanyBooking ? HotelTheme.primaryGold : Colors.white10),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(Icons.person_rounded, size: 16, color: !_isCompanyBooking ? HotelTheme.primaryGold : HotelTheme.textSecondary),
+                              const SizedBox(width: 6),
+                              Text(
+                                "Individual Booking",
+                                style: TextStyle(
+                                  color: !_isCompanyBooking ? HotelTheme.primaryGold : HotelTheme.textSecondary,
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+
+                // Corporate Details Fields
+                if (_isCompanyBooking) ...[
+                  TextFormField(
+                    controller: _companyNameController,
+                    style: TextStyle(color: HotelTheme.textPrimary, fontSize: 13),
+                    decoration: _buildInputDecoration("Company / Organization Name *"),
+                    validator: (v) => _isCompanyBooking && (v == null || v.trim().isEmpty) ? 'Please enter company name' : null,
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextFormField(
+                          controller: _companyTaxIdController,
+                          style: TextStyle(color: HotelTheme.textPrimary, fontSize: 13),
+                          decoration: _buildInputDecoration("TIN / VAT / Tax ID"),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: TextFormField(
+                          controller: _poNumberController,
+                          style: TextStyle(color: HotelTheme.textPrimary, fontSize: 13),
+                          decoration: _buildInputDecoration("PO / Ref Number"),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: _companyAddressController,
+                    style: TextStyle(color: HotelTheme.textPrimary, fontSize: 13),
+                    decoration: _buildInputDecoration("Company Billing Address"),
+                  ),
+                  const SizedBox(height: 20),
+                ],
+
+                // Orderer Contact Details
+                Text(
+                  _isCompanyBooking ? "Company Representative Contact" : "Orderer Contact Details",
                   style: TextStyle(
                     color: HotelTheme.textPrimary,
                     fontWeight: FontWeight.bold,
@@ -206,11 +350,11 @@ class _CheckoutPaymentSheetState extends State<CheckoutPaymentSheet> {
                           ),
                           child: Center(
                             child: Text(
-                              "For Myself",
+                              _isCompanyBooking ? "Current User Contact" : "For Myself",
                               style: TextStyle(
                                 color: _isMyself ? HotelTheme.primaryGold : HotelTheme.textSecondary,
                                 fontWeight: FontWeight.bold,
-                                fontSize: 13,
+                                fontSize: 12,
                               ),
                             ),
                           ),
@@ -236,11 +380,11 @@ class _CheckoutPaymentSheetState extends State<CheckoutPaymentSheet> {
                           ),
                           child: Center(
                             child: Text(
-                              "On Behalf of Someone",
+                              _isCompanyBooking ? "Custom Representative" : "On Behalf of Someone",
                               style: TextStyle(
                                 color: !_isMyself ? HotelTheme.primaryGold : HotelTheme.textSecondary,
                                 fontWeight: FontWeight.bold,
-                                fontSize: 13,
+                                fontSize: 12,
                               ),
                             ),
                           ),
@@ -314,6 +458,46 @@ class _CheckoutPaymentSheetState extends State<CheckoutPaymentSheet> {
                   ),
                 ),
                 const SizedBox(height: 12),
+
+                // Corporate Invoice Option (Available for Company / Conference bookings)
+                if (_isCompanyBooking || widget.bookingType == 'conference') ...[
+                  RadioListTile<String>(
+                    value: 'invoice',
+                    groupValue: _paymentMethod,
+                    onChanged: (val) => setState(() => _paymentMethod = val!),
+                    activeColor: HotelTheme.primaryGold,
+                    title: Text("Pay with Corporate Invoice (Net 30)", style: TextStyle(color: HotelTheme.textPrimary, fontSize: 13, fontWeight: FontWeight.bold)),
+                    subtitle: Text(
+                      "Issue official corporate invoice for wire transfer or company check settlement.",
+                      style: TextStyle(color: HotelTheme.textPrimary.withOpacity(0.6), fontSize: 11),
+                    ),
+                  ),
+                  if (_paymentMethod == 'invoice') ...[
+                    Padding(
+                      padding: const EdgeInsets.only(left: 24.0, right: 12.0, top: 4.0),
+                      child: Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: HotelTheme.primaryGold.withOpacity(0.12),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: HotelTheme.primaryGold.withOpacity(0.3)),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(Icons.receipt_long_outlined, color: HotelTheme.primaryGold, size: 24),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                "Official corporate invoice will be generated and emailed to your billing contact. Payable within 30 days via EFT/Wire.",
+                                style: TextStyle(color: HotelTheme.textPrimary, fontSize: 12, height: 1.3),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
 
                 // Saved Cards selection if exists
                 if (state.paymentCards.isNotEmpty) ...[
@@ -470,6 +654,14 @@ class _CheckoutPaymentSheetState extends State<CheckoutPaymentSheet> {
                   onTap: () {
                     if (_formKey.currentState!.validate()) {
                       final Map<String, dynamic> pDetails = {};
+                      if (_isCompanyBooking || _paymentMethod == 'invoice') {
+                        pDetails['is_company'] = true;
+                        pDetails['company_name'] = _companyNameController.text.trim();
+                        pDetails['tax_id'] = _companyTaxIdController.text.trim();
+                        pDetails['company_address'] = _companyAddressController.text.trim();
+                        pDetails['po_number'] = _poNumberController.text.trim();
+                        pDetails['invoice_due'] = "Net 30 Days";
+                      }
                       if (_paymentMethod == 'saved_card') {
                         pDetails['card_id'] = _selectedSavedCard?.id;
                         pDetails['card_summary'] = "${_selectedSavedCard?.cardType} (${_selectedSavedCard?.cardNumber})";

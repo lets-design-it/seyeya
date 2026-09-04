@@ -70,39 +70,29 @@ class _RoomsListScreenState extends State<RoomsListScreen> with SingleTickerProv
   Widget build(BuildContext context) {
     final state = AppStateProvider.of(context);
 
-    // Build accommodation categories list for booking
-    final List<Room> categoryRooms = [];
-    if (state.roomCategories.isNotEmpty) {
-      for (var cat in state.roomCategories) {
-        categoryRooms.add(
-          Room(
+    // Build accommodation categories list for booking from backend
+    final List<Room> categoryRooms = state.rooms.isNotEmpty
+        ? state.rooms
+        : state.roomCategories.map((cat) => Room(
             id: cat.id.toString(),
             name: cat.name,
             description: cat.description,
-            rating: 4.9,
-            reviewsCount: 92,
+            rating: 0.0,
+            reviewsCount: 0,
             pricePerNight: cat.baseRate,
             imageUrl: cat.imageUrl,
+            galleryImages: cat.galleryImages,
             amenities: cat.amenities,
+            rawAmenitiesGrouped: cat.rawAmenitiesGrouped,
             capacity: cat.maxOccupancy,
             size: cat.roomSize,
-            bedType: "1 King Bed",
+            bedType: cat.bedType,
             isAvailable: cat.availableCount > 0,
             categoryId: cat.id,
             categoryName: cat.name,
-          ),
-        );
-      }
-    } else {
-      final Map<String, Room> uniqueCategories = {};
-      for (var r in state.rooms) {
-        final cName = r.safeCategoryName;
-        if (!uniqueCategories.containsKey(cName)) {
-          uniqueCategories[cName] = r;
-        }
-      }
-      categoryRooms.addAll(uniqueCategories.values);
-    }
+            availableRates: cat.availableRates,
+            policies: cat.policies,
+          )).toList();
 
     final filteredCategories = categoryRooms.where((cat) {
       final matchesPrice = cat.pricePerNight <= _maxPrice;
@@ -611,7 +601,7 @@ class _RoomsListScreenState extends State<RoomsListScreen> with SingleTickerProv
                                   ),
                                   const SizedBox(height: 4),
                                   Text(
-                                    room.description.isNotEmpty ? room.description : room.categoryName,
+                                    room.cleanDescriptionText.isNotEmpty ? room.cleanDescriptionText : room.categoryName,
                                     style: LuxuryTheme.bodySmall,
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
@@ -983,7 +973,7 @@ class _RoomsListScreenState extends State<RoomsListScreen> with SingleTickerProv
                         ),
                         const SizedBox(height: 3),
                         Text(
-                          room.description.isNotEmpty ? room.description : room.categoryName,
+                          room.cleanDescriptionText.isNotEmpty ? room.cleanDescriptionText : room.categoryName,
                           style: LuxuryTheme.bodySmall.copyWith(fontSize: 11),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -1405,6 +1395,7 @@ class _RoomDetailScreenState extends State<RoomDetailScreen> {
   int _selectedRateIndex = 0;
   int _currentImageIndex = 0;
   bool _isWishlisted = false;
+  bool _isDescriptionExpanded = false;
   int _expandedFaqIndex = -1;
   final PageController _pageController = PageController();
 
@@ -1415,71 +1406,78 @@ class _RoomDetailScreenState extends State<RoomDetailScreen> {
     } else if (widget.room.imageUrl.isNotEmpty) {
       list.add(widget.room.imageUrl);
     }
-    // High-resolution luxury room fallback photos if gallery is small
-    final fallbacks = [
-      "https://images.unsplash.com/photo-1618773928121-c32242e63f39?auto=format&fit=crop&w=1000&q=80",
-      "https://images.unsplash.com/photo-1590490360182-c33d57733427?auto=format&fit=crop&w=1000&q=80",
-      "https://images.unsplash.com/photo-1582719478250-c89cae4dc85b?auto=format&fit=crop&w=1000&q=80",
-      "https://images.unsplash.com/photo-1566665797739-1674de7a421a?auto=format&fit=crop&w=1000&q=80",
-      "https://images.unsplash.com/photo-1600585154340-be6161a56a0c?auto=format&fit=crop&w=1000&q=80",
-    ];
-    for (var f in fallbacks) {
-      if (!list.contains(f) && list.length < 5) {
-        list.add(f);
-      }
-    }
     return list;
   }
 
-  // Dummy fallback specs for missing details according to major booking platforms
   String get _roomViewType {
     final lowerName = widget.room.name.toLowerCase();
     final lowerDesc = widget.room.description.toLowerCase();
-    if (lowerName.contains("ocean") || lowerDesc.contains("ocean")) return "Unobstructed Ocean View";
-    if (lowerName.contains("penthouse") || lowerName.contains("presidential")) return "360° Panoramic City & Mountain View";
-    if (lowerName.contains("garden") || lowerDesc.contains("garden")) return "Lush Tropical Garden View";
-    if (lowerName.contains("pool")) return "Resort Lagoon Pool View";
-    return "Scenic City Skyline View";
+    if (lowerName.contains("river") || lowerDesc.contains("river") || lowerName.contains("nile") || lowerDesc.contains("nile")) return "Nile River View";
+    if (lowerName.contains("garden") || lowerDesc.contains("garden")) return "Garden View";
+    if (lowerName.contains("pool") || lowerDesc.contains("pool")) return "Poolside View";
+    if (lowerName.contains("ocean") || lowerDesc.contains("ocean")) return "Ocean View";
+    return "Resort View";
   }
 
-  String get _floorLevel {
-    final lowerName = widget.room.name.toLowerCase();
-    if (lowerName.contains("penthouse") || lowerName.contains("presidential")) return "Top Floor Penthouse (Fl. 18)";
-    if (lowerName.contains("executive")) return "High Executive Floors (Fl. 12-16)";
-    return "Upper Residence Floors (Fl. 4-10)";
+  IconData _getIconForName(String title, [String? iconKey]) {
+    final lower = (title + " " + (iconKey ?? "")).toLowerCase();
+    if (lower.contains("shower") || lower.contains("bath") || lower.contains("tub") || lower.contains("toilet")) return Icons.bathtub_outlined;
+    if (lower.contains("wifi") || lower.contains("internet") || lower.contains("net")) return Icons.wifi_rounded;
+    if (lower.contains("tv") || lower.contains("screen") || lower.contains("media")) return Icons.tv_rounded;
+    if (lower.contains("ac") || lower.contains("air") || lower.contains("climate") || lower.contains("fan")) return Icons.ac_unit_rounded;
+    if (lower.contains("coffee") || lower.contains("tea") || lower.contains("nespresso") || lower.contains("bar") || lower.contains("drink")) return Icons.coffee_maker_outlined;
+    if (lower.contains("bed") || lower.contains("pillow") || lower.contains("linen")) return Icons.king_bed_outlined;
+    if (lower.contains("safe") || lower.contains("lock") || lower.contains("vault")) return Icons.lock_outline;
+    if (lower.contains("balcony") || lower.contains("terrace") || lower.contains("view") || lower.contains("window")) return Icons.landscape_outlined;
+    if (lower.contains("water") || lower.contains("bottle")) return Icons.water_drop_outlined;
+    if (lower.contains("desk") || lower.contains("work")) return Icons.desk_rounded;
+    return Icons.check_circle_outline_rounded;
   }
-
-  String get _smokingPolicy => "100% Non-Smoking Suite";
 
   Map<String, List<Map<String, dynamic>>> get _categorizedAmenities {
-    return {
-      "Bathroom & Spa": [
-        {"icon": Icons.bathtub_outlined, "title": "Marble Bathroom", "subtitle": "Deep soaking tub & rain shower"},
-        {"icon": Icons.soap_outlined, "title": "Designer Amenities", "subtitle": "Le Labo luxury bath products"},
-        {"icon": Icons.dry_cleaning_outlined, "title": "Bathrobes & Slippers", "subtitle": "Plush 100% Egyptian cotton"},
-        {"icon": Icons.wind_power_outlined, "title": "Ionizing Hairdryer", "subtitle": "Professional salon hairdryer"},
-      ],
-      "Bedroom & Comfort": [
-        {"icon": Icons.king_bed_outlined, "title": "Bed Setup", "subtitle": widget.room.bedType.isNotEmpty ? widget.room.bedType : "1 King Bed"},
-        {"icon": Icons.square_foot_rounded, "title": "Room Size", "subtitle": widget.room.size.isNotEmpty ? widget.room.size : "45 m²"},
-        {"icon": Icons.ac_unit_rounded, "title": "Climate Control", "subtitle": "Individual AC & heating"},
-        {"icon": Icons.bed_outlined, "title": "Pillow Menu", "subtitle": "Goose down & hypoallergenic"},
-        {"icon": Icons.blinds_outlined, "title": "Blackout Blinds", "subtitle": "Motorized acoustic shades"},
-        {"icon": Icons.lock_outline, "title": "Digital In-Room Safe", "subtitle": "Laptop size with power outlet"},
-      ],
-      "Technology & Entertainment": [
-        {"icon": Icons.wifi_rounded, "title": "High-Speed Wi-Fi 6", "subtitle": "Complimentary 500 Mbps speed"},
-        {"icon": Icons.tv_rounded, "title": "55\" 4K Smart TV", "subtitle": "Netflix, Disney+, Apple AirPlay"},
-        {"icon": Icons.speaker_group_outlined, "title": "Surround Sound", "subtitle": "Bluetooth premium speakers"},
-        {"icon": Icons.usb_rounded, "title": "Fast Charging", "subtitle": "Universal USB-C bedside ports"},
-      ],
-      "Dining & Refreshments": [
-        {"icon": Icons.coffee_maker_outlined, "title": "Nespresso Bar", "subtitle": "Gourmet coffee & tea selection"},
-        {"icon": Icons.local_bar_outlined, "title": "Premium Mini Bar", "subtitle": "Stocked beverages & snacks"},
-        {"icon": Icons.water_drop_outlined, "title": "Mineral Water", "subtitle": "Complimentary daily spring water"},
-        {"icon": Icons.room_service_outlined, "title": "24/7 Room Dining", "subtitle": "Gourmet in-suite service"},
-      ],
-    };
+    final Map<String, List<Map<String, dynamic>>> result = {};
+
+    if (widget.room.rawAmenitiesGrouped.isNotEmpty) {
+      for (var group in widget.room.rawAmenitiesGrouped) {
+        final catName = group['category_name']?.toString() ?? "General Amenities";
+        final ams = group['amenities'] is List ? (group['amenities'] as List) : [];
+        final List<Map<String, dynamic>> items = [];
+        for (var am in ams) {
+          if (am is Map) {
+            final title = am['name']?.toString() ?? "Amenity";
+            final desc = am['description']?.toString() ?? "Complimentary amenity feature";
+            final iconStr = am['icon']?.toString();
+            items.add({
+              "icon": _getIconForName(title, iconStr),
+              "title": title,
+              "subtitle": desc,
+            });
+          }
+        }
+        if (items.isNotEmpty) {
+          result[catName] = items;
+        }
+      }
+    }
+
+    if (result.isEmpty && widget.room.amenities.isNotEmpty) {
+      final List<Map<String, dynamic>> items = [];
+      for (var item in widget.room.amenities) {
+        final title = item.replaceAll(RegExp(r'\s*\([^)]*\)'), '').trim();
+        if (title.isNotEmpty) {
+          items.add({
+            "icon": _getIconForName(title),
+            "title": title,
+            "subtitle": "Complimentary feature",
+          });
+        }
+      }
+      if (items.isNotEmpty) {
+        result["Room Amenities & Features"] = items;
+      }
+    }
+
+    return result;
   }
 
   void _openImageLightbox(BuildContext context, int initialIndex) {
@@ -1609,12 +1607,7 @@ class _RoomDetailScreenState extends State<RoomDetailScreen> {
                       const SizedBox(height: 8),
 
                       // Description
-                      Text(
-                        widget.room.description.isNotEmpty
-                            ? widget.room.description
-                            : "Experience world-class luxury accommodation crafted with high-end architectural elegance, premium materials, and unparalleled hospitality service.",
-                        style: LuxuryTheme.bodySmall.copyWith(fontSize: 13, height: 1.4),
-                      ),
+                      _buildDescriptionSection(),
                       const SizedBox(height: 20),
 
                       // 4. EXPANDED KEY SPECIFICATIONS GRID (KEY FACTS)
@@ -1622,8 +1615,8 @@ class _RoomDetailScreenState extends State<RoomDetailScreen> {
                       const SizedBox(height: 20),
 
                       // 5. HOSPITALITY TRUST BADGES (HEALTH & POLICIES)
-                      _buildTrustBadgesRow(),
-                      const SizedBox(height: 24),
+                      //_buildTrustBadgesRow(),
+                      //const SizedBox(height: 24),
 
                       // 6. CATEGORIZED ROOM AMENITIES
                       _buildCategorizedAmenitiesSection(),
@@ -1915,6 +1908,43 @@ class _RoomDetailScreenState extends State<RoomDetailScreen> {
   //   );
   // }
 
+  // --- 3.5 SUITE DESCRIPTION OVERVIEW ---
+  Widget _buildDescriptionSection() {
+    String descText = widget.room.cleanDescriptionText;
+    if (descText.isEmpty) {
+      return const SizedBox.shrink();
+    }
+
+    // Clean up description if technical specs or keys were bundled into paragraph text
+    descText = descText.replaceAll(RegExp(r'(Capacity|Bedding|View|Size):[^\n]*\n?'), '').trim();
+
+    final isLong = descText.length > 180;
+    final displayText = (_isDescriptionExpanded || !isLong) ? descText : "${descText.substring(0, 180)}...";
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // const Text("Suite Overview", style: LuxuryTheme.titleMedium),
+        // const SizedBox(height: 6),
+        Text(
+          displayText,
+          style: LuxuryTheme.bodySmall.copyWith(fontSize: 13, height: 1.5, color: Colors.white70),
+        ),
+        if (isLong)
+          GestureDetector(
+            onTap: () => setState(() => _isDescriptionExpanded = !_isDescriptionExpanded),
+            child: Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                _isDescriptionExpanded ? "Show Less" : "Read Full Description",
+                style: const TextStyle(color: LuxuryTheme.primaryGold, fontSize: 12, fontWeight: FontWeight.bold),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
   // --- 4. EXPANDED KEY SPECIFICATIONS GRID ---
   Widget _buildKeySpecificationsGrid() {
     return Container(
@@ -1928,14 +1958,14 @@ class _RoomDetailScreenState extends State<RoomDetailScreen> {
         children: [
           Row(
             children: [
-              _buildSpecCell(Icons.people_alt_outlined, "Capacity", "${widget.room.capacity} Guests (Max 2 Adults, 1 Child)"),
-              _buildSpecCell(Icons.square_foot_rounded, "Room Area", widget.room.size.isNotEmpty ? widget.room.size : "45 m² / 484 ft²"),
+              _buildSpecCell(Icons.people_alt_outlined, "Capacity", "${widget.room.capacity} Guests"),
+              _buildSpecCell(Icons.square_foot_rounded, "Room Area", widget.room.size.isNotEmpty ? widget.room.size : "Standard"),
             ],
           ),
           const Divider(color: Colors.white10, height: 16),
           Row(
             children: [
-              _buildSpecCell(Icons.king_bed_outlined, "Bedding", widget.room.bedType.isNotEmpty ? widget.room.bedType : "1 King Bed"),
+              _buildSpecCell(Icons.king_bed_outlined, "Bedding", widget.room.bedType.isNotEmpty ? widget.room.bedType : "Standard Bed"),
               _buildSpecCell(Icons.landscape_outlined, "View", _roomViewType),
             ],
           )
@@ -2017,105 +2047,127 @@ class _RoomDetailScreenState extends State<RoomDetailScreen> {
   // --- 6. CATEGORIZED AMENITIES SECTION ---
   Widget _buildCategorizedAmenitiesSection() {
     final categories = _categorizedAmenities;
+    final List<Map<String, dynamic>> allAmenities = [];
+    final seenTitles = <String>{};
+
+    for (var items in categories.values) {
+      for (var item in items) {
+        final title = (item['title'] as String).trim();
+        if (title.isNotEmpty && !seenTitles.contains(title.toLowerCase())) {
+          seenTitles.add(title.toLowerCase());
+          allAmenities.add(item);
+        }
+      }
+    }
+
+    if (allAmenities.isEmpty) {
+      return const SizedBox.shrink();
+    }
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: const [
-            Text("Room Amenities & Features", style: LuxuryTheme.titleMedium),
-            // Text("Included", style: TextStyle(color: LuxuryTheme.primaryGold, fontSize: 12, fontWeight: FontWeight.bold)),
-          ],
-        ),
+        const Text("Room Amenities & Features", style: LuxuryTheme.titleMedium),
         const SizedBox(height: 12),
-        ...categories.entries.map((entry) {
-          return Container(
-            margin: const EdgeInsets.only(bottom: 12),
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: LuxuryTheme.surface,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: LuxuryTheme.borderLight),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  entry.key,
-                  style: const TextStyle(color: LuxuryTheme.primaryGold, fontSize: 13, fontWeight: FontWeight.bold),
-                ),
-                const SizedBox(height: 10),
-                LayoutBuilder(
-                  builder: (context, constraints) {
-                    final itemWidth = (constraints.maxWidth - 12) / 2;
-                    return Wrap(
-                      spacing: 12,
-                      runSpacing: 12,
-                      children: entry.value.map((item) {
-                        return SizedBox(
-                          width: itemWidth,
-                          child: Row(
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: LuxuryTheme.surface,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: LuxuryTheme.borderLight),
+          ),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final itemWidth = (constraints.maxWidth - 12) / 2;
+              return Wrap(
+                spacing: 12,
+                runSpacing: 14,
+                children: allAmenities.map((item) {
+                  final subtitleStr = item['subtitle']?.toString() ?? "";
+                  return SizedBox(
+                    width: itemWidth,
+                    child: Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(7),
+                          decoration: BoxDecoration(
+                            color: LuxuryTheme.primaryGold.withOpacity(0.1),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Icon(item['icon'] as IconData, color: LuxuryTheme.primaryGold, size: 16),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Container(
-                                padding: const EdgeInsets.all(6),
-                                decoration: BoxDecoration(
-                                  color: LuxuryTheme.primaryGold.withOpacity(0.08),
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                                child: Icon(item['icon'] as IconData, color: LuxuryTheme.primaryGold, size: 16),
+                              Text(
+                                item['title'] as String,
+                                style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                               ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      item['title'] as String,
-                                      style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                    Text(
-                                      item['subtitle'] as String,
-                                      style: const TextStyle(color: LuxuryTheme.textMuted, fontSize: 10),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ],
+                              if (subtitleStr.isNotEmpty && subtitleStr != "Complimentary feature")
+                                Text(
+                                  subtitleStr,
+                                  style: const TextStyle(color: LuxuryTheme.textMuted, fontSize: 10),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
                                 ),
-                              ),
                             ],
                           ),
-                        );
-                      }).toList(),
-                    );
-                  },
-                ),
-              ],
-            ),
-          );
-        }).toList(),
+                        ),
+                      ],
+                    ),
+                  );
+                }).toList(),
+              );
+            },
+          ),
+        ),
       ],
     );
   }
 
   // --- 7. RATE OPTIONS SECTION ---
   Widget _buildRateOptionsSection(AppState state, double baseRate) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Text("Select Rate Option", style: LuxuryTheme.titleMedium),
-        const SizedBox(height: 4),
-        const Text("Choose the rate package that best fits your stay schedule.", style: LuxuryTheme.bodySmall),
-        const SizedBox(height: 12),
-        _buildRateOption(0, "Standard Flex Rate", state.formatPrice(baseRate), "Free cancellation up to 24h before stay • Pay at check-in"),
-        const SizedBox(height: 8),
-        _buildRateOption(1, "Gourmet Breakfast Package", state.formatPrice(baseRate * 1.15), "Daily international buffet breakfast & lounge access included"),
-        const SizedBox(height: 8),
-        _buildRateOption(2, "Non-Refundable Advance Saver", state.formatPrice(baseRate * 0.85), "Save 15% on immediate booking • Non-refundable"),
-      ],
-    );
+    final rawRates = widget.room.availableRates;
+    final rates = <Map<String, dynamic>>[];
+    final seenNames = <String>{};
+    for (var r in rawRates) {
+      final name = (r['rate_name'] ?? r['name'] ?? r['rate_id'] ?? '').toString().trim().toLowerCase();
+      if (name.isNotEmpty) {
+        if (!seenNames.contains(name)) {
+          seenNames.add(name);
+          rates.add(r);
+        }
+      } else {
+        rates.add(r);
+      }
+    }
+    if (rates.isNotEmpty) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text("Select Rate Option", style: LuxuryTheme.titleMedium),
+          const SizedBox(height: 4),
+          const Text("Choose the rate package that best fits your stay schedule.", style: LuxuryTheme.bodySmall),
+          const SizedBox(height: 12),
+          ...List.generate(rates.length, (index) {
+            final rate = rates[index];
+            final title = rate['rate_name']?.toString() ?? "Standard Rate";
+            final priceVal = (rate['price'] is num) ? (rate['price'] as num).toDouble() : (double.tryParse(rate['price']?.toString() ?? '') ?? baseRate);
+            final desc = rate['description']?.toString() ?? rate['cancellation_policy']?.toString() ?? "Included amenities & flex options";
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: _buildRateOption(index, title, state.formatPrice(priceVal), desc),
+            );
+          }),
+        ],
+      );
+    }
+
+    return const SizedBox.shrink();
   }
 
   Widget _buildRateOption(int index, String title, String price, String subtitle) {
@@ -2341,15 +2393,48 @@ class _RoomDetailScreenState extends State<RoomDetailScreen> {
     );
   }
 
-  // --- 9. HOTEL POLICIES SECTION ---
   Widget _buildHotelPoliciesSection() {
-    final policies = [
-      {"title": "Check-in & Check-out", "desc": "Check-in from 3:00 PM • Check-out until 12:00 PM (Early check-in upon request)"},
-      {"title": "Cancellation Guarantee", "desc": "Free cancellation up to 24 hours prior to arrival date with 100% full refund."},
-      {"title": "Payment & Pre-Authorization", "desc": "Pay online via Mobile Money/Card or pay upon arrival at property front desk."},
-      {"title": "Children & Extra Bed Rules", "desc": "Children of all ages are welcome. Complimentary baby cribs available upon request."},
-      {"title": "Age Requirement", "desc": "Primary reserving guest must be at least 18 years of age with valid photo ID."},
-    ];
+    List<Map<String, String>> policies = [];
+    if (widget.room.policies.isNotEmpty) {
+      final seenTitles = <String>{};
+      for (var p in widget.room.policies) {
+        final polObj = p['policy'] is Map ? p['policy'] as Map<String, dynamic> : null;
+        
+        final title = (polObj != null && polObj['title'] != null && polObj['title'].toString().isNotEmpty)
+            ? polObj['title'].toString()
+            : (polObj != null && polObj['policy_type'] != null && polObj['policy_type'].toString().isNotEmpty)
+                ? polObj['policy_type'].toString()
+                : (p['title'] != null && p['title'].toString().isNotEmpty)
+                    ? p['title'].toString()
+                    : (p['policy_type'] != null && p['policy_type'].toString().isNotEmpty)
+                        ? p['policy_type'].toString()
+                        : "Resort Policy";
+
+        String desc = (polObj != null && polObj['description'] != null && polObj['description'].toString().isNotEmpty)
+            ? polObj['description'].toString()
+            : (p['description'] != null && p['description'].toString().isNotEmpty)
+                ? p['description'].toString()
+                : (p['value'] != null && p['value'].toString().isNotEmpty && p['value'] != "Standard Policy")
+                    ? p['value'].toString()
+                    : "";
+
+        if (desc.isEmpty && p['value'] != null && p['value'].toString().isNotEmpty) {
+          desc = p['value'].toString();
+        }
+        if (desc.isEmpty) {
+          desc = "Standard resort policy applies to this stay.";
+        }
+
+        if (!seenTitles.contains(title.toLowerCase())) {
+          seenTitles.add(title.toLowerCase());
+          policies.add({"title": title, "desc": desc});
+        }
+      }
+    }
+
+    if (policies.isEmpty) {
+      return const SizedBox.shrink();
+    }
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
