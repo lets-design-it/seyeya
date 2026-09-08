@@ -669,6 +669,101 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  List<Map<String, dynamic>> physicalRooms = [];
+
+  /// Checks whether two date ranges overlap using interval overlap formula:
+  /// (Existing.CheckIn < Requested.CheckOut) AND (Existing.CheckOut > Requested.CheckIn)
+  /// Note: Uses strict inequality to permit same-day turnaround (check-in on checkout date).
+  bool checkDateOverlap(DateTime reqCheckIn, DateTime reqCheckOut, DateTime extCheckIn, DateTime extCheckOut) {
+    final reqStart = DateTime(reqCheckIn.year, reqCheckIn.month, reqCheckIn.day);
+    final reqEnd = DateTime(reqCheckOut.year, reqCheckOut.month, reqCheckOut.day);
+    final extStart = DateTime(extCheckIn.year, extCheckIn.month, extCheckIn.day);
+    final extEnd = DateTime(extCheckOut.year, extCheckOut.month, extCheckOut.day);
+
+    return extStart.isBefore(reqEnd) && extEnd.isAfter(reqStart);
+  }
+
+  /// Evaluates whether a room category has available physical units for a given stay date range.
+  bool isRoomCategoryAvailableForDates(
+    Room room,
+    DateTime checkIn,
+    DateTime checkOut,
+  ) {
+    if (!room.isAvailable) return false;
+
+    final int catId = room.categoryId ?? int.tryParse(room.id) ?? 0;
+
+    // Filter active reservations that collide with requested dates
+    final collidingReservations = roomReservations.where((res) {
+      final statusUpper = res.status.toUpperCase();
+      if (statusUpper == 'CANCELLED' || 
+          statusUpper == 'CHECKED_OUT' || 
+          statusUpper == 'CHECKED OUT') {
+        return false;
+      }
+      final int resCatId = res.room.categoryId ?? int.tryParse(res.room.id) ?? 0;
+      if (catId != 0 && resCatId != 0 && resCatId != catId) {
+        return false;
+      }
+      if (resCatId == 0 && res.room.name.toLowerCase() != room.name.toLowerCase()) {
+        return false;
+      }
+      return checkDateOverlap(checkIn, checkOut, res.checkIn, res.checkOut);
+    }).toList();
+
+    // If physical rooms for this category exist in physicalRooms
+    if (physicalRooms.isNotEmpty && catId != 0) {
+      final categoryPhysicalUnits = physicalRooms.where((unit) {
+        final String? cStr = unit['room_category_id']?.toString();
+        final int uCatId = cStr != null ? (int.tryParse(cStr) ?? 0) : 0;
+        return uCatId == catId;
+      }).toList();
+
+      if (categoryPhysicalUnits.isNotEmpty) {
+        int uncollidedAvailableUnits = 0;
+        for (var unit in categoryPhysicalUnits) {
+          final String unitStatus = (unit['room_status'] ?? 'Available').toString();
+          if (unitStatus != 'Available') {
+            continue;
+          }
+          final bool isActive = unit['is_active'] ?? true;
+          if (!isActive) continue;
+
+          final String? uIdStr = (unit['room_id'] ?? unit['id'])?.toString();
+          final int unitId = uIdStr != null ? (int.tryParse(uIdStr) ?? 0) : 0;
+
+          final bool unitCollided = roomReservations.any((res) {
+            final statusUpper = res.status.toUpperCase();
+            if (statusUpper == 'CANCELLED' || 
+                statusUpper == 'CHECKED_OUT' || 
+                statusUpper == 'CHECKED OUT') {
+              return false;
+            }
+            final int resRoomId = int.tryParse(res.room.id) ?? 0;
+            if (unitId != 0 && resRoomId != 0 && resRoomId != unitId) return false;
+            return checkDateOverlap(checkIn, checkOut, res.checkIn, res.checkOut);
+          });
+
+          if (!unitCollided) {
+            uncollidedAvailableUnits++;
+          }
+        }
+        return uncollidedAvailableUnits > 0;
+      }
+    }
+
+    // Fallback: Check category available count against colliding reservations
+    int totalCategoryCapacityUnits = 1;
+    for (var cat in roomCategories) {
+      if (cat.id == catId || cat.name.toLowerCase() == room.name.toLowerCase()) {
+        totalCategoryCapacityUnits = cat.availableCount > 0 ? cat.availableCount : 1;
+        break;
+      }
+    }
+
+    return collidingReservations.length < totalCategoryCapacityUnits;
+  }
+
   Future<void> fetchRooms({bool showLoadingSpinner = true}) async {
     if (showLoadingSpinner) {
       isLoadingRooms = true;
@@ -677,6 +772,15 @@ class AppState extends ChangeNotifier {
 
     try {
       await fetchRoomCategories();
+      try {
+        final roomsResp = await _httpGetWithFallback('/api/v1/accommodation/rooms/all');
+        if (roomsResp.statusCode == 200) {
+          final List<dynamic> rmList = jsonDecode(roomsResp.body);
+          physicalRooms = rmList.whereType<Map>().map((m) => Map<String, dynamic>.from(m)).toList();
+        }
+      } catch (e) {
+        debugPrint("Error fetching physical rooms: $e");
+      }
     } catch (e) {
       debugPrint("Error in fetchRooms: $e");
     } finally {
@@ -853,17 +957,33 @@ class AppState extends ChangeNotifier {
       final checkOutStr = "${checkOut.year}-${checkOut.month.toString().padLeft(2, '0')}-${checkOut.day.toString().padLeft(2, '0')}";
       final String cleanIdDigits = room.id.replaceAll(RegExp(r'\D'), '');
       final int? parsedDigits = cleanIdDigits.isNotEmpty ? int.tryParse(cleanIdDigits) : null;
-      final roomIdInt = room.categoryId ?? parsedDigits ?? int.tryParse(room.id) ?? 1;
+      final int catId = room.categoryId ?? parsedDigits ?? int.tryParse(room.id) ?? 1;
+
+      int? physicalRoomId;
+      if (physicalRooms.isNotEmpty) {
+        for (var pr in physicalRooms) {
+          final String? cStr = pr['room_category_id']?.toString();
+          final int uCatId = cStr != null ? (int.tryParse(cStr) ?? 0) : 0;
+          final String uStatus = (pr['room_status'] ?? 'Available').toString();
+          if (uCatId == catId && uStatus == 'Available') {
+            final String? rIdStr = (pr['room_id'] ?? pr['id'])?.toString();
+            physicalRoomId = rIdStr != null ? int.tryParse(rIdStr) : null;
+            if (physicalRoomId != null) break;
+          }
+        }
+      }
 
       final body = jsonEncode({
         'customer_id': custId,
-        'room_id': roomIdInt,
+        'room_category_id': catId,
+        if (physicalRoomId != null) 'room_id': physicalRoomId,
         'check_in_date': checkInStr,
         'check_out_date': checkOutStr,
         'num_adults': guests,
         'num_children': numChildren,
         'special_requests': specialRequests,
         'total_amount': calculatedTotal,
+        'reservation_status': 'CONFIRMED',
         if (guestDetails != null && guestDetails.isNotEmpty) 'guests': guestDetails,
       });
 
@@ -881,25 +1001,20 @@ class AppState extends ChangeNotifier {
         roomReservations.insert(0, serverReservation);
         notifyListeners();
         return serverReservation;
+      } else {
+        String detailMessage = "Failed to place reservation (${response.statusCode}).";
+        try {
+          final errJson = jsonDecode(response.body);
+          if (errJson is Map && errJson['detail'] != null) {
+            detailMessage = errJson['detail'].toString();
+          }
+        } catch (_) {}
+        throw Exception(detailMessage);
       }
     } catch (e) {
       debugPrint("Error creating backend reservation: $e");
+      rethrow;
     }
-
-    final reservation = RoomReservation(
-      id: "res_${DateTime.now().millisecondsSinceEpoch}",
-      room: room,
-      checkIn: checkIn,
-      checkOut: checkOut,
-      guests: guests,
-      totalPrice: calculatedTotal,
-      bookingReference: bookingRef,
-      status: "RESERVED",
-    );
-
-    roomReservations.insert(0, reservation);
-    notifyListeners();
-    return reservation;
   }
 
   void notifyListenersSafe() {
@@ -934,6 +1049,7 @@ class AppState extends ChangeNotifier {
         final roomsResp = await _httpGetWithFallback('/api/v1/accommodation/rooms/all');
         if (roomsResp.statusCode == 200) {
           final List<dynamic> rmList = jsonDecode(roomsResp.body);
+          physicalRooms = rmList.whereType<Map>().map((m) => Map<String, dynamic>.from(m)).toList();
           for (var rm in rmList) {
             if (rm is Map) {
               final String? rIdStr = (rm['room_id'] ?? rm['id'])?.toString();

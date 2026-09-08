@@ -3211,6 +3211,52 @@ class _RoomBookingScreenState extends State<RoomBookingScreen> {
             ],
           ),
         ),
+        if (_adults > widget.room.capacity) ...[
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: Colors.redAccent.withOpacity(0.12),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: Colors.redAccent.withOpacity(0.4)),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.warning_amber_rounded, color: Colors.redAccent, size: 20),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    "Room maximum capacity is ${widget.room.capacity} guests. You cannot add $_adults adults.",
+                    style: const TextStyle(color: Colors.redAccent, fontSize: 12, fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+        if (!state.isRoomCategoryAvailableForDates(widget.room, _checkInDate, _checkOutDate)) ...[
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: Colors.redAccent.withOpacity(0.12),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: Colors.redAccent.withOpacity(0.4)),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.error_outline_rounded, color: Colors.redAccent, size: 20),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    "No available rooms remaining for ${widget.room.name} on your chosen check-in & check-out dates (${_formatDateShort(_checkInDate)} to ${_formatDateShort(_checkOutDate)}). Please select another stay date or suite category.",
+                    style: const TextStyle(color: Colors.redAccent, fontSize: 12, fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
         const SizedBox(height: 20),
 
         // Bed & Check-in Preferences Card
@@ -4183,6 +4229,29 @@ class _RoomBookingScreenState extends State<RoomBookingScreen> {
 
   void _handleStepProgression(AppState state, double totalPrice) {
     HapticFeedback.mediumImpact();
+    if (_currentStep == 0) {
+      if (_adults > widget.room.capacity) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text("Room maximum capacity is ${widget.room.capacity} guests. You cannot add $_adults adults."),
+            backgroundColor: Colors.redAccent,
+          ),
+        );
+        return;
+      }
+
+      final bool isAvailable = state.isRoomCategoryAvailableForDates(widget.room, _checkInDate, _checkOutDate);
+      if (!isAvailable) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text("No available rooms remaining for ${widget.room.name} on your chosen check-in & check-out dates (${_formatDateShort(_checkInDate)} to ${_formatDateShort(_checkOutDate)}). Please select another stay date or suite category."),
+            backgroundColor: Colors.redAccent,
+          ),
+        );
+        return;
+      }
+    }
+
     if (_currentStep < 2) {
       setState(() => _currentStep++);
     } else {
@@ -4343,9 +4412,16 @@ class _RoomPaymentScreenState extends State<RoomPaymentScreen> {
   }
 
   void _handlePaymentSubmission(AppState state) async {
-    if (!widget.room.isAvailable) {
+    if (widget.adults > widget.room.capacity) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text("Sorry, there are no available rooms for this category."), backgroundColor: Colors.redAccent),
+        SnackBar(content: Text("Room maximum capacity is ${widget.room.capacity} guests. You cannot add ${widget.adults} adults."), backgroundColor: Colors.redAccent),
+      );
+      return;
+    }
+
+    if (!widget.room.isAvailable || !state.isRoomCategoryAvailableForDates(widget.room, widget.checkInDate, widget.checkOutDate)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text("No available rooms remaining for this category on your chosen check-in & check-out dates. Please select another stay date or suite category."), backgroundColor: Colors.redAccent),
       );
       return;
     }
@@ -4369,39 +4445,53 @@ class _RoomPaymentScreenState extends State<RoomPaymentScreen> {
     setState(() => _isProcessing = true);
     HapticFeedback.mediumImpact();
 
-    final reservation = await state.bookRoom(
-      widget.room,
-      widget.checkInDate,
-      widget.checkOutDate,
-      widget.adults,
-      numChildren: widget.children,
-      specialRequests: widget.specialRequests,
-      guestDetails: widget.guestDetails,
-      totalPrice: widget.totalPrice,
-    );
+    try {
+      final reservation = await state.bookRoom(
+        widget.room,
+        widget.checkInDate,
+        widget.checkOutDate,
+        widget.adults,
+        numChildren: widget.children,
+        specialRequests: widget.specialRequests,
+        guestDetails: widget.guestDetails,
+        totalPrice: widget.totalPrice,
+      );
 
-    if (!mounted) return;
-    setState(() => _isProcessing = false);
+      if (!mounted) return;
+      setState(() => _isProcessing = false);
 
-    final String guestFullName = "${widget.firstName.trim()} ${widget.lastName.trim()}".trim();
+      final String guestFullName = "${widget.firstName.trim()} ${widget.lastName.trim()}".trim();
 
-    Navigator.pushReplacement(
-      context,
-      MaterialPageRoute(
-        builder: (_) => RoomBookingConfirmationScreen(
-          room: widget.room,
-          checkInDate: reservation.checkIn,
-          checkOutDate: reservation.checkOut,
-          adults: widget.adults,
-          children: widget.children,
-          totalPrice: reservation.totalPrice > 0 ? reservation.totalPrice : widget.totalPrice,
-          guestName: guestFullName.isNotEmpty ? guestFullName : "Guest User",
-          paymentMethod: _selectedMethodName,
-          phoneNumber: _selectedMethodIndex == 0 ? _phoneController.text : null,
-          bookingReference: reservation.bookingReference,
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(
+          builder: (_) => RoomBookingConfirmationScreen(
+            room: widget.room,
+            checkInDate: reservation.checkIn,
+            checkOutDate: reservation.checkOut,
+            adults: widget.adults,
+            children: widget.children,
+            totalPrice: reservation.totalPrice > 0 ? reservation.totalPrice : widget.totalPrice,
+            guestName: guestFullName.isNotEmpty ? guestFullName : "Guest User",
+            paymentMethod: _selectedMethodName,
+            phoneNumber: _selectedMethodIndex == 0 ? _phoneController.text : null,
+            bookingReference: reservation.bookingReference,
+          ),
         ),
-      ),
-    );
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isProcessing = false);
+      final String rawMsg = e.toString().replaceAll("Exception: ", "").trim();
+      final String msg = rawMsg.isNotEmpty ? rawMsg : "Failed to place reservation. Please try again.";
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(msg),
+          backgroundColor: Colors.redAccent,
+          duration: const Duration(seconds: 4),
+        ),
+      );
+    }
   }
 
   @override
