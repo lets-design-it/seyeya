@@ -437,8 +437,10 @@ class Room {
 
   static const List<Room> mockRooms = [
     Room(
-      id: "room_1",
+      id: "1",
+      categoryId: 1,
       name: "Deluxe King Room",
+      categoryName: "Deluxe Room",
       description: "Indulge in absolute comfort featuring a spacious king-size bed, private marble bathroom, a smart entertainment center, and floor-to-ceiling windows offering scenic city views.",
       rating: 4.8,
       reviewsCount: 124,
@@ -450,8 +452,10 @@ class Room {
       bedType: "1 King Bed",
     ),
     Room(
-      id: "room_2",
+      id: "2",
+      categoryId: 2,
       name: "Executive Twin Room",
+      categoryName: "Executive Suite",
       description: "Experience premium luxury. This state-of-the-art suite features a separate living area, workspace, high-end espresso machine, premium rain shower, and a private balcony overlooking the coast.",
       rating: 4.9,
       reviewsCount: 86,
@@ -463,8 +467,10 @@ class Room {
       bedType: "1 Super King Bed + 1 Sofa Bed",
     ),
     Room(
-      id: "room_3",
+      id: "3",
+      categoryId: 3,
       name: "Seyeya Royal Honeymoon Suite",
+      categoryName: "Presidential Suite",
       description: "The peak of luxury hospitality. Spanning across a private high floor, this suite offers 360 panoramic views, a private jacuzzi, full butler service, private dining salon, and elite styling throughout.",
       rating: 5.0,
       reviewsCount: 42,
@@ -503,20 +509,44 @@ class RoomReservation {
     this.guestDetails = const [],
   });
 
-  factory RoomReservation.fromJson(Map<String, dynamic> json, List<Room> availableRooms) {
-    final roomIdStr = (json['room_id'] ?? json['roomId'] ?? 0).toString();
+  factory RoomReservation.fromJson(
+    Map<String, dynamic> json, 
+    List<Room> availableRooms, {
+    Room? fallbackRoom,
+  }) {
+    final Map<String, dynamic>? roomJson = json['room'] is Map<String, dynamic> ? json['room'] : null;
+    final Map<String, dynamic>? catJson = roomJson != null && roomJson['category'] is Map<String, dynamic> ? roomJson['category'] : null;
+
+    final int? resCatId = json['room_category_id'] != null 
+        ? _safeParseInt(json['room_category_id']) 
+        : (catJson != null && catJson['room_category_id'] != null 
+            ? _safeParseInt(catJson['room_category_id']) 
+            : (roomJson != null && roomJson['room_category_id'] != null 
+                ? _safeParseInt(roomJson['room_category_id']) 
+                : null));
+
+    final String? rawCatName = catJson?['category_name']?.toString() ?? json['category_name']?.toString();
+    final String catName = rawCatName ?? fallbackRoom?.categoryName ?? fallbackRoom?.name ?? "Deluxe Suite";
+    final String roomNum = roomJson?['room_number']?.toString() ?? "";
+    final String roomIdStr = (json['room_id'] ?? json['roomId'] ?? 0).toString();
+
     Room matchedRoom = availableRooms.firstWhere(
-      (r) => r.id == roomIdStr || r.categoryId.toString() == roomIdStr,
+      (r) => (resCatId != null && r.categoryId == resCatId) || 
+             (resCatId != null && r.id == resCatId.toString()) ||
+             (rawCatName != null && r.name.toLowerCase() == rawCatName.toLowerCase()) ||
+             (rawCatName != null && r.categoryName != null && r.categoryName!.toLowerCase() == rawCatName.toLowerCase()) ||
+             (roomIdStr != "0" && r.id == roomIdStr),
       orElse: () {
-        final Map<String, dynamic>? roomJson = json['room'] is Map<String, dynamic> ? json['room'] : null;
-        final Map<String, dynamic>? catJson = roomJson != null && roomJson['category'] is Map<String, dynamic> ? roomJson['category'] : null;
-        final String roomNum = roomJson?['room_number']?.toString() ?? roomIdStr;
-        final String catName = catJson?['category_name']?.toString() ?? "Deluxe Suite";
+        if (fallbackRoom != null) {
+          return fallbackRoom;
+        }
+
         final String imgUrl = catJson?['image_url']?.toString() ?? "https://images.unsplash.com/photo-1590490360182-c33d57733427?auto=format&fit=crop&w=600&q=80";
+        final String displayName = catName.isNotEmpty ? catName : (roomNum.isNotEmpty ? "Room $roomNum" : "Deluxe Suite");
 
         return Room(
           id: roomIdStr,
-          name: roomNum.startsWith("Room") ? roomNum : "Room $roomNum",
+          name: displayName,
           categoryName: catName,
           description: catJson?['description']?.toString() ?? "Luxury hotel room suite",
           pricePerNight: _safeParseDouble(json['total_amount'], _safeParseDouble(catJson?['base_rate_usd'], 250.0)),

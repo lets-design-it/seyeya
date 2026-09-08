@@ -525,17 +525,7 @@ async def _get_or_create_active_pricing(db: AsyncSession) -> DeliveryPricing:
 @router.get("/delivery-pricing/active", response_model=DeliveryPricingResponse)
 async def get_active_delivery_pricing(db: AsyncSession = Depends(get_db)):
     """Get the active delivery pricing configuration (public/app endpoint)"""
-<<<<<<< HEAD
     return await _get_or_create_active_pricing(db)
-=======
-    from sqlalchemy.future import select
-    from app.models import DeliveryPricing
-    res = await db.execute(select(DeliveryPricing).where(DeliveryPricing.is_active == True).order_by(DeliveryPricing.pricing_id.desc()))
-    pricing = res.scalars().first()
-    if not pricing:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No active delivery pricing found")
-    return pricing
->>>>>>> main
 
 
 @router.post("/delivery-pricing/calculate", response_model=DeliveryCalculationResponse)
@@ -546,19 +536,8 @@ async def calculate_delivery_pricing(request: DeliveryCalculationRequest, db: As
     from app.utils.haversine import get_driving_distance_km
     from decimal import Decimal
     
-<<<<<<< HEAD
     logger = logging.getLogger("uvicorn.error")
     pricing = await _get_or_create_active_pricing(db)
-=======
-    res = await db.execute(select(DeliveryPricing).where(DeliveryPricing.is_active == True).order_by(DeliveryPricing.pricing_id.desc()))
-    pricing = res.scalars().first()
-    
-    if not pricing:
-        return DeliveryCalculationResponse(
-            is_deliverable=False,
-            message="Delivery is currently unavailable (no active pricing)"
-        )
->>>>>>> main
         
     distance_km = await get_driving_distance_km(
         float(pricing.restaurant_lat), float(pricing.restaurant_lng),

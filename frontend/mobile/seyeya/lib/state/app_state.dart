@@ -851,7 +851,9 @@ class AppState extends ChangeNotifier {
       };
       final checkInStr = "${checkIn.year}-${checkIn.month.toString().padLeft(2, '0')}-${checkIn.day.toString().padLeft(2, '0')}";
       final checkOutStr = "${checkOut.year}-${checkOut.month.toString().padLeft(2, '0')}-${checkOut.day.toString().padLeft(2, '0')}";
-      final roomIdInt = int.tryParse(room.id) ?? 1;
+      final String cleanIdDigits = room.id.replaceAll(RegExp(r'\D'), '');
+      final int? parsedDigits = cleanIdDigits.isNotEmpty ? int.tryParse(cleanIdDigits) : null;
+      final roomIdInt = room.categoryId ?? parsedDigits ?? int.tryParse(room.id) ?? 1;
 
       final body = jsonEncode({
         'customer_id': custId,
@@ -875,7 +877,7 @@ class AppState extends ChangeNotifier {
 
       if (response.statusCode == 200 || response.statusCode == 201) {
         final data = jsonDecode(response.body);
-        final serverReservation = RoomReservation.fromJson(data, rooms);
+        final serverReservation = RoomReservation.fromJson(data, rooms, fallbackRoom: room);
         roomReservations.insert(0, serverReservation);
         notifyListeners();
         return serverReservation;
@@ -922,6 +924,32 @@ class AppState extends ChangeNotifier {
     final custId = userProfile.customerId!;
 
     try {
+      if (rooms.isEmpty) {
+        await fetchRooms(showLoadingSpinner: false);
+      }
+
+      // Build physical room_id -> room_category_id mapping
+      final Map<int, int> roomIdToCatIdMap = {};
+      try {
+        final roomsResp = await _httpGetWithFallback('/api/v1/accommodation/rooms/all');
+        if (roomsResp.statusCode == 200) {
+          final List<dynamic> rmList = jsonDecode(roomsResp.body);
+          for (var rm in rmList) {
+            if (rm is Map) {
+              final String? rIdStr = (rm['room_id'] ?? rm['id'])?.toString();
+              final String? cIdStr = rm['room_category_id']?.toString();
+              final int? rId = rIdStr != null ? int.tryParse(rIdStr) : null;
+              final int? cId = cIdStr != null ? int.tryParse(cIdStr) : null;
+              if (rId != null && cId != null) {
+                roomIdToCatIdMap[rId] = cId;
+              }
+            }
+          }
+        }
+      } catch (e) {
+        debugPrint("Error fetching physical rooms mapping: $e");
+      }
+
       final url = Uri.parse('$baseUrl/api/v1/accommodation/reservations?customer_id=$custId');
       final headers = {
         'Content-Type': 'application/json',
@@ -931,7 +959,26 @@ class AppState extends ChangeNotifier {
 
       if (response.statusCode == 200) {
         final List<dynamic> list = jsonDecode(response.body);
-        final fetched = list.map((item) => RoomReservation.fromJson(item, rooms)).toList();
+        final fetched = list.map((item) {
+          if (item is Map<String, dynamic>) {
+            final mapItem = Map<String, dynamic>.from(item);
+            final String? rIdStr = (mapItem['room_id'] ?? mapItem['roomId'])?.toString();
+            final int? rId = rIdStr != null ? int.tryParse(rIdStr) : null;
+            if (rId != null && roomIdToCatIdMap.containsKey(rId)) {
+              mapItem['room_category_id'] = roomIdToCatIdMap[rId];
+            }
+            return RoomReservation.fromJson(mapItem, rooms);
+          } else if (item is Map) {
+            final mapItem = Map<String, dynamic>.from(item);
+            final String? rIdStr = (mapItem['room_id'] ?? mapItem['roomId'])?.toString();
+            final int? rId = rIdStr != null ? int.tryParse(rIdStr) : null;
+            if (rId != null && roomIdToCatIdMap.containsKey(rId)) {
+              mapItem['room_category_id'] = roomIdToCatIdMap[rId];
+            }
+            return RoomReservation.fromJson(mapItem, rooms);
+          }
+          return RoomReservation.fromJson(Map<String, dynamic>.from(item), rooms);
+        }).toList();
         roomReservations.clear();
         roomReservations.addAll(fetched);
         notifyListenersSafe();

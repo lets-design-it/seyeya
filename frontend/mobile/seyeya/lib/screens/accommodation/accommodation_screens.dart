@@ -4389,7 +4389,7 @@ class _RoomPaymentScreenState extends State<RoomPaymentScreen> {
       context,
       MaterialPageRoute(
         builder: (_) => RoomBookingConfirmationScreen(
-          room: reservation.room,
+          room: widget.room,
           checkInDate: reservation.checkIn,
           checkOutDate: reservation.checkOut,
           adults: widget.adults,
