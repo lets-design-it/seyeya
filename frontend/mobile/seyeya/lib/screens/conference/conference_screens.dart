@@ -554,16 +554,6 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
     if (picked != null) setState(() => _startTime = picked);
   }
 
-  void _toggleAmenity(String amenity) {
-    setState(() {
-      if (_selectedAmenities.contains(amenity)) {
-        _selectedAmenities.remove(amenity);
-      } else {
-        _selectedAmenities.add(amenity);
-      }
-    });
-  }
-
   void _toggleResource(int resourceId) {
     setState(() {
       if (_selectedResourceIds.contains(resourceId)) {
@@ -1125,6 +1115,10 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
                                   required String paymentMethod,
                                   required Map<String, dynamic> paymentDetails,
                                 }) async {
+                                  final bool isCompany = paymentDetails['is_company'] == true || paymentMethod == 'invoice';
+                                  final String companyName = paymentDetails['company_name']?.toString().trim() ?? '';
+                                  final String taxId = paymentDetails['tax_id']?.toString().trim() ?? '';
+
                                   final List<Map<String, dynamic>> resPayload = _selectedResourceIds.map((id) => {
                                     'resource_id': id,
                                     'quantity': 1,
@@ -1140,17 +1134,33 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
                                     ];
                                   }
 
+                                  final String eventNameStr = isCompany && companyName.isNotEmpty
+                                      ? "Corporate Event: $companyName ($ordererName)"
+                                      : "Conference Booking by $ordererName";
+
+                                  final List<String> compiledAmenities = List.from(_selectedAmenities);
+                                  if (isCompany) {
+                                    if (companyName.isNotEmpty) {
+                                      compiledAmenities.add("Client: Corporate ($companyName)");
+                                    } else {
+                                      compiledAmenities.add("Client: Corporate");
+                                    }
+                                    compiledAmenities.add("Billing: Net 30 Invoicing");
+                                  } else {
+                                    compiledAmenities.add("Client: Individual");
+                                  }
+
                                   final reservation = await state.bookConference(
                                     widget.room,
                                     _selectedDate,
                                     _startTime,
                                     _durationHours,
                                     _selectedLayout,
-                                    _selectedAmenities,
+                                    compiledAmenities,
                                     selectedResources: resPayload,
                                     selectedMeals: mealPayload,
                                     totalPriceOverride: grandTotal,
-                                    eventName: "Conference Booking by $ordererName",
+                                    eventName: eventNameStr,
                                   );
 
                                   if (!mounted) return;
@@ -1159,15 +1169,11 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
                                     context: context,
                                     barrierDismissible: false,
                                     builder: (context) {
-                                      final isCompany = paymentDetails['is_company'] == true || paymentMethod == 'invoice';
-                                      final companyName = paymentDetails['company_name']?.toString() ?? '';
-                                      final taxId = paymentDetails['tax_id']?.toString() ?? '';
-
                                       final Map<String, String> dialogDetails = {
-                                        "Account Type": isCompany ? "COMPANY BOOKING" : "INDIVIDUAL BOOKING",
+                                        "Account Type": isCompany ? "CORPORATE CLIENT" : "INDIVIDUAL CLIENT",
                                       };
                                       if (isCompany && companyName.isNotEmpty) {
-                                        dialogDetails["Company"] = companyName;
+                                        dialogDetails["Facility / Company"] = companyName;
                                         if (taxId.isNotEmpty) dialogDetails["Tax ID / TIN"] = taxId;
                                       }
                                       dialogDetails.addAll({
@@ -1178,14 +1184,14 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
                                         "Duration": "${reservation.durationHours} hours",
                                         "Seating Layout": reservation.setupLayout,
                                         "Booking Ref": reservation.bookingReference,
-                                        "Payment Method": paymentMethod == 'invoice' ? "CORPORATE INVOICE (NET 30)" : paymentMethod.toUpperCase(),
+                                        "Payment Method": paymentMethod == 'invoice' ? "CORPORATE INVOICE (NET 30 DAYS)" : paymentMethod.toUpperCase(),
                                         "Total Charges": state.formatPrice(reservation.totalPrice),
                                       });
 
                                       return BookingSuccessDialog(
-                                        title: isCompany ? "Corporate Reservation Confirmed!" : "Venue Reserved!",
+                                        title: isCompany ? "Corporate Venue Booking Confirmed!" : "Venue Reserved!",
                                         subtitle: paymentMethod == 'invoice'
-                                            ? "Corporate invoice issued to $ordererEmail for 30-day wire settlement."
+                                            ? "Corporate invoice issued to $ordererEmail with payment due within 30 days."
                                             : "Your conference hall booking is confirmed.",
                                         bookingType: 'conference',
                                         details: dialogDetails,

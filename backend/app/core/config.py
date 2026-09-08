@@ -13,6 +13,15 @@ class Settings(BaseSettings):
     DATABASE_URL: str = "postgresql+asyncpg://seyeya_user:seyeya_password@localhost:5432/seyeya_db"
     DATABASE_SYNC_URL: str = "postgresql://seyeya_user:seyeya_password@localhost:5432/seyeya_db"
     
+    # Database Connection Pool & Timeout Settings
+    DB_POOL_SIZE: int = 10
+    DB_MAX_OVERFLOW: int = 20
+    DB_POOL_TIMEOUT: float = 60.0
+    DB_POOL_RECYCLE: int = 1800
+    DB_CONNECT_TIMEOUT: float = 60.0
+    DB_COMMAND_TIMEOUT: float = 60.0
+    DB_USE_NULL_POOL: bool = False
+    
     # JWT
     SECRET_KEY: str = "your-super-secret-key-change-in-production"
     ALGORITHM: str = "HS256"

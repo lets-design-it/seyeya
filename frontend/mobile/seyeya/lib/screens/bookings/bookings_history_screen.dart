@@ -214,6 +214,12 @@ class _BookingsHistoryScreenState extends State<BookingsHistoryScreen>
         itemBuilder: (context, index) {
           final res = state.roomReservations[index];
           final nights = res.checkOut.difference(res.checkIn).inDays.clamp(1, 365);
+          final guestNames = res.guestDetails.isNotEmpty
+              ? res.guestDetails.map((g) => (g['guest_name'] ?? 'Guest').toString()).where((n) => n.isNotEmpty).join(' • ')
+              : null;
+          final occupancyText = guestNames != null && guestNames.isNotEmpty
+              ? "${res.guests} Registered Guests ($guestNames)"
+              : "${res.guests} Registered Guests";
 
           return _buildFolioCard(
             title: res.room.name,
@@ -230,8 +236,8 @@ class _BookingsHistoryScreenState extends State<BookingsHistoryScreen>
               ),
               _FolioRow(
                 icon: Icons.people_outline_rounded,
-                label: "Occupancy",
-                value: "${res.guests} Registered Guests",
+                label: "Occupancy & Guests",
+                value: occupancyText,
               ),
               _FolioRow(
                 icon: Icons.vpn_key_outlined,

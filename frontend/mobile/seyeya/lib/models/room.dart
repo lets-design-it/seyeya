@@ -1,3 +1,5 @@
+import 'dart:math';
+
 double _safeParseDouble(dynamic val, [double fallback = 250000.0]) {
   if (val == null) return fallback;
   if (val is num) return val.toDouble();
@@ -486,6 +488,7 @@ class RoomReservation {
   final String bookingReference;
   final String status;
   final DateTime? createdAt;
+  final List<Map<String, dynamic>> guestDetails;
 
   RoomReservation({
     required this.id,
@@ -497,6 +500,7 @@ class RoomReservation {
     required this.bookingReference,
     this.status = "RESERVED",
     this.createdAt,
+    this.guestDetails = const [],
   });
 
   factory RoomReservation.fromJson(Map<String, dynamic> json, List<Room> availableRooms) {
@@ -532,16 +536,31 @@ class RoomReservation {
       createdTime = DateTime.tryParse(json['created_at'].toString());
     }
 
+    final List<Map<String, dynamic>> parsedGuestDetails = [];
+    if (json['guest_details'] != null && json['guest_details'] is List) {
+      for (var g in json['guest_details']) {
+        if (g is Map) {
+          parsedGuestDetails.add(Map<String, dynamic>.from(g));
+        }
+      }
+    }
+
+    final int numAdults = _safeParseInt(json['num_adults'], 1);
+    final int numChildren = _safeParseInt(json['num_children'], 0);
+    final int sumGuests = numAdults + numChildren;
+    final int totalGuestCount = sumGuests > parsedGuestDetails.length ? sumGuests : parsedGuestDetails.length;
+
     return RoomReservation(
       id: (json['reservation_id'] ?? json['id'] ?? '').toString(),
       room: matchedRoom,
       checkIn: json['check_in_date'] != null ? DateTime.parse(json['check_in_date'].toString()) : DateTime.now(),
       checkOut: json['check_out_date'] != null ? DateTime.parse(json['check_out_date'].toString()) : DateTime.now().add(const Duration(days: 1)),
-      guests: _safeParseInt(json['num_adults'], 1) + _safeParseInt(json['num_children'], 0),
+      guests: totalGuestCount > 0 ? totalGuestCount : 1,
       totalPrice: _safeParseDouble(json['total_amount'], matchedRoom.pricePerNight),
       bookingReference: json['reservation_code'] ?? json['bookingReference'] ?? "ROOM-RES",
       status: json['reservation_status'] ?? json['status'] ?? "RESERVED",
       createdAt: createdTime,
+      guestDetails: parsedGuestDetails,
     );
   }
 

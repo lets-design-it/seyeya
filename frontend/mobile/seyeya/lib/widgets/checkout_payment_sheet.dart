@@ -5,6 +5,11 @@ import '../state/app_state.dart';
 class CheckoutPaymentSheet extends StatefulWidget {
   final double totalAmount;
   final String bookingType; // 'food', 'room', 'conference'
+  final bool? initialIsCompanyBooking;
+  final String? initialCompanyName;
+  final String? initialTaxId;
+  final bool isOutsideDelivery;
+  final double minPrepaymentPercent;
   final Function({
     required String ordererName,
     required String ordererPhone,
@@ -17,6 +22,11 @@ class CheckoutPaymentSheet extends StatefulWidget {
     super.key,
     required this.totalAmount,
     required this.bookingType,
+    this.initialIsCompanyBooking,
+    this.initialCompanyName,
+    this.initialTaxId,
+    this.isOutsideDelivery = false,
+    this.minPrepaymentPercent = 50.0,
     required this.onConfirm,
   });
 
@@ -30,9 +40,6 @@ class _CheckoutPaymentSheetState extends State<CheckoutPaymentSheet> {
   // Booking Account Mode: Company/Corporate vs Individual
   bool _isCompanyBooking = false;
 
-  // Orderer Type: true for Myself, false for On behalf of someone else
-  bool _isMyself = true;
-  
   // Orderer details controllers
   late TextEditingController _nameController;
   late TextEditingController _phoneController;
@@ -47,6 +54,9 @@ class _CheckoutPaymentSheetState extends State<CheckoutPaymentSheet> {
   // Payment methods: 'invoice', 'saved_card', 'new_card', 'room_charge', 'cash'
   String _paymentMethod = 'room_charge'; 
   
+  // Prepayment ratio for outside deliveries (0.50 for 50%, 1.00 for 100%)
+  double _prepaymentRatio = 0.50;
+
   // Saved card selection
   PaymentCard? _selectedSavedCard;
   
@@ -65,11 +75,29 @@ class _CheckoutPaymentSheetState extends State<CheckoutPaymentSheet> {
     _nameController = TextEditingController();
     _phoneController = TextEditingController();
     _emailController = TextEditingController();
+
+    if (widget.isOutsideDelivery) {
+      _prepaymentRatio = (widget.minPrepaymentPercent / 100.0).clamp(0.50, 1.00);
+    } else {
+      _prepaymentRatio = 1.00;
+    }
+
+    if (widget.initialIsCompanyBooking != null) {
+      _isCompanyBooking = widget.initialIsCompanyBooking!;
+    } else if (widget.bookingType == 'conference') {
+      _isCompanyBooking = true;
+    }
+
+    if (widget.initialCompanyName != null && widget.initialCompanyName!.isNotEmpty) {
+      _companyNameController.text = widget.initialCompanyName!;
+    }
+    if (widget.initialTaxId != null && widget.initialTaxId!.isNotEmpty) {
+      _companyTaxIdController.text = widget.initialTaxId!;
+    }
     
     // Set default payment method based on booking type
-    if (widget.bookingType == 'conference') {
-      _isCompanyBooking = true;
-      _paymentMethod = 'invoice'; // Default for conference hall is Corporate Invoice
+    if (widget.bookingType == 'conference' || _isCompanyBooking) {
+      _paymentMethod = 'invoice'; // Default for corporate / conference hall is Corporate Invoice (Net 30)
     } else if (widget.bookingType == 'food') {
       _paymentMethod = 'cash'; // Default for dining is Cash on Delivery/Premises
     } else {
@@ -81,9 +109,13 @@ class _CheckoutPaymentSheetState extends State<CheckoutPaymentSheet> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     final state = AppStateProvider.of(context);
-    if (_isMyself) {
+    if (_nameController.text.isEmpty && state.userProfile.name.isNotEmpty) {
       _nameController.text = state.userProfile.name;
+    }
+    if (_phoneController.text.isEmpty && state.userProfile.phone.isNotEmpty) {
       _phoneController.text = state.userProfile.phone;
+    }
+    if (_emailController.text.isEmpty && state.userProfile.email.isNotEmpty) {
       _emailController.text = state.userProfile.email;
     }
     
@@ -110,22 +142,6 @@ class _CheckoutPaymentSheetState extends State<CheckoutPaymentSheet> {
     _cvvController.dispose();
     _roomNumberController.dispose();
     super.dispose();
-  }
-
-  void _onOrdererTypeChanged(bool isMyself) {
-    setState(() {
-      _isMyself = isMyself;
-      if (_isMyself) {
-        final state = AppStateProvider.of(context);
-        _nameController.text = state.userProfile.name;
-        _phoneController.text = state.userProfile.phone;
-        _emailController.text = state.userProfile.email;
-      } else {
-        _nameController.clear();
-        _phoneController.clear();
-        _emailController.clear();
-      }
-    });
   }
 
   @override
@@ -191,9 +207,236 @@ class _CheckoutPaymentSheetState extends State<CheckoutPaymentSheet> {
                 ),
                 const Divider(color: Colors.white10, height: 32),
 
-                // Section 1: Booking Category & Account Type
+                // Outside Delivery Prepayment Banner & Selection Widget
+                if (widget.isOutsideDelivery) ...[
+                  Container(
+                    margin: const EdgeInsets.only(bottom: 16),
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: HotelTheme.primaryGold.withOpacity(0.12),
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: HotelTheme.primaryGold.withOpacity(0.4)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(Icons.shield_outlined, color: HotelTheme.primaryGold, size: 20),
+                            const SizedBox(width: 8),
+                            const Expanded(
+                              child: Text(
+                                "Outside Delivery Prepayment Policy",
+                                style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold),
+                              ),
+                            ),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: HotelTheme.primaryGold,
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: const Text(
+                                "MIN 50% DEPOSIT",
+                                style: TextStyle(color: Colors.black, fontSize: 9, fontWeight: FontWeight.bold),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          "Deliveries outside the restaurant require at least a 50% prepayment deposit to confirm kitchen prep & courier dispatch.",
+                          style: TextStyle(color: HotelTheme.textPrimary.withOpacity(0.7), fontSize: 11, height: 1.3),
+                        ),
+                        const SizedBox(height: 12),
+
+                        // Prepayment Ratio Toggle
+                        Row(
+                          children: [
+                            Expanded(
+                              child: InkWell(
+                                onTap: () => setState(() => _prepaymentRatio = 0.50),
+                                child: AnimatedContainer(
+                                  duration: const Duration(milliseconds: 150),
+                                  padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
+                                  decoration: BoxDecoration(
+                                    color: _prepaymentRatio == 0.50 ? HotelTheme.primaryGold : Colors.white.withOpacity(0.04),
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(
+                                      color: _prepaymentRatio == 0.50 ? HotelTheme.primaryGold : Colors.white10,
+                                    ),
+                                  ),
+                                  child: Column(
+                                    children: [
+                                      Text(
+                                        "Pay 50% Deposit Now",
+                                        style: TextStyle(
+                                          color: _prepaymentRatio == 0.50 ? Colors.black : Colors.white,
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 11,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        state.formatPrice(widget.totalAmount * 0.50),
+                                        style: TextStyle(
+                                          color: _prepaymentRatio == 0.50 ? Colors.black : HotelTheme.primaryGold,
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 12,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: InkWell(
+                                onTap: () => setState(() => _prepaymentRatio = 1.00),
+                                child: AnimatedContainer(
+                                  duration: const Duration(milliseconds: 150),
+                                  padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
+                                  decoration: BoxDecoration(
+                                    color: _prepaymentRatio == 1.00 ? HotelTheme.primaryGold : Colors.white.withOpacity(0.04),
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(
+                                      color: _prepaymentRatio == 1.00 ? HotelTheme.primaryGold : Colors.white10,
+                                    ),
+                                  ),
+                                  child: Column(
+                                    children: [
+                                      Text(
+                                        "Pay 100% Full Amount",
+                                        style: TextStyle(
+                                          color: _prepaymentRatio == 1.00 ? Colors.black : Colors.white,
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 11,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        state.formatPrice(widget.totalAmount),
+                                        style: TextStyle(
+                                          color: _prepaymentRatio == 1.00 ? Colors.black : HotelTheme.primaryGold,
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 12,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+
+                        // Prepayment Breakdown Summary Box
+                        Container(
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withOpacity(0.35),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: Colors.white10),
+                          ),
+                          child: Column(
+                            children: [
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Text("Total Order Value:", style: TextStyle(color: HotelTheme.textMuted, fontSize: 11)),
+                                  Text(state.formatPrice(widget.totalAmount), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12)),
+                                ],
+                              ),
+                              const SizedBox(height: 4),
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Text("Deposit Payable Now (${(_prepaymentRatio * 100).toInt()}%):", style: TextStyle(color: HotelTheme.primaryGold, fontSize: 11, fontWeight: FontWeight.bold)),
+                                  Text(state.formatPrice(widget.totalAmount * _prepaymentRatio), style: TextStyle(color: HotelTheme.primaryGold, fontWeight: FontWeight.bold, fontSize: 12)),
+                                ],
+                              ),
+                              if (_prepaymentRatio < 1.0) ...[
+                                const SizedBox(height: 4),
+                                Row(
+                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Text("Balance Payable on Delivery:", style: TextStyle(color: HotelTheme.textSecondary, fontSize: 11)),
+                                    Text(state.formatPrice(widget.totalAmount * (1.0 - _prepaymentRatio)), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12)),
+                                  ],
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+
+                // Section 1: Contact Details FIRST (Directly editable)
                 Text(
-                  "Booking Account Type",
+                  "Contact Details",
+                  style: TextStyle(
+                    color: HotelTheme.textPrimary,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 14,
+                    letterSpacing: 0.5,
+                  ),
+                ),
+                const SizedBox(height: 12),
+
+                TextFormField(
+                  controller: _nameController,
+                  style: TextStyle(color: HotelTheme.textPrimary, fontSize: 13),
+                  decoration: _buildInputDecoration("Full Name *"),
+                  validator: (value) {
+                    if (value == null || value.trim().isEmpty) {
+                      return 'Please enter your full name';
+                    }
+                    return null;
+                  },
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextFormField(
+                        controller: _phoneController,
+                        style: TextStyle(color: HotelTheme.textPrimary, fontSize: 13),
+                        keyboardType: TextInputType.phone,
+                        decoration: _buildInputDecoration("Phone Number *"),
+                        validator: (value) {
+                          if (value == null || value.trim().isEmpty) {
+                            return 'Required';
+                          }
+                          return null;
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: TextFormField(
+                        controller: _emailController,
+                        style: TextStyle(color: HotelTheme.textPrimary, fontSize: 13),
+                        keyboardType: TextInputType.emailAddress,
+                        decoration: _buildInputDecoration("Email Address *"),
+                        validator: (value) {
+                          if (value == null || value.trim().isEmpty) {
+                            return 'Required';
+                          }
+                          return null;
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 20),
+
+                // Section 2: Booking Account Category (Checkboxes for Corporate or Not)
+                Text(
+                  "Booking Account Category",
                   style: TextStyle(
                     color: HotelTheme.textPrimary,
                     fontWeight: FontWeight.bold,
@@ -209,30 +452,48 @@ class _CheckoutPaymentSheetState extends State<CheckoutPaymentSheet> {
                       child: InkWell(
                         onTap: () {
                           setState(() {
-                            _isCompanyBooking = true;
-                            if (_paymentMethod != 'invoice' && _paymentMethod != 'saved_card' && _paymentMethod != 'new_card') {
-                              _paymentMethod = 'invoice';
+                            _isCompanyBooking = false;
+                            if (_paymentMethod == 'invoice' && widget.bookingType != 'conference') {
+                              _paymentMethod = 'room_charge';
                             }
                           });
                         },
                         child: Container(
-                          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
+                          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
                           decoration: BoxDecoration(
-                            color: _isCompanyBooking ? HotelTheme.primaryGold.withOpacity(0.15) : Colors.white.withOpacity(0.02),
-                            border: Border.all(color: _isCompanyBooking ? HotelTheme.primaryGold : Colors.white10),
+                            color: !_isCompanyBooking ? HotelTheme.primaryGold.withOpacity(0.12) : Colors.white.withOpacity(0.02),
                             borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: !_isCompanyBooking ? HotelTheme.primaryGold : Colors.white10,
+                            ),
                           ),
                           child: Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
                             children: [
-                              Icon(Icons.business_rounded, size: 16, color: _isCompanyBooking ? HotelTheme.primaryGold : HotelTheme.textSecondary),
-                              const SizedBox(width: 6),
-                              Text(
-                                "Company Booking",
-                                style: TextStyle(
-                                  color: _isCompanyBooking ? HotelTheme.primaryGold : HotelTheme.textSecondary,
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 12,
+                              Checkbox(
+                                value: !_isCompanyBooking,
+                                onChanged: (val) {
+                                  if (val == true) {
+                                    setState(() {
+                                      _isCompanyBooking = false;
+                                      if (_paymentMethod == 'invoice' && widget.bookingType != 'conference') {
+                                        _paymentMethod = 'room_charge';
+                                      }
+                                    });
+                                  }
+                                },
+                                activeColor: HotelTheme.primaryGold,
+                                checkColor: Colors.black,
+                                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                              const SizedBox(width: 4),
+                              const Expanded(
+                                child: Text(
+                                  "Individual Client",
+                                  style: TextStyle(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 12,
+                                  ),
                                 ),
                               ),
                             ],
@@ -240,35 +501,53 @@ class _CheckoutPaymentSheetState extends State<CheckoutPaymentSheet> {
                         ),
                       ),
                     ),
-                    const SizedBox(width: 12),
+                    const SizedBox(width: 10),
                     Expanded(
                       child: InkWell(
                         onTap: () {
                           setState(() {
-                            _isCompanyBooking = false;
-                            if (_paymentMethod == 'invoice') {
-                              _paymentMethod = 'room_charge';
+                            _isCompanyBooking = true;
+                            if (_paymentMethod != 'invoice' && _paymentMethod != 'saved_card' && _paymentMethod != 'new_card') {
+                              _paymentMethod = 'invoice';
                             }
                           });
                         },
                         child: Container(
-                          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
+                          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
                           decoration: BoxDecoration(
-                            color: !_isCompanyBooking ? HotelTheme.primaryGold.withOpacity(0.15) : Colors.white.withOpacity(0.02),
-                            border: Border.all(color: !_isCompanyBooking ? HotelTheme.primaryGold : Colors.white10),
+                            color: _isCompanyBooking ? HotelTheme.primaryGold.withOpacity(0.12) : Colors.white.withOpacity(0.02),
                             borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: _isCompanyBooking ? HotelTheme.primaryGold : Colors.white10,
+                            ),
                           ),
                           child: Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
                             children: [
-                              Icon(Icons.person_rounded, size: 16, color: !_isCompanyBooking ? HotelTheme.primaryGold : HotelTheme.textSecondary),
-                              const SizedBox(width: 6),
-                              Text(
-                                "Individual Booking",
-                                style: TextStyle(
-                                  color: !_isCompanyBooking ? HotelTheme.primaryGold : HotelTheme.textSecondary,
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 12,
+                              Checkbox(
+                                value: _isCompanyBooking,
+                                onChanged: (val) {
+                                  if (val == true) {
+                                    setState(() {
+                                      _isCompanyBooking = true;
+                                      if (_paymentMethod != 'invoice' && _paymentMethod != 'saved_card' && _paymentMethod != 'new_card') {
+                                        _paymentMethod = 'invoice';
+                                      }
+                                    });
+                                  }
+                                },
+                                activeColor: HotelTheme.primaryGold,
+                                checkColor: Colors.black,
+                                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                              const SizedBox(width: 4),
+                              const Expanded(
+                                child: Text(
+                                  "Corporate Client",
+                                  style: TextStyle(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 12,
+                                  ),
                                 ),
                               ),
                             ],
@@ -285,8 +564,8 @@ class _CheckoutPaymentSheetState extends State<CheckoutPaymentSheet> {
                   TextFormField(
                     controller: _companyNameController,
                     style: TextStyle(color: HotelTheme.textPrimary, fontSize: 13),
-                    decoration: _buildInputDecoration("Company / Organization Name *"),
-                    validator: (v) => _isCompanyBooking && (v == null || v.trim().isEmpty) ? 'Please enter company name' : null,
+                    decoration: _buildInputDecoration("Corporate Facility / Company Name *"),
+                    validator: (v) => _isCompanyBooking && (v == null || v.trim().isEmpty) ? 'Please enter corporate facility / company name' : null,
                   ),
                   const SizedBox(height: 12),
                   Row(
@@ -316,134 +595,6 @@ class _CheckoutPaymentSheetState extends State<CheckoutPaymentSheet> {
                   ),
                   const SizedBox(height: 20),
                 ],
-
-                // Orderer Contact Details
-                Text(
-                  _isCompanyBooking ? "Company Representative Contact" : "Orderer Contact Details",
-                  style: TextStyle(
-                    color: HotelTheme.textPrimary,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 14,
-                    letterSpacing: 0.5,
-                  ),
-                ),
-                const SizedBox(height: 12),
-
-                // Selection Myself vs Someone else
-                Row(
-                  children: [
-                    Expanded(
-                      child: InkWell(
-                        onTap: () => _onOrdererTypeChanged(true),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                          decoration: BoxDecoration(
-                            color: _isMyself
-                                ? HotelTheme.primaryGold.withOpacity(0.15)
-                                : Colors.white.withOpacity(0.02),
-                            border: Border.all(
-                              color: _isMyself
-                                  ? HotelTheme.primaryGold
-                                  : Colors.white10,
-                            ),
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: Center(
-                            child: Text(
-                              _isCompanyBooking ? "Current User Contact" : "For Myself",
-                              style: TextStyle(
-                                color: _isMyself ? HotelTheme.primaryGold : HotelTheme.textSecondary,
-                                fontWeight: FontWeight.bold,
-                                fontSize: 12,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 16),
-                    Expanded(
-                      child: InkWell(
-                        onTap: () => _onOrdererTypeChanged(false),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                          decoration: BoxDecoration(
-                            color: !_isMyself
-                                ? HotelTheme.primaryGold.withOpacity(0.15)
-                                : Colors.white.withOpacity(0.02),
-                            border: Border.all(
-                              color: !_isMyself
-                                  ? HotelTheme.primaryGold
-                                  : Colors.white10,
-                            ),
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: Center(
-                            child: Text(
-                              _isCompanyBooking ? "Custom Representative" : "On Behalf of Someone",
-                              style: TextStyle(
-                                color: !_isMyself ? HotelTheme.primaryGold : HotelTheme.textSecondary,
-                                fontWeight: FontWeight.bold,
-                                fontSize: 12,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-
-                // Orderer Fields
-                TextFormField(
-                  controller: _nameController,
-                  enabled: !_isMyself,
-                  style: TextStyle(color: HotelTheme.textPrimary, fontSize: 13),
-                  decoration: _buildInputDecoration("Full Name"),
-                  validator: (value) {
-                    if (value == null || value.trim().isEmpty) {
-                      return 'Please enter the name';
-                    }
-                    return null;
-                  },
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextFormField(
-                        controller: _phoneController,
-                        enabled: !_isMyself,
-                        style: TextStyle(color: HotelTheme.textPrimary, fontSize: 13),
-                        keyboardType: TextInputType.phone,
-                        decoration: _buildInputDecoration("Phone Number"),
-                        validator: (value) {
-                          if (value == null || value.trim().isEmpty) {
-                            return 'Required';
-                          }
-                          return null;
-                        },
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: TextFormField(
-                        controller: _emailController,
-                        enabled: !_isMyself,
-                        style: TextStyle(color: HotelTheme.textPrimary, fontSize: 13),
-                        keyboardType: TextInputType.emailAddress,
-                        decoration: _buildInputDecoration("Email Address"),
-                        validator: (value) {
-                          if (value == null || value.trim().isEmpty) {
-                            return 'Required';
-                          }
-                          return null;
-                        },
-                      ),
-                    ),
-                  ],
-                ),
                 
                 const Divider(color: Colors.white10, height: 32),
 
@@ -674,6 +825,13 @@ class _CheckoutPaymentSheetState extends State<CheckoutPaymentSheet> {
                         pDetails['room_number'] = _roomNumberController.text;
                       }
 
+                      if (widget.isOutsideDelivery) {
+                        pDetails['is_outside_delivery'] = true;
+                        pDetails['prepayment_percent'] = (_prepaymentRatio * 100).toInt();
+                        pDetails['prepayment_amount'] = widget.totalAmount * _prepaymentRatio;
+                        pDetails['remaining_balance'] = widget.totalAmount * (1.0 - _prepaymentRatio);
+                      }
+
                       Navigator.pop(context); // Dismiss sheet
                       
                       widget.onConfirm(
@@ -701,12 +859,14 @@ class _CheckoutPaymentSheetState extends State<CheckoutPaymentSheet> {
                     ),
                     child: Center(
                       child: Text(
-                        "PAY & CONFIRM ORDER",
+                        widget.isOutsideDelivery && _prepaymentRatio < 1.0
+                            ? "PAY ${state.formatPrice(widget.totalAmount * _prepaymentRatio)} DEPOSIT NOW"
+                            : "PAY & CONFIRM ORDER",
                         style: TextStyle(
                           color: const Color(0xFF020617),
                           fontWeight: FontWeight.bold,
                           letterSpacing: 1.0,
-                          fontSize: 14,
+                          fontSize: 13,
                         ),
                       ),
                     ),

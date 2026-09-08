@@ -49,7 +49,7 @@ String get baseUrl {
 Future<http.Response> _httpGetWithFallback(
   String path, {
   Map<String, String>? headers,
-  Duration timeoutPerHost = const Duration(seconds: 14),
+  Duration timeoutPerHost = const Duration(seconds: 30),
 }) async {
   final candidates = candidateBaseUrls;
   Object? lastError;
@@ -76,7 +76,7 @@ Future<http.Response> _httpPostWithFallback(
   String path, {
   Map<String, String>? headers,
   Object? body,
-  Duration timeoutPerHost = const Duration(seconds: 14),
+  Duration timeoutPerHost = const Duration(seconds: 30),
 }) async {
   final candidates = candidateBaseUrls;
   Object? lastError;
@@ -109,7 +109,7 @@ Future<http.Response> _httpPatchWithFallback(
   String path, {
   Map<String, String>? headers,
   Object? body,
-  Duration timeoutPerHost = const Duration(seconds: 14),
+  Duration timeoutPerHost = const Duration(seconds: 30),
 }) async {
   final candidates = candidateBaseUrls;
   Object? lastError;
@@ -869,7 +869,7 @@ class AppState extends ChangeNotifier {
         '/api/v1/accommodation/reservations',
         headers: headers,
         body: body,
-        timeoutPerHost: const Duration(seconds: 8),
+        timeoutPerHost: const Duration(seconds: 30),
       );
       debugPrint("Reservation response (${response.statusCode}): ${response.body}");
 
@@ -927,7 +927,7 @@ class AppState extends ChangeNotifier {
         'Content-Type': 'application/json',
         if (_accessToken != null) 'Authorization': 'Bearer $_accessToken',
       };
-      final response = await http.get(url, headers: headers).timeout(const Duration(seconds: 8));
+      final response = await http.get(url, headers: headers).timeout(const Duration(seconds: 30));
 
       if (response.statusCode == 200) {
         final List<dynamic> list = jsonDecode(response.body);
@@ -1024,7 +1024,7 @@ class AppState extends ChangeNotifier {
         '/api/v1/restaurant/orders',
         headers: headers,
         body: body,
-        timeoutPerHost: const Duration(seconds: 12),
+        timeoutPerHost: const Duration(seconds: 30),
       );
 
       if (response.statusCode == 200 || response.statusCode == 201) {
@@ -1208,7 +1208,7 @@ class AppState extends ChangeNotifier {
         '/api/v1/conference/reservations',
         headers: headers,
         body: body,
-        timeoutPerHost: const Duration(seconds: 8),
+        timeoutPerHost: const Duration(seconds: 30),
       );
       debugPrint("Conference reservation response (${response.statusCode}): ${response.body}");
 

@@ -1069,7 +1069,7 @@ class _RestaurantMenuScreenState extends State<RestaurantMenuScreen>
   @override
   bool get wantKeepAlive => true;
 
-  MenuCategory? _selectedCategory;
+  final ValueNotifier<MenuCategory?> _selectedCategoryNotifier = ValueNotifier<MenuCategory?>(null);
   String _searchQuery = "";
   bool _showFilters = false;
   bool _onlyVegetarian = false;
@@ -1083,9 +1083,14 @@ class _RestaurantMenuScreenState extends State<RestaurantMenuScreen>
   late final _DebouncedSearch _searchDebouncer;
   Timer? _pollingTimer;
 
+  bool _isProgrammaticScroll = false;
+  final GlobalKey _stickyHeaderKey = GlobalKey();
+  final Map<int, GlobalKey> _categoryKeys = {};
+
   @override
   void initState() {
     super.initState();
+    _scrollController.addListener(_onScroll);
     _searchDebouncer = _DebouncedSearch(
       onSearch: (query) {
         if (mounted) {
@@ -1099,11 +1104,6 @@ class _RestaurantMenuScreenState extends State<RestaurantMenuScreen>
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       final state = AppStateProvider.of(context);
       await state.fetchMenu();
-      if (state.categories.isNotEmpty && mounted) {
-        setState(() {
-          _selectedCategory = state.categories.first;
-        });
-      }
     });
 
     _pollingTimer = Timer.periodic(const Duration(seconds: 5), (timer) {
@@ -1115,11 +1115,156 @@ class _RestaurantMenuScreenState extends State<RestaurantMenuScreen>
 
   @override
   void dispose() {
+    _scrollController.removeListener(_onScroll);
     _pollingTimer?.cancel();
     _searchDebouncer.dispose();
     _searchController.dispose();
     _scrollController.dispose();
+    _selectedCategoryNotifier.dispose();
     super.dispose();
+  }
+
+  void _onScroll() {
+    if (_isProgrammaticScroll) return;
+    if (!_scrollController.hasClients) return;
+
+    if (_scrollController.offset < 80) {
+      if (_selectedCategoryNotifier.value != null) {
+        _selectedCategoryNotifier.value = null;
+      }
+      return;
+    }
+
+    final stickyBox = _stickyHeaderKey.currentContext?.findRenderObject() as RenderBox?;
+    if (stickyBox == null || !stickyBox.attached) return;
+
+    final stickyBottom = stickyBox.localToGlobal(Offset.zero).dy + stickyBox.size.height;
+    final state = AppStateProvider.of(context);
+
+    MenuCategory? newlyActiveCategory;
+    for (final cat in state.categories) {
+      final key = _categoryKeys[cat.id];
+      final box = key?.currentContext?.findRenderObject() as RenderBox?;
+      if (box != null && box.attached) {
+        final catTop = box.localToGlobal(Offset.zero).dy;
+        if (catTop <= stickyBottom + 40) {
+          newlyActiveCategory = cat;
+        }
+      }
+    }
+
+    if (newlyActiveCategory != null && _selectedCategoryNotifier.value?.id != newlyActiveCategory.id) {
+      _selectedCategoryNotifier.value = newlyActiveCategory;
+    }
+  }
+
+  void _scrollToCategory(MenuCategory? category, List<MenuCategory> activeCategories, Map<int, List<FoodItem>> itemsByCategory) {
+    if (!_scrollController.hasClients) return;
+
+    _isProgrammaticScroll = true;
+
+    if (category == null) {
+      _scrollController.animateTo(
+        0.0,
+        duration: const Duration(milliseconds: 350),
+        curve: Curves.easeInOut,
+      ).then((_) {
+        Future.delayed(const Duration(milliseconds: 100), () {
+          if (mounted) _isProgrammaticScroll = false;
+        });
+      });
+      return;
+    }
+
+    final key = _categoryKeys[category.id];
+    final box = key?.currentContext?.findRenderObject() as RenderBox?;
+    final stickyBox = _stickyHeaderKey.currentContext?.findRenderObject() as RenderBox?;
+
+    double targetOffset;
+
+    if (box != null && box.attached && stickyBox != null && stickyBox.attached) {
+      final categoryTop = box.localToGlobal(Offset.zero).dy;
+      final stickyBottom = stickyBox.localToGlobal(Offset.zero).dy + stickyBox.size.height;
+      final delta = categoryTop - stickyBottom;
+      targetOffset = _scrollController.offset + delta;
+    } else {
+      double headerOffset = _showFilters ? 380.0 : 200.0;
+      double accumulated = 0.0;
+
+      for (final cat in activeCategories) {
+        if (cat.id == category.id) break;
+        final items = itemsByCategory[cat.id] ?? [];
+        if (items.isNotEmpty) {
+          accumulated += 40.0;
+          accumulated += items.length * 110.0;
+        }
+      }
+
+      targetOffset = headerOffset + accumulated;
+    }
+
+    _scrollController.animateTo(
+      targetOffset.clamp(0.0, _scrollController.position.maxScrollExtent),
+      duration: const Duration(milliseconds: 350),
+      curve: Curves.easeInOut,
+    ).then((_) {
+      Future.delayed(const Duration(milliseconds: 100), () {
+        if (mounted) _isProgrammaticScroll = false;
+      });
+    });
+  }
+
+  List<Widget> _buildCategorizedMenuSlivers(AppState state, List<MenuCategory> activeCategories, Map<int, List<FoodItem>> itemsByCategory) {
+    final List<Widget> slivers = [];
+
+    for (final category in activeCategories) {
+      final items = itemsByCategory[category.id] ?? [];
+      if (items.isEmpty) continue;
+
+      slivers.add(
+        SliverToBoxAdapter(
+          child: Container(
+            key: _categoryKeys.putIfAbsent(category.id, () => GlobalKey()),
+            padding: const EdgeInsets.fromLTRB(20, 18, 20, 8),
+            child: Row(
+              children: [
+                Container(
+                  width: 3,
+                  height: 14,
+                  decoration: BoxDecoration(
+                    color: DiningTheme.primaryGold.withOpacity(0.7),
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  category.name.toUpperCase(),
+                  style: const TextStyle(
+                    color: DiningTheme.textMuted,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: 0.8,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  "(${items.length})",
+                  style: TextStyle(
+                    color: DiningTheme.textMuted.withOpacity(0.6),
+                    fontSize: 12,
+                    fontWeight: FontWeight.w400,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+
+      slivers.add(_buildDishSliverList(items, state));
+    }
+
+    return slivers;
   }
 
   void _trackRecentlyViewed(FoodItem item) {
@@ -1156,13 +1301,7 @@ class _RestaurantMenuScreenState extends State<RestaurantMenuScreen>
     super.build(context);
     final state = AppStateProvider.of(context);
 
-    if (_selectedCategory == null && state.categories.isNotEmpty) {
-      _selectedCategory = state.categories.first;
-    }
-
     final filteredMenu = state.menu.where((item) {
-      final matchesCategory =
-          _selectedCategory == null || item.categoryId == _selectedCategory!.id;
       final matchesSearch = item.name.toLowerCase().contains(_searchQuery.toLowerCase()) ||
           item.description.toLowerCase().contains(_searchQuery.toLowerCase());
       final matchesVegetarian = !_onlyVegetarian || item.isVegetarian;
@@ -1181,13 +1320,28 @@ class _RestaurantMenuScreenState extends State<RestaurantMenuScreen>
         matchesDietary = item.isSpicy;
       }
 
-      return matchesCategory &&
-          matchesSearch &&
+      return matchesSearch &&
           matchesVegetarian &&
           matchesSpicy &&
           matchesPrice &&
           matchesDietary;
     }).toList();
+
+    final Map<int, List<FoodItem>> itemsByCategory = {};
+    for (var cat in state.categories) {
+      itemsByCategory[cat.id] = [];
+    }
+    for (var item in filteredMenu) {
+      itemsByCategory.putIfAbsent(item.categoryId, () => []).add(item);
+    }
+
+    final activeCategories = state.categories.where((cat) {
+      return itemsByCategory[cat.id]?.isNotEmpty ?? false;
+    }).toList();
+
+    if (_selectedCategoryNotifier.value != null && !activeCategories.any((cat) => cat.id == _selectedCategoryNotifier.value!.id)) {
+      _selectedCategoryNotifier.value = activeCategories.isNotEmpty ? activeCategories.first : null;
+    }
 
     return Scaffold(
       backgroundColor: DiningTheme.background,
@@ -1220,32 +1374,38 @@ class _RestaurantMenuScreenState extends State<RestaurantMenuScreen>
                   SliverToBoxAdapter(
                     child: _buildEnhancedFilterPanel(),
                   ),
-                if (_searchQuery.isEmpty && !state.isLoadingMenu)
-                  SliverToBoxAdapter(
-                    child: _buildCuratedExperiencesCarousel(state),
-                  ),
-                if (!state.isLoadingMenu && state.categories.isNotEmpty)
+                // if (_searchQuery.isEmpty && !state.isLoadingMenu)
+                //   SliverToBoxAdapter(
+                //     child: _buildCuratedExperiencesCarousel(state),
+                //   ),
+                if (!state.isLoadingMenu && activeCategories.isNotEmpty)
                   SliverPersistentHeader(
                     pinned: true,
                     delegate: _StickyCategoryHeaderDelegate(
-                      categories: state.categories,
-                      selectedCategory: _selectedCategory,
+                      headerKey: _stickyHeaderKey,
+                      categories: activeCategories,
+                      selectedCategoryNotifier: _selectedCategoryNotifier,
                       onCategorySelected: (cat) {
                         HapticFeedback.selectionClick();
-                        setState(() => _selectedCategory = cat);
+                        _selectedCategoryNotifier.value = cat;
+                        WidgetsBinding.instance.addPostFrameCallback((_) {
+                          if (mounted) {
+                            _scrollToCategory(cat, activeCategories, itemsByCategory);
+                          }
+                        });
                       },
                     ),
                   ),
                 if (state.isLoadingMenu)
                   SliverToBoxAdapter(
                     child: _buildMenuShimmer(),
-                  ),
-                if (filteredMenu.isEmpty && !state.isLoadingMenu)
+                  )
+                else if (filteredMenu.isEmpty)
                   SliverToBoxAdapter(
                     child: _buildEmptyState("No culinary creations found.", "🍽️", state),
                   )
                 else
-                  _buildDishSliverList(filteredMenu, state),
+                  ..._buildCategorizedMenuSlivers(state, activeCategories, itemsByCategory),
                 const SliverToBoxAdapter(
                   child: SizedBox(height: 140),
                 ),
@@ -2041,9 +2201,7 @@ class _RestaurantMenuScreenState extends State<RestaurantMenuScreen>
                   _onlySpicy = false;
                   _selectedDietaryPref = DietaryPreference.all;
                   _priceRangeValues = const RangeValues(0, 1000000);
-                  if (state.categories.isNotEmpty) {
-                    _selectedCategory = state.categories.first;
-                  }
+                  _selectedCategoryNotifier.value = state.categories.isNotEmpty ? state.categories.first : null;
                 });
               },
               style: ElevatedButton.styleFrom(
@@ -2064,13 +2222,15 @@ class _RestaurantMenuScreenState extends State<RestaurantMenuScreen>
 // ============================================================================
 class _StickyCategoryHeaderDelegate extends SliverPersistentHeaderDelegate {
   final List<MenuCategory> categories;
-  final MenuCategory? selectedCategory;
+  final ValueNotifier<MenuCategory?> selectedCategoryNotifier;
   final Function(MenuCategory?) onCategorySelected;
+  final GlobalKey headerKey;
 
   _StickyCategoryHeaderDelegate({
     required this.categories,
-    required this.selectedCategory,
+    required this.selectedCategoryNotifier,
     required this.onCategorySelected,
+    required this.headerKey,
   });
 
   @override
@@ -2081,80 +2241,156 @@ class _StickyCategoryHeaderDelegate extends SliverPersistentHeaderDelegate {
   @override
   Widget build(BuildContext context, double shrinkOffset, bool overlapsContent) {
     return Container(
+      key: headerKey,
       color: DiningTheme.background,
-      child: ListView(
-        scrollDirection: Axis.horizontal,
-        physics: const BouncingScrollPhysics(),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        children: [
-          Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: GestureDetector(
-              onTap: () => onCategorySelected(null),
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 200),
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                decoration: BoxDecoration(
-                  color: selectedCategory == null ? DiningTheme.primaryGold : DiningTheme.surface,
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(
-                    color: selectedCategory == null
-                        ? DiningTheme.primaryGold
-                        : DiningTheme.borderLight,
-                  ),
-                ),
-                child: Center(
-                  child: Text(
-                    "All Dishes",
-                    style: TextStyle(
-                      color: selectedCategory == null ? Colors.black : DiningTheme.textMuted,
-                      fontSize: 12,
-                      fontWeight: selectedCategory == null ? FontWeight.bold : FontWeight.w500,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-          ...categories.map((cat) {
-            final isSelected = selectedCategory?.id == cat.id;
-            return Padding(
-              padding: const EdgeInsets.only(right: 8),
-              child: GestureDetector(
-                onTap: () => onCategorySelected(cat),
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 200),
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: isSelected ? DiningTheme.primaryGold : DiningTheme.surface,
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(
-                      color: isSelected ? DiningTheme.primaryGold : DiningTheme.borderLight,
-                    ),
-                  ),
-                  child: Center(
-                    child: Text(
-                      cat.name,
-                      style: TextStyle(
-                        color: isSelected ? Colors.black : DiningTheme.textMuted,
-                        fontSize: 12,
-                        fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            );
-          }),
-        ],
+      child: _CategoryTabBar(
+        categories: categories,
+        selectedCategoryNotifier: selectedCategoryNotifier,
+        onCategorySelected: onCategorySelected,
       ),
     );
   }
 
   @override
   bool shouldRebuild(covariant _StickyCategoryHeaderDelegate oldDelegate) {
-    return oldDelegate.selectedCategory?.id != selectedCategory?.id ||
-        oldDelegate.categories != categories;
+    return oldDelegate.categories != categories;
+  }
+}
+
+class _CategoryTabBar extends StatefulWidget {
+  final List<MenuCategory> categories;
+  final ValueNotifier<MenuCategory?> selectedCategoryNotifier;
+  final Function(MenuCategory?) onCategorySelected;
+
+  const _CategoryTabBar({
+    super.key,
+    required this.categories,
+    required this.selectedCategoryNotifier,
+    required this.onCategorySelected,
+  });
+
+  @override
+  State<_CategoryTabBar> createState() => _CategoryTabBarState();
+}
+
+class _CategoryTabBarState extends State<_CategoryTabBar> {
+  final Map<int?, GlobalKey> _chipKeys = {};
+
+  @override
+  void initState() {
+    super.initState();
+    _chipKeys[null] = GlobalKey();
+    for (var cat in widget.categories) {
+      _chipKeys[cat.id] = GlobalKey();
+    }
+    widget.selectedCategoryNotifier.addListener(_onSelectedCategoryChanged);
+  }
+
+  @override
+  void dispose() {
+    widget.selectedCategoryNotifier.removeListener(_onSelectedCategoryChanged);
+    super.dispose();
+  }
+
+  void _onSelectedCategoryChanged() {
+    _scrollToChip(widget.selectedCategoryNotifier.value);
+  }
+
+  void _scrollToChip(MenuCategory? category) {
+    final key = _chipKeys[category?.id];
+    if (key?.currentContext != null) {
+      Scrollable.ensureVisible(
+        key!.currentContext!,
+        duration: const Duration(milliseconds: 250),
+        curve: Curves.easeInOut,
+        alignment: 0.5,
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<MenuCategory?>(
+      valueListenable: widget.selectedCategoryNotifier,
+      builder: (context, selectedCategory, child) {
+        return ListView(
+          scrollDirection: Axis.horizontal,
+          physics: const BouncingScrollPhysics(),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          children: [
+            Padding(
+              key: _chipKeys[null] ??= GlobalKey(),
+              padding: const EdgeInsets.only(right: 8),
+              child: Material(
+                color: Colors.transparent,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(20),
+                  onTap: () => widget.onCategorySelected(null),
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 200),
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: selectedCategory == null ? DiningTheme.primaryGold : DiningTheme.surface,
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(
+                        color: selectedCategory == null
+                            ? DiningTheme.primaryGold
+                            : DiningTheme.borderLight,
+                      ),
+                    ),
+                    child: Center(
+                      child: Text(
+                        "All Dishes",
+                        style: TextStyle(
+                          color: selectedCategory == null ? Colors.black : DiningTheme.textMuted,
+                          fontSize: 12,
+                          fontWeight: selectedCategory == null ? FontWeight.bold : FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            ...widget.categories.map((cat) {
+              final isSelected = selectedCategory?.id == cat.id;
+              return Padding(
+                key: _chipKeys[cat.id] ??= GlobalKey(),
+                padding: const EdgeInsets.only(right: 8),
+                child: Material(
+                  color: Colors.transparent,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(20),
+                    onTap: () => widget.onCategorySelected(cat),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 200),
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: isSelected ? DiningTheme.primaryGold : DiningTheme.surface,
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(
+                          color: isSelected ? DiningTheme.primaryGold : DiningTheme.borderLight,
+                        ),
+                      ),
+                      child: Center(
+                        child: Text(
+                          cat.name,
+                          style: TextStyle(
+                            color: isSelected ? Colors.black : DiningTheme.textMuted,
+                            fontSize: 12,
+                            fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            }),
+          ],
+        );
+      },
+    );
   }
 }
 
@@ -3124,6 +3360,39 @@ class _FoodCartScreenState extends State<FoodCartScreen> {
                                         fontSize: 18)),
                               ],
                             ),
+                            if (_deliveryMethod == "For Delivery") ...[
+                              const SizedBox(height: 10),
+                              Container(
+                                padding: const EdgeInsets.all(10),
+                                decoration: BoxDecoration(
+                                  color: DiningTheme.primaryGold.withOpacity(0.12),
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(color: DiningTheme.primaryGold.withOpacity(0.3)),
+                                ),
+                                child: Row(
+                                  children: [
+                                    const Icon(Icons.shield_outlined, color: DiningTheme.primaryGold, size: 18),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          const Text(
+                                            "50% Prepayment Required for Delivery",
+                                            style: TextStyle(color: DiningTheme.primaryGold, fontSize: 11, fontWeight: FontWeight.bold),
+                                          ),
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            "Minimum ${state.formatPrice(total * 0.5)} deposit required prior to dispatch.",
+                                            style: const TextStyle(color: Colors.white70, fontSize: 10),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
                           ],
                         ),
                       ),
@@ -3158,6 +3427,7 @@ class _FoodCartScreenState extends State<FoodCartScreen> {
                                       return CheckoutPaymentSheet(
                                         totalAmount: total,
                                         bookingType: 'food',
+                                        isOutsideDelivery: _deliveryMethod == "For Delivery",
                                         onConfirm: ({
                                           required String ordererName,
                                           required String ordererPhone,
@@ -3212,6 +3482,19 @@ class _FoodCartScreenState extends State<FoodCartScreen> {
                                             foodSummaryMap["Payment"] = paymentMethod.toUpperCase();
                                             foodSummaryMap["Grand Total"] =
                                                 state.formatPrice(order.totalPrice);
+
+                                            if (_deliveryMethod == "For Delivery") {
+                                              final prepPct = paymentDetails['prepayment_percent'] ?? 50;
+                                              final double prepAmt = paymentDetails['prepayment_amount'] is double
+                                                  ? paymentDetails['prepayment_amount'] as double
+                                                  : (order.totalPrice * (prepPct / 100.0));
+                                              final double remBal = order.totalPrice - prepAmt;
+
+                                              foodSummaryMap["Prepayment Paid ($prepPct%)"] = state.formatPrice(prepAmt);
+                                              if (remBal > 0) {
+                                                foodSummaryMap["Balance Due on Delivery"] = state.formatPrice(remBal);
+                                              }
+                                            }
 
                                             showDialog(
                                               context: context,

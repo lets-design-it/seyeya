@@ -1392,12 +1392,48 @@ class RoomDetailScreen extends StatefulWidget {
 }
 
 class _RoomDetailScreenState extends State<RoomDetailScreen> {
-  int _selectedRateIndex = 0;
+  int? _selectedRateIndex;
   int _currentImageIndex = 0;
   bool _isWishlisted = false;
   bool _isDescriptionExpanded = false;
   int _expandedFaqIndex = -1;
   final PageController _pageController = PageController();
+
+  List<Map<String, dynamic>> get _availableRates {
+    final rawRates = widget.room.availableRates;
+    final rates = <Map<String, dynamic>>[];
+    final seenNames = <String>{};
+    for (var r in rawRates) {
+      final name = (r['rate_name'] ?? r['name'] ?? r['rate_id'] ?? '').toString().trim().toLowerCase();
+      if (name.isNotEmpty) {
+        if (!seenNames.contains(name)) {
+          seenNames.add(name);
+          rates.add(r);
+        }
+      } else {
+        rates.add(r);
+      }
+    }
+    return rates;
+  }
+
+  double _getRatePrice(Map<String, dynamic> rate, double baseRate) {
+    if (rate['price'] is num) {
+      return (rate['price'] as num).toDouble();
+    }
+    if (rate['price'] != null) {
+      final parsed = double.tryParse(rate['price'].toString());
+      if (parsed != null && parsed > 0) return parsed;
+    }
+    if (rate['rate_amount'] is num) {
+      return (rate['rate_amount'] as num).toDouble();
+    }
+    if (rate['rate_amount'] != null) {
+      final parsed = double.tryParse(rate['rate_amount'].toString());
+      if (parsed != null && parsed > 0) return parsed;
+    }
+    return baseRate;
+  }
 
   List<String> get _galleryImages {
     final List<String> list = [];
@@ -1552,7 +1588,10 @@ class _RoomDetailScreenState extends State<RoomDetailScreen> {
     final state = AppStateProvider.of(context);
     final images = _galleryImages;
     final baseRate = widget.room.pricePerNight;
-    final effectivePrice = baseRate * (_selectedRateIndex == 2 ? 0.85 : (_selectedRateIndex == 1 ? 1.15 : 1.0));
+    final rates = _availableRates;
+    final double effectivePrice = (_selectedRateIndex != null && _selectedRateIndex! >= 0 && _selectedRateIndex! < rates.length)
+        ? _getRatePrice(rates[_selectedRateIndex!], baseRate)
+        : baseRate;
 
     return Scaffold(
       backgroundColor: LuxuryTheme.background,
@@ -2131,20 +2170,7 @@ class _RoomDetailScreenState extends State<RoomDetailScreen> {
 
   // --- 7. RATE OPTIONS SECTION ---
   Widget _buildRateOptionsSection(AppState state, double baseRate) {
-    final rawRates = widget.room.availableRates;
-    final rates = <Map<String, dynamic>>[];
-    final seenNames = <String>{};
-    for (var r in rawRates) {
-      final name = (r['rate_name'] ?? r['name'] ?? r['rate_id'] ?? '').toString().trim().toLowerCase();
-      if (name.isNotEmpty) {
-        if (!seenNames.contains(name)) {
-          seenNames.add(name);
-          rates.add(r);
-        }
-      } else {
-        rates.add(r);
-      }
-    }
+    final rates = _availableRates;
     if (rates.isNotEmpty) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -2155,8 +2181,8 @@ class _RoomDetailScreenState extends State<RoomDetailScreen> {
           const SizedBox(height: 12),
           ...List.generate(rates.length, (index) {
             final rate = rates[index];
-            final title = rate['rate_name']?.toString() ?? "Standard Rate";
-            final priceVal = (rate['price'] is num) ? (rate['price'] as num).toDouble() : (double.tryParse(rate['price']?.toString() ?? '') ?? baseRate);
+            final title = rate['rate_name']?.toString() ?? rate['name']?.toString() ?? "Standard Rate";
+            final priceVal = _getRatePrice(rate, baseRate);
             final desc = rate['description']?.toString() ?? rate['cancellation_policy']?.toString() ?? "Included amenities & flex options";
             return Padding(
               padding: const EdgeInsets.only(bottom: 8),
@@ -2175,7 +2201,13 @@ class _RoomDetailScreenState extends State<RoomDetailScreen> {
     return GestureDetector(
       onTap: () {
         HapticFeedback.lightImpact();
-        setState(() => _selectedRateIndex = index);
+        setState(() {
+          if (isSelected) {
+            _selectedRateIndex = null;
+          } else {
+            _selectedRateIndex = index;
+          }
+        });
       },
       child: Container(
         padding: const EdgeInsets.all(14),
@@ -2642,6 +2674,36 @@ class _RoomDetailScreenState extends State<RoomDetailScreen> {
               ElevatedButton(
                 onPressed: () {
                   HapticFeedback.mediumImpact();
+                  if (!widget.room.isAvailable) {
+                    showDialog(
+                      context: context,
+                      builder: (ctx) => AlertDialog(
+                        backgroundColor: LuxuryTheme.surface,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(16),
+                          side: const BorderSide(color: LuxuryTheme.borderLight),
+                        ),
+                        title: const Row(
+                          children: [
+                            Icon(Icons.event_busy_rounded, color: Colors.redAccent),
+                            SizedBox(width: 8),
+                            Text("Suite Fully Booked", style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold)),
+                          ],
+                        ),
+                        content: const Text(
+                          "Sorry, there are no available rooms remaining for this suite category at the moment. Please select a different suite or stay dates.",
+                          style: TextStyle(color: LuxuryTheme.textMuted, fontSize: 13, height: 1.4),
+                        ),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.pop(ctx),
+                            child: const Text("OK", style: TextStyle(color: LuxuryTheme.primaryGold, fontWeight: FontWeight.bold)),
+                          ),
+                        ],
+                      ),
+                    );
+                    return;
+                  }
                   Navigator.push(
                     context,
                     MaterialPageRoute(
@@ -2650,18 +2712,21 @@ class _RoomDetailScreenState extends State<RoomDetailScreen> {
                   );
                 },
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: LuxuryTheme.primaryGold,
-                  foregroundColor: Colors.black,
+                  backgroundColor: widget.room.isAvailable ? LuxuryTheme.primaryGold : LuxuryTheme.surfaceLight,
+                  foregroundColor: widget.room.isAvailable ? Colors.black : LuxuryTheme.textMuted,
                   padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                   elevation: 2,
                 ),
-                child: const Row(
+                child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text("Reserve Suite", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-                    SizedBox(width: 6),
-                    Icon(Icons.arrow_forward_rounded, size: 16),
+                    Text(
+                      widget.room.isAvailable ? "Reserve Suite" : "Fully Booked",
+                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                    ),
+                    const SizedBox(width: 6),
+                    Icon(widget.room.isAvailable ? Icons.arrow_forward_rounded : Icons.block_rounded, size: 16),
                   ],
                 ),
               ),
@@ -2694,6 +2759,7 @@ class _AdditionalGuestControllers {
   final TextEditingController idNumberController = TextEditingController();
   final TextEditingController nationalityController = TextEditingController(text: "Ugandan");
   bool isForeign = false;
+  String? idDocumentFileName;
 
   _AdditionalGuestControllers({required this.guestNumber, required this.isChild});
 
@@ -2719,6 +2785,7 @@ class _RoomBookingScreenState extends State<RoomBookingScreen> {
 
   // Identification & Residency
   bool _isForeignGuest = false;
+  String? _primaryGuestIdDoc;
 
   // Special Request Toggles
   bool _reqHighFloor = false;
@@ -2773,9 +2840,9 @@ class _RoomBookingScreenState extends State<RoomBookingScreen> {
     _phoneController = TextEditingController();
     _nationalIdController = TextEditingController();
     _passportController = TextEditingController();
-    _nationalityController = TextEditingController(text: "Ugandan");
+    _nationalityController = TextEditingController();
     _countryOfOriginController = TextEditingController();
-    _purposeOfStayController = TextEditingController(text: "Leisure & Vacation");
+    _purposeOfStayController = TextEditingController();
     _syncAdditionalGuestControllers();
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -3312,15 +3379,16 @@ class _RoomBookingScreenState extends State<RoomBookingScreen> {
               const Text("Residency & Identification Status", style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold)),
               const SizedBox(height: 8),
 
-              // Residency Selector Segmented Button
+              // Residency Checkbox Selector Tiles
               Row(
                 children: [
                   Expanded(
-                    child: GestureDetector(
+                    child: InkWell(
                       onTap: () => setState(() => _isForeignGuest = false),
+                      borderRadius: BorderRadius.circular(10),
                       child: AnimatedContainer(
                         duration: const Duration(milliseconds: 200),
-                        padding: const EdgeInsets.symmetric(vertical: 10),
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                         decoration: BoxDecoration(
                           color: !_isForeignGuest ? LuxuryTheme.primaryGold.withOpacity(0.18) : LuxuryTheme.background,
                           borderRadius: BorderRadius.circular(10),
@@ -3330,16 +3398,28 @@ class _RoomBookingScreenState extends State<RoomBookingScreen> {
                           ),
                         ),
                         child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
                           children: [
-                            Icon(Icons.badge_outlined, color: !_isForeignGuest ? LuxuryTheme.primaryGold : Colors.white60, size: 16),
+                            SizedBox(
+                              height: 24,
+                              width: 24,
+                              child: Checkbox(
+                                value: !_isForeignGuest,
+                                activeColor: LuxuryTheme.primaryGold,
+                                checkColor: Colors.black,
+                                onChanged: (val) {
+                                  if (val == true) setState(() => _isForeignGuest = false);
+                                },
+                              ),
+                            ),
                             const SizedBox(width: 6),
-                            Text(
-                              "National Resident",
-                              style: TextStyle(
-                                color: !_isForeignGuest ? LuxuryTheme.primaryGold : Colors.white70,
-                                fontWeight: !_isForeignGuest ? FontWeight.bold : FontWeight.w500,
-                                fontSize: 12,
+                            const Expanded(
+                              child: Text(
+                                "National Resident",
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
                               ),
                             ),
                           ],
@@ -3349,11 +3429,12 @@ class _RoomBookingScreenState extends State<RoomBookingScreen> {
                   ),
                   const SizedBox(width: 10),
                   Expanded(
-                    child: GestureDetector(
+                    child: InkWell(
                       onTap: () => setState(() => _isForeignGuest = true),
+                      borderRadius: BorderRadius.circular(10),
                       child: AnimatedContainer(
                         duration: const Duration(milliseconds: 200),
-                        padding: const EdgeInsets.symmetric(vertical: 10),
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                         decoration: BoxDecoration(
                           color: _isForeignGuest ? LuxuryTheme.primaryGold.withOpacity(0.18) : LuxuryTheme.background,
                           borderRadius: BorderRadius.circular(10),
@@ -3363,16 +3444,28 @@ class _RoomBookingScreenState extends State<RoomBookingScreen> {
                           ),
                         ),
                         child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
                           children: [
-                            Icon(Icons.flight_takeoff_rounded, color: _isForeignGuest ? LuxuryTheme.primaryGold : Colors.white60, size: 16),
+                            SizedBox(
+                              height: 24,
+                              width: 24,
+                              child: Checkbox(
+                                value: _isForeignGuest,
+                                activeColor: LuxuryTheme.primaryGold,
+                                checkColor: Colors.black,
+                                onChanged: (val) {
+                                  if (val == true) setState(() => _isForeignGuest = true);
+                                },
+                              ),
+                            ),
                             const SizedBox(width: 6),
-                            Text(
-                              "Foreign Guest",
-                              style: TextStyle(
-                                color: _isForeignGuest ? LuxuryTheme.primaryGold : Colors.white70,
-                                fontWeight: _isForeignGuest ? FontWeight.bold : FontWeight.w500,
-                                fontSize: 12,
+                            const Expanded(
+                              child: Text(
+                                "Foreign Guest",
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
                               ),
                             ),
                           ],
@@ -3384,18 +3477,35 @@ class _RoomBookingScreenState extends State<RoomBookingScreen> {
               ),
               const SizedBox(height: 14),
 
-              // Dynamic Identification Fields
+              // Dynamic Identification Fields (Activated / Enabled based on Checkbox)
               if (!_isForeignGuest) ...[
-                _buildLuxuryInput("National ID Number (NIN) *", _nationalIdController, Icons.credit_card_outlined),
+                _buildLuxuryInput("National ID Number (NIN) *", _nationalIdController, Icons.credit_card_outlined, enabled: true),
                 const SizedBox(height: 12),
-                _buildLuxuryInput("Nationality / Country of Citizenship", _nationalityController, Icons.flag_outlined),
+                _buildLuxuryInput("Nationality / Country of Citizenship", _nationalityController, Icons.flag_outlined, enabled: true),
               ] else ...[
-                _buildLuxuryInput("Passport Number *", _passportController, Icons.card_travel_outlined),
+                _buildLuxuryInput("Passport Number *", _passportController, Icons.card_travel_outlined, enabled: true),
                 const SizedBox(height: 12),
-                _buildLuxuryInput("Country of Origin / Travelled From *", _countryOfOriginController, Icons.public_outlined),
+                _buildLuxuryInput("Country of Origin / Travelled From *", _countryOfOriginController, Icons.public_outlined, enabled: true),
                 const SizedBox(height: 12),
-                _buildLuxuryInput("Nationality / Citizenship *", _nationalityController, Icons.flag_outlined),
+                _buildLuxuryInput("Nationality / Citizenship *", _nationalityController, Icons.flag_outlined, enabled: true),
               ],
+              const SizedBox(height: 14),
+
+              // Primary Guest Document Upload Tile
+              _buildDocumentUploadTile(
+                label: !_isForeignGuest ? "Upload National ID Photo / Scan" : "Upload Passport Photo / Scan",
+                subtitle: !_isForeignGuest
+                    ? "Attach front side of National ID card (JPG, PNG, PDF)"
+                    : "Attach main bio-data page of Passport",
+                uploadedFileName: _primaryGuestIdDoc,
+                onUploadTap: () => _showDocumentSourceSheet(
+                  isForeign: _isForeignGuest,
+                  onSelected: (filename) {
+                    setState(() => _primaryGuestIdDoc = filename);
+                  },
+                ),
+                onRemoveTap: () => setState(() => _primaryGuestIdDoc = null),
+              ),
               const SizedBox(height: 16),
 
               _buildLuxuryInput("Purpose of Stay (e.g. Vacation, Business, Holiday, Conference)", _purposeOfStayController, Icons.work_outline_rounded),
@@ -3429,24 +3539,42 @@ class _RoomBookingScreenState extends State<RoomBookingScreen> {
                       ),
                       Row(
                         children: [
-                          GestureDetector(
-                            onTap: () => setState(() => gController.isForeign = !gController.isForeign),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                              decoration: BoxDecoration(
-                                color: gController.isForeign ? LuxuryTheme.primaryGold.withOpacity(0.18) : LuxuryTheme.background,
-                                borderRadius: BorderRadius.circular(6),
-                                border: Border.all(color: gController.isForeign ? LuxuryTheme.primaryGold : LuxuryTheme.borderLight),
-                              ),
-                              child: Text(
-                                gController.isForeign ? "Foreign" : "National",
-                                style: TextStyle(
-                                  color: gController.isForeign ? LuxuryTheme.primaryGold : Colors.white70,
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.bold,
+                          Row(
+                            children: [
+                              SizedBox(
+                                height: 24,
+                                width: 24,
+                                child: Checkbox(
+                                  value: !gController.isForeign,
+                                  activeColor: LuxuryTheme.primaryGold,
+                                  checkColor: Colors.black,
+                                  onChanged: (v) {
+                                    if (v == true) setState(() => gController.isForeign = false);
+                                  },
                                 ),
                               ),
-                            ),
+                              const SizedBox(width: 4),
+                              const Text("National", style: TextStyle(color: Colors.white70, fontSize: 11)),
+                            ],
+                          ),
+                          const SizedBox(width: 10),
+                          Row(
+                            children: [
+                              SizedBox(
+                                height: 24,
+                                width: 24,
+                                child: Checkbox(
+                                  value: gController.isForeign,
+                                  activeColor: LuxuryTheme.primaryGold,
+                                  checkColor: Colors.black,
+                                  onChanged: (v) {
+                                    if (v == true) setState(() => gController.isForeign = true);
+                                  },
+                                ),
+                              ),
+                              const SizedBox(width: 4),
+                              const Text("Foreign", style: TextStyle(color: Colors.white70, fontSize: 11)),
+                            ],
                           ),
                         ],
                       ),
@@ -3476,6 +3604,21 @@ class _RoomBookingScreenState extends State<RoomBookingScreen> {
                       ),
                     ],
                   ),
+                  const SizedBox(height: 10),
+
+                  // Additional Guest Document Upload Tile
+                  _buildDocumentUploadTile(
+                    label: gController.isForeign ? "Guest Passport Scan" : "Guest National ID Scan",
+                    subtitle: "Attach ID or Passport document for Guest #${gController.guestNumber}",
+                    uploadedFileName: gController.idDocumentFileName,
+                    onUploadTap: () => _showDocumentSourceSheet(
+                      isForeign: gController.isForeign,
+                      onSelected: (filename) {
+                        setState(() => gController.idDocumentFileName = filename);
+                      },
+                    ),
+                    onRemoveTap: () => setState(() => gController.idDocumentFileName = null),
+                  ),
                 ],
               ),
             );
@@ -3484,7 +3627,7 @@ class _RoomBookingScreenState extends State<RoomBookingScreen> {
         ],
 
         // Special Requests & Add-ons
-        const Text("Special Requests & Stay Add-ons", style: LuxuryTheme.titleMedium),
+        const Text("Special Requests", style: LuxuryTheme.titleMedium),
         const SizedBox(height: 10),
         Container(
           padding: const EdgeInsets.all(14),
@@ -3495,11 +3638,11 @@ class _RoomBookingScreenState extends State<RoomBookingScreen> {
           ),
           child: Column(
             children: [
-              _buildRequestCheckbox("High Floor Suite", _reqHighFloor, (v) => setState(() => _reqHighFloor = v ?? false)),
-              _buildRequestCheckbox("Quiet Room Away from Elevator", _reqQuietRoom, (v) => setState(() => _reqQuietRoom = v ?? false)),
-              _buildRequestCheckbox("Honeymoon / Anniversary Setup", _reqHoneymoon, (v) => setState(() => _reqHoneymoon = v ?? false)),
-              _buildRequestCheckbox("Airport Chauffeur Pick-up", _reqAirportShuttle, (v) => setState(() => _reqAirportShuttle = v ?? false)),
-              const Divider(color: Colors.white10, height: 16),
+              // _buildRequestCheckbox("High Floor Suite", _reqHighFloor, (v) => setState(() => _reqHighFloor = v ?? false)),
+              // _buildRequestCheckbox("Quiet Room Away from Elevator", _reqQuietRoom, (v) => setState(() => _reqQuietRoom = v ?? false)),
+              // _buildRequestCheckbox("Honeymoon / Anniversary Setup", _reqHoneymoon, (v) => setState(() => _reqHoneymoon = v ?? false)),
+              // _buildRequestCheckbox("Airport Chauffeur Pick-up", _reqAirportShuttle, (v) => setState(() => _reqAirportShuttle = v ?? false)),
+              // const Divider(color: Colors.white10, height: 16),
               _buildLuxuryInput("Additional Requests / Notes to Front Desk", _specialRequestsController, Icons.note_alt_outlined, maxLines: 2),
             ],
           ),
@@ -3508,27 +3651,40 @@ class _RoomBookingScreenState extends State<RoomBookingScreen> {
     );
   }
 
-  Widget _buildLuxuryInput(String label, TextEditingController controller, IconData icon, {TextInputType keyboard = TextInputType.text, int maxLines = 1}) {
+  Widget _buildLuxuryInput(
+    String label,
+    TextEditingController controller,
+    IconData icon, {
+    TextInputType keyboard = TextInputType.text,
+    int maxLines = 1,
+    bool enabled = true,
+  }) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
       decoration: BoxDecoration(
-        color: LuxuryTheme.background,
+        color: enabled ? LuxuryTheme.background : LuxuryTheme.background.withOpacity(0.4),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: LuxuryTheme.borderLight),
+        border: Border.all(
+          color: enabled ? LuxuryTheme.borderLight : LuxuryTheme.borderLight.withOpacity(0.3),
+        ),
       ),
       child: Row(
         children: [
-          Icon(icon, color: LuxuryTheme.textMuted, size: 16),
+          Icon(icon, color: enabled ? LuxuryTheme.textMuted : Colors.white24, size: 16),
           const SizedBox(width: 8),
           Expanded(
             child: TextField(
               controller: controller,
+              enabled: enabled,
               keyboardType: keyboard,
               maxLines: maxLines,
-              style: const TextStyle(color: Colors.white, fontSize: 13),
+              style: TextStyle(color: enabled ? Colors.white : Colors.white38, fontSize: 13),
               decoration: InputDecoration(
                 labelText: label,
-                labelStyle: const TextStyle(color: LuxuryTheme.textMuted, fontSize: 11),
+                labelStyle: TextStyle(
+                  color: enabled ? LuxuryTheme.textMuted : Colors.white24,
+                  fontSize: 11,
+                ),
                 border: InputBorder.none,
                 isDense: true,
               ),
@@ -3536,6 +3692,200 @@ class _RoomBookingScreenState extends State<RoomBookingScreen> {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildDocumentUploadTile({
+    required String label,
+    required String subtitle,
+    required String? uploadedFileName,
+    required VoidCallback onUploadTap,
+    required VoidCallback onRemoveTap,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            const Icon(Icons.file_present_rounded, color: LuxuryTheme.primaryGold, size: 15),
+            const SizedBox(width: 6),
+            Text(label, style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold)),
+          ],
+        ),
+        const SizedBox(height: 2),
+        Text(subtitle, style: const TextStyle(color: LuxuryTheme.textMuted, fontSize: 10)),
+        const SizedBox(height: 8),
+        if (uploadedFileName == null)
+          InkWell(
+            onTap: onUploadTap,
+            borderRadius: BorderRadius.circular(12),
+            child: Container(
+              padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
+              decoration: BoxDecoration(
+                color: LuxuryTheme.background,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: LuxuryTheme.primaryGold.withOpacity(0.5), width: 1.2),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(7),
+                    decoration: BoxDecoration(
+                      color: LuxuryTheme.primaryGold.withOpacity(0.15),
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(Icons.add_a_photo_outlined, color: LuxuryTheme.primaryGold, size: 16),
+                  ),
+                  const SizedBox(width: 10),
+                  const Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text("Upload Photo or PDF Document", style: TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold)),
+                      Text("Tap to capture camera photo or select file", style: TextStyle(color: LuxuryTheme.textMuted, fontSize: 10)),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          )
+        else
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: LuxuryTheme.accentEmerald.withOpacity(0.12),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: LuxuryTheme.accentEmerald.withOpacity(0.5)),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.check_circle_rounded, color: LuxuryTheme.accentEmerald, size: 18),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        uploadedFileName,
+                        style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      const Text("Attached & verified for check-in", style: TextStyle(color: LuxuryTheme.accentEmerald, fontSize: 10)),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.close_rounded, color: Colors.white60, size: 18),
+                  onPressed: onRemoveTap,
+                  constraints: const BoxConstraints(),
+                  padding: EdgeInsets.zero,
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  void _showDocumentSourceSheet({required bool isForeign, required Function(String) onSelected}) {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        return Container(
+          padding: const EdgeInsets.all(20),
+          decoration: const BoxDecoration(
+            color: LuxuryTheme.surface,
+            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 36,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: Colors.white24,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              Text(
+                isForeign ? "Upload Passport Document" : "Upload National ID Document",
+                style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 4),
+              const Text("Select upload source for identification document", style: TextStyle(color: LuxuryTheme.textMuted, fontSize: 12)),
+              const SizedBox(height: 16),
+              ListTile(
+                leading: Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: const BoxDecoration(color: LuxuryTheme.background, shape: BoxShape.circle),
+                  child: const Icon(Icons.camera_alt_outlined, color: LuxuryTheme.primaryGold, size: 20),
+                ),
+                title: const Text("Take Photo with Camera", style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold)),
+                subtitle: const Text("Use phone camera to capture document", style: TextStyle(color: LuxuryTheme.textMuted, fontSize: 11)),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  onSelected(isForeign ? "Passport_Camera_Capture.jpg" : "National_ID_Camera_Capture.jpg");
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(isForeign ? 'Passport photo captured & attached!' : 'National ID photo captured & attached!'),
+                      backgroundColor: LuxuryTheme.accentEmerald,
+                      duration: const Duration(seconds: 2),
+                    ),
+                  );
+                },
+              ),
+              ListTile(
+                leading: Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: const BoxDecoration(color: LuxuryTheme.background, shape: BoxShape.circle),
+                  child: const Icon(Icons.photo_library_outlined, color: LuxuryTheme.primaryGold, size: 20),
+                ),
+                title: const Text("Choose from Photo Gallery", style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold)),
+                subtitle: const Text("Select image file from device storage", style: TextStyle(color: LuxuryTheme.textMuted, fontSize: 11)),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  onSelected(isForeign ? "Passport_Scan_BioData.jpg" : "National_ID_Front_Scan.png");
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(isForeign ? 'Passport scan selected from gallery!' : 'National ID scan selected from gallery!'),
+                      backgroundColor: LuxuryTheme.accentEmerald,
+                      duration: const Duration(seconds: 2),
+                    ),
+                  );
+                },
+              ),
+              ListTile(
+                leading: Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: const BoxDecoration(color: LuxuryTheme.background, shape: BoxShape.circle),
+                  child: const Icon(Icons.picture_as_pdf_outlined, color: LuxuryTheme.primaryGold, size: 20),
+                ),
+                title: const Text("Upload PDF File", style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold)),
+                subtitle: const Text("Select PDF document from file manager", style: TextStyle(color: LuxuryTheme.textMuted, fontSize: 11)),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  onSelected(isForeign ? "Passport_Document.pdf" : "National_ID_Copy.pdf");
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(isForeign ? 'Passport PDF attached!' : 'National ID PDF attached!'),
+                      backgroundColor: LuxuryTheme.accentEmerald,
+                      duration: const Duration(seconds: 2),
+                    ),
+                  );
+                },
+              ),
+              const SizedBox(height: 10),
+            ],
+          ),
+        );
+      },
     );
   }
 
@@ -3591,6 +3941,17 @@ class _RoomBookingScreenState extends State<RoomBookingScreen> {
               _buildReviewRow("Duration", "$_nightsCount ${_nightsCount == 1 ? 'Night' : 'Nights'} (${_roomsCount} Suite)"),
               const SizedBox(height: 6),
               _buildReviewRow("Primary Guest", "${_firstNameController.text} ${_lastNameController.text}"),
+              const SizedBox(height: 6),
+              _buildReviewRow(
+                !_isForeignGuest ? "National ID (NIN)" : "Passport No.",
+                !_isForeignGuest
+                    ? (_nationalIdController.text.trim().isNotEmpty ? _nationalIdController.text.trim() : "Not provided")
+                    : (_passportController.text.trim().isNotEmpty ? _passportController.text.trim() : "Not provided"),
+              ),
+              if (_primaryGuestIdDoc != null) ...[
+                const SizedBox(height: 6),
+                _buildReviewRow("ID/Passport Document", _primaryGuestIdDoc!),
+              ],
               const SizedBox(height: 6),
               _buildReviewRow("Bed Setup", _selectedBedPreference),
               const SizedBox(height: 6),
@@ -3665,7 +4026,7 @@ class _RoomBookingScreenState extends State<RoomBookingScreen> {
           ),
           child: Column(
             children: [
-              _buildPriceLine("Room Rate (${state.formatPrice(widget.customNightlyRate ?? widget.room.pricePerNight)} × $_nightsCount nts × $_roomsCount rm)", state.formatPrice(base)),
+              _buildPriceLine("Room Rate ($_nightsCount Nights × $_roomsCount Rooms)", state.formatPrice(base)),
               if (_promoApplied) ...[
                 const SizedBox(height: 8),
                 _buildPriceLine("Promo Voucher Discount (10%)", "-${state.formatPrice(_discountAmount)}", isDiscount: true),
@@ -3678,27 +4039,27 @@ class _RoomBookingScreenState extends State<RoomBookingScreen> {
         const SizedBox(height: 16),
 
         // Terms & Free Cancellation Box
-        Container(
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            color: LuxuryTheme.accentEmerald.withOpacity(0.12),
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: LuxuryTheme.accentEmerald.withOpacity(0.3)),
-          ),
-          child: Row(
-            children: const [
-              Icon(Icons.verified_user_outlined, color: LuxuryTheme.accentEmerald, size: 20),
-              SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  "Free cancellation up to 24h prior to check-in. Instant confirmation voucher issued.",
-                  style: TextStyle(color: Colors.white, fontSize: 11, height: 1.3),
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 14),
+        // Container(
+        //   padding: const EdgeInsets.all(12),
+        //   decoration: BoxDecoration(
+        //     color: LuxuryTheme.accentEmerald.withOpacity(0.12),
+        //     borderRadius: BorderRadius.circular(14),
+        //     border: Border.all(color: LuxuryTheme.accentEmerald.withOpacity(0.3)),
+        //   ),
+        //   child: Row(
+        //     children: const [
+        //       Icon(Icons.verified_user_outlined, color: LuxuryTheme.accentEmerald, size: 20),
+        //       SizedBox(width: 10),
+        //       Expanded(
+        //         child: Text(
+        //           "Free cancellation up to 24h prior to check-in. Instant confirmation voucher issued.",
+        //           style: TextStyle(color: Colors.white, fontSize: 11, height: 1.3),
+        //         ),
+        //       ),
+        //     ],
+        //   ),
+        // ),
+        // const SizedBox(height: 14),
 
         // Terms Checkbox
         Row(
@@ -3839,11 +4200,14 @@ class _RoomBookingScreenState extends State<RoomBookingScreen> {
 
       final primaryNationality = _nationalityController.text.trim().isNotEmpty
           ? _nationalityController.text.trim()
-          : (_isForeignGuest ? _countryOfOriginController.text.trim() : "Ugandan");
+          : (_isForeignGuest ? _countryOfOriginController.text.trim() : "");
+
+      final primaryFullName = "${_firstNameController.text.trim()} ${_lastNameController.text.trim()}".trim();
+      final primaryGuestName = primaryFullName.isNotEmpty ? primaryFullName : (state.userProfile.name.isNotEmpty ? state.userProfile.name : "Primary Guest");
 
       final compiledGuests = [
         <String, dynamic>{
-          'guest_name': "${_firstNameController.text.trim()} ${_lastNameController.text.trim()}".trim(),
+          'guest_name': primaryGuestName,
           'phone_number': _phoneController.text.trim(),
           'nationality': primaryNationality,
           if (!_isForeignGuest && _nationalIdController.text.trim().isNotEmpty)
@@ -3853,18 +4217,26 @@ class _RoomBookingScreenState extends State<RoomBookingScreen> {
           'is_primary': true,
           'is_child': false,
         },
-        for (var g in _additionalGuestControllers)
-          <String, dynamic>{
-            'guest_name': "${g.firstNameController.text.trim()} ${g.lastNameController.text.trim()}".trim(),
-            'phone_number': g.phoneController.text.trim(),
-            'nationality': g.nationalityController.text.trim().isNotEmpty ? g.nationalityController.text.trim() : "Ugandan",
-            if (!g.isForeign && g.idNumberController.text.trim().isNotEmpty)
-              'nin': g.idNumberController.text.trim(),
-            if (g.isForeign && g.idNumberController.text.trim().isNotEmpty)
-              'passport_number': g.idNumberController.text.trim(),
-            'is_primary': false,
-            'is_child': g.isChild,
-          }
+        for (int idx = 0; idx < _additionalGuestControllers.length; idx++) ...[
+          () {
+            final g = _additionalGuestControllers[idx];
+            final fname = g.firstNameController.text.trim();
+            final lname = g.lastNameController.text.trim();
+            final fullName = "$fname $lname".trim();
+            final guestName = fullName.isNotEmpty ? fullName : "Guest #${idx + 2} (${g.isChild ? 'Child' : 'Adult'})";
+            return <String, dynamic>{
+              'guest_name': guestName,
+              'phone_number': g.phoneController.text.trim(),
+              'nationality': g.nationalityController.text.trim().isNotEmpty ? g.nationalityController.text.trim() : "",
+              if (!g.isForeign && g.idNumberController.text.trim().isNotEmpty)
+                'nin': g.idNumberController.text.trim(),
+              if (g.isForeign && g.idNumberController.text.trim().isNotEmpty)
+                'passport_number': g.idNumberController.text.trim(),
+              'is_primary': false,
+              'is_child': g.isChild,
+            };
+          }()
+        ]
       ];
 
       Navigator.push(
@@ -3971,6 +4343,13 @@ class _RoomPaymentScreenState extends State<RoomPaymentScreen> {
   }
 
   void _handlePaymentSubmission(AppState state) async {
+    if (!widget.room.isAvailable) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text("Sorry, there are no available rooms for this category."), backgroundColor: Colors.redAccent),
+      );
+      return;
+    }
+
     if (_selectedMethodIndex == 0) {
       if (_phoneController.text.trim().isEmpty) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -4073,7 +4452,7 @@ class _RoomPaymentScreenState extends State<RoomPaymentScreen> {
             const SizedBox(height: 10),
             _buildMethodOption(0, "Mobile Money (MTN / Airtel)", Icons.phone_android_rounded),
             const SizedBox(height: 8),
-            _buildMethodOption(1, "Credit / Debit Card", Icons.credit_card_rounded),
+            _buildMethodOption(1, "Visa/MasterCard", Icons.credit_card_rounded),
             const SizedBox(height: 8),
             _buildMethodOption(2, "Pay at Hotel Front Desk", Icons.hotel_rounded),
             

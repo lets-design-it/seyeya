@@ -143,53 +143,130 @@ async def create_reservation(
                 await db.refresh(customer_obj)
             request.customer_id = customer_obj.customer_id
 
-        # 2. Resolve Room
+        # 2. Resolve Room & Room Category strictly
         repo = AccommodationRepository(db)
-        room = await repo.get_room_by_id(request.room_id)
-        if not room:
-            rm_res = await db.execute(select(Room).options(selectinload(Room.category)).where(Room.room_category_id == request.room_id))
+        target_room_id = request.room_id
+        room = None
+        
+        # Check if target_room_id matches a RoomCategory.room_category_id
+        cat_res = await db.execute(select(RoomCategory).where(RoomCategory.room_category_id == target_room_id))
+        category_obj = cat_res.scalars().first()
+        
+        if category_obj:
+            # Find an active, available room specifically in this chosen category
+            rm_res = await db.execute(
+                select(Room)
+                .options(selectinload(Room.category))
+                .where(
+                    Room.room_category_id == category_obj.room_category_id,
+                    Room.is_active == True,
+                    Room.room_status == "Available"
+                )
+            )
             room = rm_res.scalars().first()
+            
+            # If no room marked 'Available', get any active room in THIS category
             if not room:
-                rm_res = await db.execute(select(Room).options(selectinload(Room.category)))
+                rm_res = await db.execute(
+                    select(Room)
+                    .options(selectinload(Room.category))
+                    .where(
+                        Room.room_category_id == category_obj.room_category_id,
+                        Room.is_active == True
+                    )
+                )
                 room = rm_res.scalars().first()
+                
+            # If no room row exists for this category in DB yet, create a room row explicitly assigned to this category
             if not room:
-                cat_res = await db.execute(select(RoomCategory))
-                cat = cat_res.scalars().first()
-                if not cat:
-                    cat = RoomCategory(category_name="Deluxe Suite", base_rate_usd=150.0, description="Luxury Suite")
-                    db.add(cat)
-                    await db.commit()
-                    await db.refresh(cat)
-                room = Room(room_number="101", room_category_id=cat.room_category_id, is_active=True, is_available=True)
+                room_num = f"{category_obj.category_name[:3].upper()}-101"
+                room = Room(
+                    room_number=room_num,
+                    room_category_id=category_obj.room_category_id,
+                    is_active=True,
+                    room_status="Available"
+                )
                 db.add(room)
                 await db.commit()
                 await db.refresh(room)
-                room = await repo.get_room_by_id(room.room_id)
+                rm_res = await db.execute(
+                    select(Room)
+                    .options(selectinload(Room.category))
+                    .where(Room.room_id == room.room_id)
+                )
+                room = rm_res.scalar_one()
+        else:
+            # Check if target_room_id is a specific Room.room_id
+            rm_res = await db.execute(
+                select(Room)
+                .options(selectinload(Room.category))
+                .where(Room.room_id == target_room_id)
+            )
+            room = rm_res.scalars().first()
+            
+            if not room:
+                rm_res = await db.execute(select(Room).options(selectinload(Room.category)))
+                room = rm_res.scalars().first()
+                if not room:
+                    cat_res = await db.execute(select(RoomCategory))
+                    cat = cat_res.scalars().first()
+                    if not cat:
+                        cat = RoomCategory(category_name="Deluxe Suite", base_rate_usd=150.0, description="Luxury Suite")
+                        db.add(cat)
+                        await db.commit()
+                        await db.refresh(cat)
+                    room = Room(room_number="101", room_category_id=cat.room_category_id, is_active=True, room_status="Available")
+                    db.add(room)
+                    await db.commit()
+                    await db.refresh(room)
 
         request.room_id = room.room_id
 
+        # 3. Check Room Availability & Category Status
+        if room and (getattr(room, 'room_status', 'Available') != 'Available' or getattr(room, 'is_active', True) is False):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Sorry, this suite category is currently fully booked or unavailable."
+            )
+
+        # Check for overlapping active reservations for this room
+        overlap_res = await db.execute(
+            select(AccommodationReservation).where(
+                AccommodationReservation.room_id == room.room_id,
+                AccommodationReservation.reservation_status.in_(["CONFIRMED", "CHECKED_IN", "RESERVED"]),
+                AccommodationReservation.check_in_date < request.check_out_date,
+                AccommodationReservation.check_out_date > request.check_in_date,
+            )
+        )
+        if overlap_res.scalars().first():
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="No available rooms remaining for this category on your chosen check-in & check-out dates. Please select another suite category or stay dates."
+            )
+
+        # Calculate guests & capacity
         adults_count = request.num_adults if request.num_adults > 0 else 1
         children_count = request.num_children
         
-        # Validate capacity levels
-        adults_count = sum(1 for g in request.guests if not g.is_child)
-        children_count = sum(1 for g in request.guests if g.is_child)
-        
-        if not request.guests:
-            adults_count = request.num_adults
-            children_count = request.num_children
-            
         max_occ = getattr(room, 'max_occupancy', None)
         if max_occ is None and hasattr(room, 'category') and room.category:
             max_occ = getattr(room.category, 'max_occupancy', None)
         if max_occ is None:
-            max_occ = 2
+            max_occ = 4
 
         if adults_count > max_occ:
-            raise ValueError(f"Room maximum capacity is {max_occ} adults. You cannot add {adults_count} adults.")
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Room maximum capacity is {max_occ} guests. You cannot add {adults_count} adults."
+            )
         
-        rate_per_night = getattr(room.category, 'base_rate', 0)
-        total_amount = rate_per_night * num_nights
+        # Determine correct pricing (use total_amount sent from frontend if provided)
+        if request.total_amount is not None and float(request.total_amount) > 0:
+            total_amount = Decimal(str(request.total_amount))
+            rate_per_night = total_amount / Decimal(str(num_nights))
+        else:
+            rate_per_night = getattr(room.category, 'base_rate', 150.0) if (hasattr(room, 'category') and room.category) else getattr(room, 'price_per_night', 150.0)
+            total_amount = Decimal(str(rate_per_night)) * Decimal(str(num_nights))
         
         reservation = await service.create_reservation(
             customer_id=request.customer_id,
@@ -204,38 +281,51 @@ async def create_reservation(
         reservation.num_adults = adults_count
         reservation.num_children = children_count
         reservation.special_requests = request.special_requests
+        reservation.amount_paid = total_amount
         
         db.add(reservation)
         await db.commit()
         await db.refresh(reservation)
 
+        # Process and record ALL registered guests
+        total_expected_guests = max(adults_count + children_count, len(request.guests) if request.guests else 1)
+        processed_guests = []
+
         if request.guests:
-            for g in request.guests:
+            for idx, g in enumerate(request.guests):
+                g_name = g.guest_name.strip() if g.guest_name else ""
+                if not g_name:
+                    g_name = customer_obj.full_name if idx == 0 else f"Guest #{idx + 1}"
+
                 g_detail = GuestCheckInDetail(
                     reservation_id=reservation.reservation_id,
                     customer_id=g.customer_id or customer_obj.customer_id,
-                    guest_name=g.guest_name,
-                    nationality=g.nationality,
-                    phone_number=g.phone_number,
+                    guest_name=g_name,
+                    nationality=g.nationality or customer_obj.nationality or "Ugandan",
+                    phone_number=g.phone_number or customer_obj.phone_number,
                     passport_number=g.passport_number,
                     nin=g.nin,
-                    is_primary=g.is_primary,
+                    is_primary=(idx == 0 or g.is_primary),
                     is_child=g.is_child
                 )
                 db.add(g_detail)
-        else:
-            guest_detail = GuestCheckInDetail(
-                reservation_id=reservation.reservation_id,
-                customer_id=customer_obj.customer_id,
-                guest_name=customer_obj.full_name,
-                nationality=customer_obj.nationality,
-                phone_number=customer_obj.phone_number,
-                passport_number=customer_obj.passport_number,
-                nin=customer_obj.nin,
-                is_primary=True,
-                is_child=False
-            )
-            db.add(guest_detail)
+                processed_guests.append(g_detail)
+
+        existing_count = len(processed_guests)
+        if existing_count < total_expected_guests:
+            for extra_idx in range(existing_count + 1, total_expected_guests + 1):
+                is_child_guest = extra_idx > adults_count
+                guest_detail = GuestCheckInDetail(
+                    reservation_id=reservation.reservation_id,
+                    customer_id=customer_obj.customer_id,
+                    guest_name=f"Guest #{extra_idx} ({'Child' if is_child_guest else 'Adult'})",
+                    nationality=customer_obj.nationality or "Ugandan",
+                    phone_number=customer_obj.phone_number,
+                    is_primary=(extra_idx == 1 and existing_count == 0),
+                    is_child=is_child_guest
+                )
+                db.add(guest_detail)
+
         await db.commit()
         
         result = await db.execute(
@@ -1366,49 +1456,3 @@ async def assign_policy_to_category(
         .where(RoomPolicy.id == policy_assignment.id)
     )
     return result.scalar_one()
-
-@router.put("/categories/{category_id}/policies/{assignment_id}", response_model=RoomPolicyResponse)
-async def update_room_policy(
-    category_id: int,
-    assignment_id: int,
-    request: RoomPolicyUpdate,
-    db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(get_current_user)
-):
-    from app.models import RoomPolicy, Policy
-    from sqlalchemy.orm import selectinload
-    result = await db.execute(
-        select(RoomPolicy)
-        .options(selectinload(RoomPolicy.policy))
-        .where(
-            and_(RoomPolicy.id == assignment_id, RoomPolicy.room_category_id == category_id)
-        )
-    )
-    policy_assignment = result.scalar_one_or_none()
-    if not policy_assignment:
-        raise HTTPException(status_code=404, detail="Policy assignment not found")
-        
-    for key, value in request.model_dump(exclude_unset=True).items():
-        setattr(policy_assignment, key, value)
-        
-    await db.commit()
-    await db.refresh(policy_assignment)
-    return policy_assignment
-
-@router.delete("/categories/{category_id}/policies/{assignment_id}")
-async def delete_room_policy(
-    category_id: int,
-    assignment_id: int,
-    db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(get_current_user)
-):
-    from app.models import RoomPolicy
-    result = await db.execute(select(RoomPolicy).where(
-        and_(RoomPolicy.id == assignment_id, RoomPolicy.room_category_id == category_id)
-    ))
-    policy_assignment = result.scalar_one_or_none()
-    if not policy_assignment:
-        raise HTTPException(status_code=404, detail="Policy assignment not found")
-    await db.delete(policy_assignment)
-    await db.commit()
-    return {"message": "Deleted successfully"}
