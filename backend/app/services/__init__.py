@@ -726,25 +726,15 @@ class RestaurantOrderService:
             except Exception:
                 pass
             
-            tax_rate = vat_percent / Decimal("100.00")
-            tax = total * tax_rate
+            if vat_percent > 0:
+                tax = round(total * (vat_percent / (Decimal("100.00") + vat_percent)), 2)
+            else:
+                tax = Decimal(0)
             
             order.tax_amount = tax
-            order.sub_total = total
-            order.total_amount = total + charge + tax
-            
-            paid_amount = Decimal(str(amount_paid)) if amount_paid is not None else Decimal(0)
-            order.amount_paid = paid_amount
-            order.balance_due = order.total_amount - paid_amount
-            
-            if payment_status:
-                order.payment_status = payment_status
-            elif paid_amount >= order.total_amount and order.total_amount > Decimal(0):
-                order.payment_status = "Paid"
-            elif paid_amount > Decimal(0):
-                order.payment_status = "Partially Paid"
-            else:
-                order.payment_status = "Pending"
+            order.sub_total = total - tax
+            order.total_amount = total + charge
+            order.balance_due = order.total_amount - (order.amount_paid or Decimal(0))
         
         self.db.add(order)
         await self.db.commit()
@@ -818,13 +808,13 @@ class RestaurantOrderService:
         await self.db.commit()
         return await self.get_order(order_id)
 
-    async def get_customer_orders(self, customer_id: int, skip: int = 0, limit: int = 50) -> List[RestaurantOrder]:
+    async def get_customer_orders(self, customer_id: int, skip: int = 0, limit: Optional[int] = None) -> List[RestaurantOrder]:
         """Get orders for a customer"""
         return await self.order_repo.get_customer_orders(customer_id, skip=skip, limit=limit)
 
-    async def get_all_orders(self, skip: int = 0, limit: int = 50) -> List[RestaurantOrder]:
+    async def get_all_orders(self, skip: int = 0, limit: Optional[int] = None) -> List[RestaurantOrder]:
         """Get all restaurant orders"""
-        result = await self.db.execute(
+        query = (
             select(RestaurantOrder)
             .options(
                 selectinload(RestaurantOrder.items).selectinload(OrderItem.extras).selectinload(OrderItemExtra.extra),
@@ -832,11 +822,12 @@ class RestaurantOrderService:
                 selectinload(RestaurantOrder.items).selectinload(OrderItem.accompaniment),
                 selectinload(RestaurantOrder.items).selectinload(OrderItem.menu_item)
             )
-            .order_by(RestaurantOrder.created_at.desc())
-            .execution_options(populate_existing=True)
-            .offset(skip)
-            .limit(limit)
         )
+        if skip:
+            query = query.offset(skip)
+        if limit is not None:
+            query = query.limit(limit)
+        result = await self.db.execute(query)
         return result.scalars().all()
 
     async def delete_order(self, order_id: int) -> bool:

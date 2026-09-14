@@ -329,10 +329,16 @@ async def create_order(
             payment_method=request.payment_method,
             payment_status=request.payment_status
         )
-        log_res = f"✅ [BACKEND ORDER CREATED] -> Order ID: {created_order.order_id}, Ref: {created_order.order_number}, Total: {created_order.total_amount}\n"
-        sys.stderr.write(log_res)
-        sys.stderr.flush()
-        return created_order
+        
+        # Set additional fields
+        created_order.seating_location = request.seating_location
+        created_order.allergy_info = request.allergy_info
+        created_order.assigned_waiter = request.assigned_waiter
+        
+        db.add(created_order)
+        await db.commit()
+        
+        return await service.get_order(created_order.order_id)
     except Exception as e:
         log_err = f"❌ [BACKEND ORDER CREATION ERROR] -> {str(e)}\n"
         sys.stderr.write(log_err)
@@ -347,7 +353,7 @@ async def create_order(
 async def list_orders(
     customer_id: Optional[int] = None,
     skip: int = 0,
-    limit: int = 50,
+    limit: Optional[int] = None,
     db: AsyncSession = Depends(get_db),
     current_user: dict = Depends(get_current_user)
 ):
@@ -406,6 +412,17 @@ async def update_order(
         if request.amount_paid is not None:
             order.amount_paid = request.amount_paid
             order.balance_due = order.total_amount - request.amount_paid
+            
+        update_fields = [
+            "seating_location", "delivery_option", "delivery_address",
+            "delivery_lat", "delivery_lng", "delivery_charge",
+            "preferred_time", "special_instr", "allergy_info",
+            "assigned_waiter", "tracking_number"
+        ]
+        for field in update_fields:
+            val = getattr(request, field, None)
+            if val is not None:
+                setattr(order, field, val)
         
         db.add(order)
         await db.commit()

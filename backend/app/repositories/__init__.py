@@ -10,6 +10,7 @@ from decimal import Decimal
 from app.models import (
     User, Customer, RestaurantOrder, AccommodationReservation, 
     ConferenceReservation, MenuItem, MenuCategory, Room, RoomCategory, ConferenceHall,
+    ConferenceFacility, ConferenceHallFacility, ConferenceBookingFacility,
     Payment, CustomerReview, OrderItem, OrderItemExtra, MenuExtra, MenuChoice, MenuAccompaniment,
     Role, Permission, PermissionGroup, UserRole, RolePermission, PasswordResetToken,
     RoomAmenity, Amenity, RoomRatePlan, RoomPolicy
@@ -771,9 +772,9 @@ class RestaurantOrderRepository:
         )
         return result.scalar_one_or_none()
     
-    async def get_customer_orders(self, customer_id: int, skip: int = 0, limit: int = 50) -> List[RestaurantOrder]:
+    async def get_customer_orders(self, customer_id: int, skip: int = 0, limit: Optional[int] = None) -> List[RestaurantOrder]:
         """Get orders for a customer"""
-        result = await self.db.execute(
+        query = (
             select(RestaurantOrder)
             .where(RestaurantOrder.customer_id == customer_id)
             .options(
@@ -782,11 +783,12 @@ class RestaurantOrderRepository:
                 selectinload(RestaurantOrder.items).selectinload(OrderItem.accompaniment),
                 selectinload(RestaurantOrder.items).selectinload(OrderItem.menu_item)
             )
-            .order_by(RestaurantOrder.created_at.desc())
-            .execution_options(populate_existing=True)
-            .offset(skip)
-            .limit(limit)
         )
+        if skip:
+            query = query.offset(skip)
+        if limit is not None:
+            query = query.limit(limit)
+        result = await self.db.execute(query)
         return result.scalars().all()
 
     async def delete_order(self, order_id: int) -> bool:
@@ -912,11 +914,17 @@ class ConferenceRepository:
     async def get_all_halls(self) -> List[ConferenceHall]:
         """Get all conference halls"""
         result = await self.db.execute(
-            select(ConferenceHall).where(ConferenceHall.is_active == True)
+            select(ConferenceHall)
+            .options(
+                selectinload(ConferenceHall.facilities)
+                .selectinload(ConferenceHallFacility.facility)
+                .selectinload(ConferenceFacility.category_relation)
+            )
+            .where(ConferenceHall.is_active == True)
         )
         return result.scalars().all()
     
-    async def create_hall(self, hall_name: str, capacity: int, hourly_rate, half_day_rate, full_day_rate, description: Optional[str] = None, amenities: Optional[str] = None) -> ConferenceHall:
+    async def create_hall(self, hall_name: str, capacity: int, hourly_rate, half_day_rate, full_day_rate, description: Optional[str] = None, facility_ids: Optional[List[int]] = None) -> ConferenceHall:
         """Create a new conference hall"""
         hall = ConferenceHall(
             hall_name=hall_name,
@@ -925,19 +933,41 @@ class ConferenceRepository:
             half_day_rate=half_day_rate,
             full_day_rate=full_day_rate,
             description=description,
-            amenities=amenities,
             is_active=True
         )
         self.db.add(hall)
+        await self.db.flush()
+        
+        if facility_ids:
+            for facility_id in facility_ids:
+                hall_facility = ConferenceHallFacility(
+                    hall_id=hall.hall_id,
+                    facility_id=facility_id,
+                    status="Available"
+                )
+                self.db.add(hall_facility)
+                
         await self.db.commit()
         await self.db.refresh(hall)
-        return hall
+        
+        # Load the newly created hall with its facilities
+        return await self.get_hall_by_id(hall.hall_id)
     
     async def get_all_reservations(self, customer_id: Optional[int] = None) -> List[ConferenceReservation]:
         """Get all conference reservations, optionally filtered by customer_id"""
         query = (
             select(ConferenceReservation)
-            .options(selectinload(ConferenceReservation.customer), selectinload(ConferenceReservation.hall))
+            .options(
+                selectinload(ConferenceReservation.customer), 
+                selectinload(ConferenceReservation.hall)
+                .selectinload(ConferenceHall.facilities)
+                .selectinload(ConferenceHallFacility.facility)
+                .selectinload(ConferenceFacility.category_relation),
+                selectinload(ConferenceReservation.facility_bookings)
+                .selectinload(ConferenceBookingFacility.facility)
+                .selectinload(ConferenceFacility.category_relation)
+            )
+            .order_by(ConferenceReservation.created_at.desc())
         )
         if customer_id is not None:
             query = query.where(ConferenceReservation.customer_id == customer_id)
@@ -948,11 +978,17 @@ class ConferenceRepository:
     async def get_hall_by_id(self, hall_id: int) -> Optional[ConferenceHall]:
         """Get hall by ID"""
         result = await self.db.execute(
-            select(ConferenceHall).where(ConferenceHall.hall_id == hall_id)
+            select(ConferenceHall)
+            .options(
+                selectinload(ConferenceHall.facilities)
+                .selectinload(ConferenceHallFacility.facility)
+                .selectinload(ConferenceFacility.category_relation)
+            )
+            .where(ConferenceHall.hall_id == hall_id)
         )
         return result.scalar_one_or_none()
     
-    async def create_reservation(self, customer_id: int, hall_id: int, event_name: str, event_start_date, event_end_date, start_time, end_time, num_participants: int, booking_type: str, reservation_code: str, total_amount) -> ConferenceReservation:
+    async def create_reservation(self, customer_id: int, hall_id: int, event_name: str, event_start_date, event_end_date, start_time, end_time, num_participants: int, booking_type: str, reservation_code: str, total_amount, subtotal, hall_unit_price, payment_responsibility: str) -> ConferenceReservation:
         """Create a new conference reservation"""
         reservation = ConferenceReservation(
             customer_id=customer_id,
@@ -966,19 +1002,33 @@ class ConferenceRepository:
             booking_type=booking_type,
             reservation_code=reservation_code,
             total_amount=total_amount,
+            subtotal=subtotal,
+            hall_unit_price=hall_unit_price,
+            payment_responsibility=payment_responsibility,
+            amount_paid=Decimal(0),
+            balance_due=total_amount,
             reservation_status="Pending",
             payment_status="Pending"
         )
         self.db.add(reservation)
         await self.db.commit()
         await self.db.refresh(reservation)
-        return reservation
+        return await self.get_reservation_by_id(reservation.conference_res_id)
     
     async def get_reservation_by_id(self, conference_res_id: int) -> Optional[ConferenceReservation]:
         """Get reservation by ID"""
         result = await self.db.execute(
             select(ConferenceReservation)
-            .options(selectinload(ConferenceReservation.customer), selectinload(ConferenceReservation.hall))
+            .options(
+                selectinload(ConferenceReservation.customer), 
+                selectinload(ConferenceReservation.hall)
+                .selectinload(ConferenceHall.facilities)
+                .selectinload(ConferenceHallFacility.facility)
+                .selectinload(ConferenceFacility.category_relation),
+                selectinload(ConferenceReservation.facility_bookings)
+                .selectinload(ConferenceBookingFacility.facility)
+                .selectinload(ConferenceFacility.category_relation)
+            )
             .where(ConferenceReservation.conference_res_id == conference_res_id)
         )
         return result.scalar_one_or_none()

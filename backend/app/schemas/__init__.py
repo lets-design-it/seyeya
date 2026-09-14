@@ -400,6 +400,7 @@ class MenuItemResponse(BaseModel):
     image_url: Optional[str] = None
     allergen_info: Optional[str] = None
     preparation_time: Optional[int] = None
+    is_vat_inclusive: Optional[bool] = True
     is_available: bool
     is_active: bool
     extras: Optional[List[MenuExtraResponse]] = []
@@ -419,6 +420,7 @@ class MenuItemCreate(BaseModel):
     image_url: Optional[str] = None
     allergen_info: Optional[str] = None
     preparation_time: Optional[int] = None
+    is_vat_inclusive: Optional[bool] = True
     is_available: Optional[bool] = True
     is_active: Optional[bool] = True
 
@@ -432,6 +434,7 @@ class MenuItemUpdate(BaseModel):
     image_url: Optional[str] = None
     allergen_info: Optional[str] = None
     preparation_time: Optional[int] = None
+    is_vat_inclusive: Optional[bool] = None
     is_available: Optional[bool] = None
     is_active: Optional[bool] = None
 
@@ -477,9 +480,8 @@ class RestaurantOrderCreate(BaseModel):
     delivery_charge: Optional[Decimal] = None
     preferred_time: Optional[datetime] = None
     special_instr: Optional[str] = None
-    amount_paid: Optional[Decimal] = None
-    payment_method: Optional[str] = None
-    payment_status: Optional[str] = None
+    allergy_info: Optional[str] = None
+    assigned_waiter: Optional[int] = None
     items: List[OrderItemCreate]
 
 
@@ -487,6 +489,17 @@ class RestaurantOrderUpdate(BaseModel):
     order_status: Optional[str] = None
     payment_status: Optional[str] = None
     amount_paid: Optional[Decimal] = None
+    seating_location: Optional[str] = None
+    delivery_option: Optional[str] = None
+    delivery_address: Optional[str] = None
+    delivery_lat: Optional[Decimal] = None
+    delivery_lng: Optional[Decimal] = None
+    delivery_charge: Optional[Decimal] = None
+    preferred_time: Optional[datetime] = None
+    special_instr: Optional[str] = None
+    allergy_info: Optional[str] = None
+    assigned_waiter: Optional[int] = None
+    tracking_number: Optional[str] = None
 
 
 class OrderItemExtraResponse(BaseModel):
@@ -553,16 +566,24 @@ class RestaurantOrderResponse(BaseModel):
     order_number: str
     seating_location: Optional[str] = None
     delivery_option: Optional[str] = None
+    delivery_address: Optional[str] = None
+    delivery_lat: Optional[Decimal] = None
+    delivery_lng: Optional[Decimal] = None
     delivery_distance_km: Optional[Decimal] = Decimal(0)
     price_per_km_used: Optional[Decimal] = Decimal(0)
     delivery_charge: Optional[Decimal] = Decimal(0)
     tax_amount: Optional[Decimal] = Decimal(0)
+    preferred_time: Optional[datetime] = None
+    special_instr: Optional[str] = None
+    allergy_info: Optional[str] = None
     sub_total: Optional[Decimal] = Decimal(0)
     total_amount: Optional[Decimal] = Decimal(0)
     amount_paid: Optional[Decimal] = Decimal(0)
     balance_due: Optional[Decimal] = Decimal(0)
     order_status: Optional[str] = "Pending"
     payment_status: Optional[str] = "Pending"
+    assigned_waiter: Optional[int] = None
+    tracking_number: Optional[str] = None
     items: List[OrderItemResponse]
     created_at: datetime
     updated_at: datetime
@@ -1263,6 +1284,7 @@ class RoomCategoryCreate(BaseModel):
     room_size: Optional[float] = Field(None, gt=0)
     room_size_unit: Optional[str] = "m²"
     max_occupancy: int = Field(2, gt=0)
+    is_vat_inclusive: Optional[bool] = True
     is_active: bool = True
     photos: Optional[List[str]] = []
     beds: List[BedItem] = []
@@ -1286,6 +1308,7 @@ class RoomCategoryUpdate(BaseModel):
     room_size: Optional[float] = Field(None, gt=0)
     room_size_unit: Optional[str] = None
     max_occupancy: Optional[int] = Field(None, gt=0)
+    is_vat_inclusive: Optional[bool] = None
     is_active: Optional[bool] = None
     photos: Optional[List[str]] = None
     beds: Optional[List[BedItem]] = None
@@ -1432,22 +1455,26 @@ class AccommodationReservationResponse(BaseModel):
 class ConferenceHallCreate(BaseModel):
     hall_name: str
     capacity: int
+    standard_price: Optional[Decimal] = None
     hourly_rate: Optional[Decimal] = None
     half_day_rate: Optional[Decimal] = None
     full_day_rate: Optional[Decimal] = None
     description: Optional[str] = None
-    amenities: Optional[str] = None
+    image: Optional[str] = None
+    facility_ids: Optional[List[int]] = []
 
 
 class ConferenceHallResponse(BaseModel):
     hall_id: int
     hall_name: str
     capacity: int
+    standard_price: Optional[Decimal] = None
     hourly_rate: Optional[Decimal] = None
     full_day_rate: Optional[Decimal] = None
     half_day_rate: Optional[Decimal] = None
     description: Optional[str] = None
-    amenities: Optional[str] = None
+    image: Optional[str] = None
+    facilities: List["ConferenceHallFacilityResponse"] = []
     
     class Config:
         from_attributes = True
@@ -1495,9 +1522,9 @@ class ConferenceReservationCreate(BaseModel):
     end_time: time
     num_participants: int
     booking_type: str
+    payment_responsibility: Optional[str] = "Individual"
     special_requests: Optional[str] = None
-    resources: Optional[List[ConferenceResourceBookingCreate]] = None
-    meals: Optional[List[ConferenceMealBookingCreate]] = None
+    facilities: Optional[List['ConferenceBookingFacilityCreate']] = None
 
 
 class ConferenceReservationUpdate(BaseModel):
@@ -1517,7 +1544,10 @@ class ConferenceReservationResponse(BaseModel):
     start_time: time
     end_time: time
     booking_type: str
+    payment_responsibility: str
     num_participants: int
+    hall_unit_price: Decimal
+    subtotal: Decimal
     total_amount: Decimal
     amount_paid: Decimal
     balance_due: Decimal
@@ -1527,6 +1557,7 @@ class ConferenceReservationResponse(BaseModel):
     updated_at: datetime
     customer: Optional[CustomerResponse] = None
     hall: Optional[ConferenceHallResponse] = None
+    facilities: Optional[List['ConferenceBookingFacilityResponse']] = Field(None, alias="facility_bookings")
     
     class Config:
         from_attributes = True
@@ -1574,12 +1605,43 @@ class ConferenceEventResponse(BaseModel):
         from_attributes = True
 
 
+class ConferenceFacilityCategoryBase(BaseModel):
+    name: str
+    description: Optional[str] = None
+    icon_name: Optional[str] = "Folder"
+    is_active: Optional[bool] = True
+
+
+class ConferenceFacilityCategoryCreate(ConferenceFacilityCategoryBase):
+    pass
+
+
+class ConferenceFacilityCategoryUpdate(BaseModel):
+    name: Optional[str] = None
+    description: Optional[str] = None
+    icon_name: Optional[str] = None
+    is_active: Optional[bool] = None
+
+
+class ConferenceFacilityCategoryResponse(ConferenceFacilityCategoryBase):
+    id: int
+    created_at: Optional[datetime] = None
+    facilities: List["ConferenceFacilityResponse"] = []
+
+    class Config:
+        from_attributes = True
+
+
 class ConferenceFacilityBase(BaseModel):
     name: str
+    category_id: Optional[int] = None
     category: Optional[str] = "General Services"
     description: Optional[str] = None
+    price: Decimal = Decimal('0.00')
+    pricing_type: Optional[str] = "FIXED"
     icon_name: Optional[str] = "Sparkles"
     is_active: Optional[bool] = True
+    price: Optional[float] = 0.0
 
 
 class ConferenceFacilityCreate(ConferenceFacilityBase):
@@ -1588,10 +1650,14 @@ class ConferenceFacilityCreate(ConferenceFacilityBase):
 
 class ConferenceFacilityUpdate(BaseModel):
     name: Optional[str] = None
+    category_id: Optional[int] = None
     category: Optional[str] = None
     description: Optional[str] = None
+    price: Optional[Decimal] = None
+    pricing_type: Optional[str] = None
     icon_name: Optional[str] = None
     is_active: Optional[bool] = None
+    price: Optional[float] = None
 
 
 class ConferenceFacilityResponse(ConferenceFacilityBase):
@@ -1601,6 +1667,40 @@ class ConferenceFacilityResponse(ConferenceFacilityBase):
 
     class Config:
         from_attributes = True
+
+
+class ConferenceHallFacilityResponse(BaseModel):
+    id: int
+    hall_id: int
+    facility_id: int
+    status: str
+    facility: Optional[ConferenceFacilityResponse] = None
+    
+    class Config:
+        from_attributes = True
+
+
+class ConferenceBookingFacilityCreate(BaseModel):
+    facility_id: int
+    quantity: int = 1
+
+
+class ConferenceBookingFacilityResponse(BaseModel):
+    id: int
+    booking_id: int
+    facility_id: int
+    quantity: int
+    unit_price: Decimal
+    total_price: Decimal
+    facility: Optional[ConferenceFacilityResponse] = None
+
+    class Config:
+        from_attributes = True
+
+ConferenceReservationCreate.model_rebuild()
+ConferenceReservationResponse.model_rebuild()
+ConferenceHallFacilityResponse.model_rebuild()
+ConferenceHallResponse.model_rebuild()
 
 
 # =====================================================================
@@ -2256,3 +2356,105 @@ class NotificationStatistics(BaseModel):
     deleted_count: int
     category_counts: dict
 
+
+# =====================================================================
+# REPORT SCHEMAS
+# =====================================================================
+
+class ReportExecutiveSummary(BaseModel):
+    total_revenue_ugx: Decimal
+    total_revenue_usd: Decimal
+    lodge_revenue: Decimal
+    restaurant_revenue: Decimal
+    conference_revenue: Decimal
+    crm_revenue: Decimal
+    active_checkins: int
+    pending_orders: int
+    pending_quotes: int
+    distribution_data: List[dict]
+    monthly_trend_data: List[dict]
+
+
+class StaffPerformanceItem(BaseModel):
+    user_id: int
+    full_name: str
+    email: str
+    roles: List[str]
+    orders_managed_count: int
+    orders_managed_value: Decimal
+    reservations_managed_count: int
+    reservations_managed_value: Decimal
+    accounts_created_count: int
+    cancellations_count: int
+    cash_collected: Decimal
+    card_collected: Decimal
+    mobile_money_collected: Decimal
+    total_financial_collected: Decimal
+    last_active: Optional[datetime] = None
+
+
+class StaffPerformanceResponse(BaseModel):
+    period_start: Optional[datetime] = None
+    period_end: Optional[datetime] = None
+    staff_members: List[StaffPerformanceItem]
+    total_managed_value: Decimal
+
+
+class GuestAnalyticsResponse(BaseModel):
+    total_guests: int
+    online_registered_count: int
+    staff_provisioned_count: int
+    contract_clients_count: int
+    child_guests_count: int
+    total_guest_spend: Decimal
+    top_spending_guests: List[dict]
+
+
+class GuestTimelineEvent(BaseModel):
+    id: str
+    event_type: str  # Accommodation | Restaurant | Conference | Payment
+    title: str
+    date: datetime
+    amount: Decimal
+    status: str
+    details: dict
+
+
+class GuestHistory360Response(BaseModel):
+    customer_id: int
+    customer_code: str
+    full_name: str
+    email: Optional[str] = None
+    phone_number: Optional[str] = None
+    customer_type: str
+    created_at: datetime
+    total_spent: Decimal
+    visit_count: int
+    timeline: List[GuestTimelineEvent]
+
+
+class SalesChannelResponse(BaseModel):
+    restaurant_eat_in_count: int
+    restaurant_eat_in_value: Decimal
+    restaurant_room_service_count: int
+    restaurant_room_service_value: Decimal
+    restaurant_external_delivery_count: int
+    restaurant_external_delivery_value: Decimal
+    accommodation_online_count: int
+    accommodation_online_value: Decimal
+    accommodation_front_desk_count: int
+    accommodation_front_desk_value: Decimal
+
+
+class FinancialVatResponse(BaseModel):
+    gross_sales_ugx: Decimal
+    taxable_subtotal: Decimal
+    vat_collected_ugx: Decimal  # 18% VAT
+    delivery_charge_total: Decimal
+    amount_paid_total: Decimal
+    balance_due_total: Decimal
+    payment_method_breakdown: List[dict]
+
+
+# Rebuild schemas with forward references
+ConferenceFacilityCategoryResponse.model_rebuild()
