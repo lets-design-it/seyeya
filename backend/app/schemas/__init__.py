@@ -477,6 +477,9 @@ class RestaurantOrderCreate(BaseModel):
     delivery_charge: Optional[Decimal] = None
     preferred_time: Optional[datetime] = None
     special_instr: Optional[str] = None
+    amount_paid: Optional[Decimal] = None
+    payment_method: Optional[str] = None
+    payment_status: Optional[str] = None
     items: List[OrderItemCreate]
 
 

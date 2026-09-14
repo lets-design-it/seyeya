@@ -1,11 +1,9 @@
-import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import '../../theme/hotel_theme.dart';
 import '../../widgets/glass_widgets.dart';
 import '../../widgets/error_dialog.dart';
 import '../../state/app_state.dart';
 import '../main_navigation.dart';
-import '../../widgets/video_background.dart';
 
 // ============== CUSTOM LUXURY TEXT FIELD ==============
 class LuxuryTextField extends StatelessWidget {
@@ -264,6 +262,14 @@ class _RegisterScreenState extends State<RegisterScreen> {
   }
 
   @override
+  void initState() {
+    super.initState();
+    _passwordController.addListener(() {
+      _checkPasswordStrength(_passwordController.text);
+    });
+  }
+
+  @override
   void dispose() {
     _nameController.dispose();
     _emailController.dispose();
@@ -406,17 +412,43 @@ class _RegisterScreenState extends State<RegisterScreen> {
     }
   }
 
+  Widget _buildDecorativeOverlay() {
+    return Container(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Colors.black.withValues(alpha: 0.4),
+            Colors.black.withValues(alpha: 0.65),
+            LuxuryTheme.background.withValues(alpha: 0.95),
+            LuxuryTheme.background,
+          ],
+          stops: const [0.0, 0.4, 0.8, 1.0],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       body: Stack(
         fit: StackFit.expand,
         children: [
-          // Background with optimized safari video (elephants in savanna, Uganda)
-          const VideoBackground(
-            videoUrl: "https://archive.org/download/WildlifeSampleVideo/Wildlife.mp4",
-            fallbackImageUrl: "https://images.unsplash.com/photo-1582719508461-905c673771fd?auto=format&fit=crop&w=1000&q=80",
+          // Background with luxury savanna image
+          Positioned.fill(
+            child: Image.network(
+              "https://images.unsplash.com/photo-1582719508461-905c673771fd?auto=format&fit=crop&w=1000&q=80",
+              fit: BoxFit.cover,
+              errorBuilder: (context, error, stackTrace) => Container(
+                color: const Color(0xFF020617),
+              ),
+            ),
           ),
+
+          // High-Contrast Vignette Gradient (Same as login screen)
+          _buildDecorativeOverlay(),
           
           SafeArea(
             child: Center(
@@ -430,13 +462,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       // Brand Logo Area
-                      Center(
-                        child: Image.asset(
-                          'assets/images/logo.png',
-                          height: 100,
-                          fit: BoxFit.contain,
-                        ),
-                      ),
+                      const AuthBrandLogo(),
                       const SizedBox(height: 16),
                       Text(
                         "Create Your Guest Account",

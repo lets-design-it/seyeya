@@ -4,7 +4,7 @@ Conference module routes
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
-from typing import List
+from typing import List, Optional
 from decimal import Decimal
 from app.db.database import get_db
 from app.core.security import get_current_user
@@ -42,12 +42,13 @@ async def create_hall(
 
 @router.get("/reservations", response_model=List[ConferenceReservationResponse])
 async def list_reservations(
+    customer_id: Optional[int] = None,
     db: AsyncSession = Depends(get_db),
     current_user: dict = Depends(get_current_user)
 ):
-    """Get all conference reservations"""
+    """Get all conference reservations, optionally filtered by customer_id"""
     repo = ConferenceRepository(db)
-    reservations = await repo.get_all_reservations()
+    reservations = await repo.get_all_reservations(customer_id=customer_id)
     return reservations
 
 

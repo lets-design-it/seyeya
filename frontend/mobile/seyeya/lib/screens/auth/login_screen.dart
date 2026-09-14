@@ -10,7 +10,6 @@ import '../../state/app_state.dart';
 import 'register_screen.dart';
 import 'forgot_password_screen.dart';
 import '../main_navigation.dart';
-import '../../widgets/video_background.dart';
 
 
 
@@ -320,10 +319,15 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
         body: Stack(
           fit: StackFit.expand,
           children: [
-            // 1. Savannah Video Background & Fallback
-            const VideoBackground(
-              videoUrl: "https://assets.mixkit.co/videos/preview/mixkit-african-savannah-during-a-golden-sunset-41480-large.mp4",
-              fallbackImageUrl: "https://images.unsplash.com/photo-1516426122078-c23e76319801?auto=format&fit=crop&w=1920&q=80",
+            // 1. Savannah Background Image
+            Positioned.fill(
+              child: Image.network(
+                "https://images.unsplash.com/photo-1582719508461-905c673771fd?auto=format&fit=crop&w=1000&q=80",
+                fit: BoxFit.cover,
+                errorBuilder: (context, error, stackTrace) => Container(
+                  color: const Color(0xFF020617),
+                ),
+              ),
             ),
 
             // 2. High-Contrast Vignette Gradient
@@ -426,34 +430,7 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
           builder: (context, value, child) {
             return Transform.scale(
               scale: value,
-              child: Stack(
-                alignment: Alignment.center,
-                children: [
-                  Container(
-                    width: 100,
-                    height: 100,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      gradient: RadialGradient(
-                        colors: [
-                          LuxuryTheme.primaryGold.withOpacity(0.2),
-                          Colors.transparent,
-                        ],
-                      ),
-                    ),
-                  ),
-                  Image.asset(
-                    'assets/images/logo.png',
-                    height: 85,
-                    fit: BoxFit.contain,
-                    errorBuilder: (_, __, ___) => const Icon(
-                      Icons.spa_rounded,
-                      size: 60,
-                      color: LuxuryTheme.primaryGold,
-                    ),
-                  ),
-                ],
-              ),
+              child: const AuthBrandLogo(),
             );
           },
         ),

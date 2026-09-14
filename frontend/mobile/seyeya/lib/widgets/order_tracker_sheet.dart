@@ -27,12 +27,14 @@ class OrderTrackerSheet extends StatefulWidget {
 
 class _OrderTrackerSheetState extends State<OrderTrackerSheet> {
   late String _currentStatus;
+  late FoodOrder _activeOrder;
   bool _isRefreshing = false;
 
   @override
   void initState() {
     super.initState();
     _currentStatus = widget.order.status;
+    _activeOrder = widget.order;
   }
 
   int _getStepIndex(String status) {
@@ -74,6 +76,7 @@ class _OrderTrackerSheetState extends State<OrderTrackerSheet> {
         orElse: () => widget.order,
       );
       setState(() {
+        _activeOrder = updatedOrder;
         _currentStatus = updatedOrder.status;
         _isRefreshing = false;
       });
@@ -367,14 +370,99 @@ class _OrderTrackerSheetState extends State<OrderTrackerSheet> {
                           children: [
                             const Text("Grand Total", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14)),
                             Text(
-                              state.formatPrice(widget.order.totalPrice),
+                              state.formatPrice(_activeOrder.totalPrice),
                               style: TextStyle(color: HotelTheme.primaryGold, fontWeight: FontWeight.bold, fontSize: 16),
                             ),
                           ],
                         ),
+                        if (_activeOrder.amountPaid > 0 || _activeOrder.balanceDue > 0) ...[
+                          const SizedBox(height: 6),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              const Text("Payment Status", style: TextStyle(color: Colors.white70, fontSize: 12)),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: _activeOrder.balanceDue > 0
+                                      ? HotelTheme.primaryGold.withOpacity(0.2)
+                                      : HotelTheme.success.withOpacity(0.2),
+                                  borderRadius: BorderRadius.circular(6),
+                                  border: Border.all(
+                                    color: _activeOrder.balanceDue > 0
+                                        ? HotelTheme.primaryGold.withOpacity(0.5)
+                                        : HotelTheme.success.withOpacity(0.5),
+                                  ),
+                                ),
+                                child: Text(
+                                  _activeOrder.paymentStatus.toUpperCase(),
+                                  style: TextStyle(
+                                    color: _activeOrder.balanceDue > 0 ? HotelTheme.primaryGold : HotelTheme.success,
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 10,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              const Text("Deposit Paid", style: TextStyle(color: Colors.white70, fontSize: 12)),
+                              Text(state.formatPrice(_activeOrder.amountPaid), style: TextStyle(color: HotelTheme.primaryGold, fontWeight: FontWeight.bold, fontSize: 12)),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text("Balance Due on Delivery", style: TextStyle(color: HotelTheme.accentOrange, fontWeight: FontWeight.bold, fontSize: 12)),
+                              Text(
+                                state.formatPrice(_activeOrder.balanceDue),
+                                style: TextStyle(color: HotelTheme.accentOrange, fontWeight: FontWeight.bold, fontSize: 13),
+                              ),
+                            ],
+                          ),
+                        ],
                       ],
                     ),
                   ),
+                  if (_activeOrder.balanceDue > 0 || _activeOrder.paymentStatus.toLowerCase().contains("partially")) ...[
+                    const SizedBox(height: 16),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 48,
+                      child: ElevatedButton(
+                        onPressed: () async {
+                          HapticFeedback.mediumImpact();
+                          await state.updateFoodOrderPayment(
+                            _activeOrder.id,
+                            _activeOrder.totalPrice,
+                            "Paid",
+                          );
+                          if (mounted) {
+                            await _refreshStatus();
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text("Balance paid successfully! Order fully settled."),
+                                backgroundColor: Color(0xFF0F172A),
+                                behavior: SnackBarBehavior.floating,
+                              ),
+                            );
+                          }
+                        },
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: HotelTheme.primaryGold,
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                        ),
+                        child: Text(
+                          "SETTLE BALANCE NOW (${state.formatPrice(_activeOrder.balanceDue)})",
+                          style: const TextStyle(color: Colors.black, fontWeight: FontWeight.bold, fontSize: 12),
+                        ),
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 20),
                 ],
               ),

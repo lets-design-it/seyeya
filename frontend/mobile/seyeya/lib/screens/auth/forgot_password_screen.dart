@@ -39,44 +39,45 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
     }
   }
 
+  Widget _buildDecorativeOverlay() {
+    return Container(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Colors.black.withValues(alpha: 0.4),
+            Colors.black.withValues(alpha: 0.65),
+            LuxuryTheme.background.withValues(alpha: 0.95),
+            LuxuryTheme.background,
+          ],
+          stops: const [0.0, 0.4, 0.8, 1.0],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       body: Stack(
         fit: StackFit.expand,
         children: [
-          // 1. Background Luxury Image
-          Image.network(
-            "https://images.unsplash.com/photo-1582719508461-905c673771fd?auto=format&fit=crop&w=1000&q=80",
-            width: double.infinity,
-            height: double.infinity,
-            fit: BoxFit.cover,
-            alignment: Alignment.topCenter,
-            errorBuilder: (context, error, stackTrace) {
-              return Container(
-                decoration: BoxDecoration(
-                  gradient: HotelTheme.bgGradient,
-                ),
-              );
-            },
+          // 1. Savannah Background Image
+          Positioned.fill(
+            child: Image.network(
+              "https://images.unsplash.com/photo-1582719508461-905c673771fd?auto=format&fit=crop&w=1000&q=80",
+              fit: BoxFit.cover,
+              errorBuilder: (context, error, stackTrace) => Container(
+                color: const Color(0xFF020617),
+              ),
+            ),
           ),
 
 
           
-          // 2. Dark overlay for high contrast
-          Container(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: [
-                  Colors.black.withOpacity(0.2), // Very light at the top
-                  Colors.black.withOpacity(0.4), // Gentle tint in the middle
-                  Colors.black.withOpacity(0.55), // Soft grounding at the bottom
-                ],
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-              ),
-            ),
-          ),
+          // 2. High-Contrast Vignette Gradient (Same as login screen)
+          _buildDecorativeOverlay(),
           
           // 3. Main Layer
           SafeArea(
@@ -104,16 +105,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         // Brand Logo Area
-                        Center(
-                          child: Image.asset(
-                            'assets/images/logo.png',
-                            height: 120,
-                            fit: BoxFit.contain,
-                            errorBuilder: (context, error, stackTrace) {
-                              return Icon(Icons.hotel_class_outlined, size: 64, color: HotelTheme.primaryGold);
-                            },
-                          ),
-                        ),
+                        const AuthBrandLogo(),
                         const SizedBox(height: 16),
                         Text(
                           "Forgot Password",

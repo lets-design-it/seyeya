@@ -369,6 +369,9 @@ class FoodOrder {
   final double totalPrice;
   final String orderReference;
   String status; // "Preparing", "Out for Delivery", "Delivered"
+  final double amountPaid;
+  final double balanceDue;
+  final String paymentStatus;
 
   FoodOrder({
     required this.id,
@@ -382,6 +385,9 @@ class FoodOrder {
     required this.totalPrice,
     required this.orderReference,
     this.status = "Preparing",
+    this.amountPaid = 0.0,
+    this.balanceDue = 0.0,
+    this.paymentStatus = "Pending",
   });
 
   factory FoodOrder.fromJson(Map<String, dynamic> json, List<FoodItem> menuItems) {
@@ -457,6 +463,8 @@ class FoodOrder {
     final double rawDelivery = double.tryParse(json['delivery_charge']?.toString() ?? '0') ?? 0.0;
     final double rawTax = double.tryParse(json['tax_amount']?.toString() ?? '0') ?? 0.0;
     final double rawTotal = double.tryParse(json['total_amount']?.toString() ?? '0') ?? 0.0;
+    final double rawPaid = double.tryParse(json['amount_paid']?.toString() ?? '0') ?? 0.0;
+    final double rawBalance = double.tryParse(json['balance_due']?.toString() ?? '0') ?? 0.0;
 
     final double itemsSubtotalUSD = cartItems.fold(0.0, (sum, item) => sum + item.totalPrice);
     final double finalSubtotal = rawSubtotal > 0 ? rawSubtotal : itemsSubtotalUSD;
@@ -476,6 +484,9 @@ class FoodOrder {
       totalPrice: finalTotal,
       orderReference: json['order_number'] ?? json['order_reference'] ?? '',
       status: status,
+      amountPaid: rawPaid,
+      balanceDue: rawBalance,
+      paymentStatus: json['payment_status'] ?? 'Pending',
     );
   }
 }

@@ -753,6 +753,7 @@ class RestaurantOrderRepository:
                 selectinload(RestaurantOrder.items).selectinload(OrderItem.accompaniment),
                 selectinload(RestaurantOrder.items).selectinload(OrderItem.menu_item)
             )
+            .execution_options(populate_existing=True)
         )
         return result.scalar_one_or_none()
     
@@ -781,6 +782,8 @@ class RestaurantOrderRepository:
                 selectinload(RestaurantOrder.items).selectinload(OrderItem.accompaniment),
                 selectinload(RestaurantOrder.items).selectinload(OrderItem.menu_item)
             )
+            .order_by(RestaurantOrder.created_at.desc())
+            .execution_options(populate_existing=True)
             .offset(skip)
             .limit(limit)
         )
@@ -930,13 +933,16 @@ class ConferenceRepository:
         await self.db.refresh(hall)
         return hall
     
-    async def get_all_reservations(self) -> List[ConferenceReservation]:
-        """Get all conference reservations"""
-        result = await self.db.execute(
+    async def get_all_reservations(self, customer_id: Optional[int] = None) -> List[ConferenceReservation]:
+        """Get all conference reservations, optionally filtered by customer_id"""
+        query = (
             select(ConferenceReservation)
             .options(selectinload(ConferenceReservation.customer), selectinload(ConferenceReservation.hall))
-            .order_by(ConferenceReservation.created_at.desc())
         )
+        if customer_id is not None:
+            query = query.where(ConferenceReservation.customer_id == customer_id)
+        query = query.order_by(ConferenceReservation.created_at.desc())
+        result = await self.db.execute(query)
         return result.scalars().all()
     
     async def get_hall_by_id(self, hall_id: int) -> Optional[ConferenceHall]:

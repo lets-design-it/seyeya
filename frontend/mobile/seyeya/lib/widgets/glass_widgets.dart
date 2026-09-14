@@ -219,3 +219,53 @@ class GlassButton extends StatelessWidget {
     );
   }
 }
+
+class AuthBrandLogo extends StatelessWidget {
+  final double height;
+
+  const AuthBrandLogo({
+    super.key,
+    this.height = 70.0,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    const goldColor = LuxuryTheme.primaryGold;
+
+    return Center(
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 12),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(22),
+          color: const Color(0xFFFAF6EE), // Luxury champagne ivory for maximum contrast
+          border: Border.all(
+            color: goldColor,
+            width: 1.5,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: goldColor.withValues(alpha: 0.35),
+              blurRadius: 28,
+              spreadRadius: 2,
+            ),
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.45),
+              blurRadius: 16,
+              offset: const Offset(0, 6),
+            ),
+          ],
+        ),
+        child: Image.asset(
+          'assets/images/logo.png',
+          height: height,
+          fit: BoxFit.contain,
+          errorBuilder: (context, error, stackTrace) => Icon(
+            Icons.hotel_rounded,
+            size: height * 0.8,
+            color: goldColor,
+          ),
+        ),
+      ),
+    );
+  }
+}

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../theme/hotel_theme.dart';
+import '../../models/food_item.dart';
 import '../../widgets/glass_widgets.dart';
 import '../../widgets/order_tracker_sheet.dart';
 import '../../state/app_state.dart';
@@ -319,7 +320,15 @@ class _BookingsHistoryScreenState extends State<BookingsHistoryScreen>
                           ],
                         ),
                       ),
-                      _buildStatusBadge(order.status),
+                      const SizedBox(width: 8),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          _buildStatusBadge(order.status),
+                          const SizedBox(height: 4),
+                          _buildPaymentBadge(order.paymentStatus),
+                        ],
+                      ),
                     ],
                   ),
                   const Divider(color: Colors.white10, height: 24),
@@ -377,14 +386,43 @@ class _BookingsHistoryScreenState extends State<BookingsHistoryScreen>
                   // Reference & Price
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
                       _buildReferencePill(order.orderReference),
                       Column(
                         crossAxisAlignment: CrossAxisAlignment.end,
                         children: [
+                          if (order.amountPaid > 0 || order.balanceDue > 0) ...[
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Text("Paid: ", style: TextStyle(color: LuxuryTheme.textMuted, fontSize: 10)),
+                                Text(
+                                  state.formatPrice(order.amountPaid),
+                                  style: const TextStyle(color: LuxuryTheme.primaryGold, fontWeight: FontWeight.bold, fontSize: 11),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 2),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text("Balance: ", style: TextStyle(color: order.balanceDue > 0 ? HotelTheme.accentOrange : LuxuryTheme.textMuted, fontSize: 10)),
+                                Text(
+                                  state.formatPrice(order.balanceDue),
+                                  style: TextStyle(
+                                    color: order.balanceDue > 0 ? HotelTheme.accentOrange : Colors.white,
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 11,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 2),
+                          ],
                           Text(
                             state.formatPrice(order.totalPrice),
-                            style: const TextStyle(color: LuxuryTheme.primaryGold, fontWeight: FontWeight.w900, fontSize: 16),
+                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 15),
                           ),
                           const Text("Total Charged", style: TextStyle(color: LuxuryTheme.textMuted, fontSize: 9)),
                         ],
@@ -393,42 +431,93 @@ class _BookingsHistoryScreenState extends State<BookingsHistoryScreen>
                   ),
                   const SizedBox(height: 14),
 
-                  // Live Tracker Button
-                  InkWell(
-                    onTap: () {
-                      HapticFeedback.lightImpact();
-                      OrderTrackerSheet.show(context, order);
-                    },
-                    borderRadius: BorderRadius.circular(12),
-                    child: Container(
-                      height: 44,
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          colors: [
-                            LuxuryTheme.primaryGold.withOpacity(0.25),
-                            LuxuryTheme.primaryGold.withOpacity(0.08),
-                          ],
-                        ),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: LuxuryTheme.primaryGold.withOpacity(0.4)),
-                      ),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: const [
-                          Icon(Icons.radar_rounded, color: LuxuryTheme.primaryGold, size: 16),
-                          SizedBox(width: 8),
-                          Text(
-                            "LIVE KITCHEN TRACKER",
-                            style: TextStyle(
-                              color: LuxuryTheme.primaryGold,
-                              fontWeight: FontWeight.bold,
-                              fontSize: 11,
-                              letterSpacing: 0.8,
+                  // Action Buttons Row
+                  Row(
+                    children: [
+                      Expanded(
+                        child: InkWell(
+                          onTap: () {
+                            HapticFeedback.lightImpact();
+                            OrderTrackerSheet.show(context, order);
+                          },
+                          borderRadius: BorderRadius.circular(12),
+                          child: Container(
+                            height: 44,
+                            decoration: BoxDecoration(
+                              color: Colors.white.withOpacity(0.06),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(color: Colors.white12),
+                            ),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: const [
+                                Icon(Icons.radar_rounded, color: LuxuryTheme.primaryGold, size: 16),
+                                SizedBox(width: 6),
+                                Text(
+                                  "TRACKER",
+                                  style: TextStyle(
+                                    color: LuxuryTheme.primaryGold,
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 11,
+                                    letterSpacing: 0.5,
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
-                        ],
+                        ),
                       ),
-                    ),
+                      if (order.balanceDue > 0 || order.paymentStatus.toLowerCase().contains("partially")) ...[
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: InkWell(
+                            onTap: () {
+                              _showPayBalanceSheet(context, state, order);
+                            },
+                            borderRadius: BorderRadius.circular(12),
+                            child: Container(
+                              height: 44,
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  colors: [
+                                    HotelTheme.primaryGold,
+                                    HotelTheme.accentOrange,
+                                  ],
+                                ),
+                                borderRadius: BorderRadius.circular(12),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: HotelTheme.primaryGold.withOpacity(0.3),
+                                    blurRadius: 6,
+                                    offset: const Offset(0, 2),
+                                  ),
+                                ],
+                              ),
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  const Icon(Icons.payment_rounded, color: Colors.black, size: 16),
+                                  const SizedBox(width: 6),
+                                  Flexible(
+                                    child: Text(
+                                      "PAY BAL (${state.formatPrice(order.balanceDue)})",
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: Colors.black,
+                                        fontWeight: FontWeight.w900,
+                                        fontSize: 10,
+                                        letterSpacing: 0.3,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
                 ],
               ),
@@ -663,6 +752,200 @@ class _BookingsHistoryScreenState extends State<BookingsHistoryScreen>
         status.toUpperCase(),
         style: TextStyle(color: fg, fontSize: 9, fontWeight: FontWeight.w800, letterSpacing: 0.5),
       ),
+    );
+  }
+
+  Widget _buildPaymentBadge(String paymentStatus) {
+    Color bg;
+    Color fg;
+    final lower = paymentStatus.toLowerCase();
+
+    if (lower.contains("partially")) {
+      bg = LuxuryTheme.primaryGold.withOpacity(0.15);
+      fg = LuxuryTheme.primaryGold;
+    } else if (lower == "paid") {
+      bg = LuxuryTheme.accentEmerald.withOpacity(0.15);
+      fg = LuxuryTheme.accentEmerald;
+    } else {
+      bg = const Color(0xFFEF4444).withOpacity(0.15);
+      fg = const Color(0xFFEF4444);
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: fg.withOpacity(0.4)),
+      ),
+      child: Text(
+        paymentStatus.toUpperCase(),
+        style: TextStyle(color: fg, fontSize: 9, fontWeight: FontWeight.w800, letterSpacing: 0.5),
+      ),
+    );
+  }
+
+  void _showPayBalanceSheet(BuildContext context, AppState state, FoodOrder order) {
+    String selectedMethod = 'mobile_money';
+    bool isProcessing = false;
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetCtx) {
+        return StatefulBuilder(
+          builder: (context, setModalState) {
+            return Container(
+              padding: const EdgeInsets.all(24),
+              decoration: const BoxDecoration(
+                color: LuxuryTheme.surface,
+                borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 40,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: Colors.white24,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      const Icon(Icons.account_balance_wallet_rounded, color: LuxuryTheme.primaryGold, size: 22),
+                      const SizedBox(width: 10),
+                      const Text(
+                        "Settle Order Balance",
+                        style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 17),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    "Order Ref: ${order.orderReference}",
+                    style: const TextStyle(color: LuxuryTheme.textMuted, fontSize: 12),
+                  ),
+                  const Divider(color: Colors.white10, height: 24),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text("Total Order Price", style: TextStyle(color: Colors.white70, fontSize: 13)),
+                      Text(state.formatPrice(order.totalPrice), style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600)),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text("Deposit Already Paid", style: TextStyle(color: LuxuryTheme.primaryGold, fontSize: 13)),
+                      Text(state.formatPrice(order.amountPaid), style: const TextStyle(color: LuxuryTheme.primaryGold, fontSize: 13, fontWeight: FontWeight.bold)),
+                    ],
+                  ),
+                  const Divider(color: Colors.white10, height: 20),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text("REMAINING BALANCE DUE", style: TextStyle(color: HotelTheme.accentOrange, fontWeight: FontWeight.bold, fontSize: 13)),
+                      Text(
+                        state.formatPrice(order.balanceDue),
+                        style: TextStyle(color: HotelTheme.accentOrange, fontWeight: FontWeight.w900, fontSize: 18),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 20),
+                  const Text("Payment Method", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13)),
+                  const SizedBox(height: 10),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.phone_android_rounded, color: LuxuryTheme.primaryGold),
+                    title: const Text("Mobile Money (MTN / Airtel)", style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold)),
+                    subtitle: const Text("Instant USSD Prompt to handset", style: TextStyle(color: Colors.white54, fontSize: 11)),
+                    trailing: Radio<String>(
+                      value: 'mobile_money',
+                      groupValue: selectedMethod,
+                      activeColor: LuxuryTheme.primaryGold,
+                      onChanged: (val) => setModalState(() => selectedMethod = val!),
+                    ),
+                  ),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.credit_card_rounded, color: LuxuryTheme.primaryGold),
+                    title: const Text("Saved Card / Visa", style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold)),
+                    subtitle: const Text("Charged directly to account", style: TextStyle(color: Colors.white54, fontSize: 11)),
+                    trailing: Radio<String>(
+                      value: 'card',
+                      groupValue: selectedMethod,
+                      activeColor: LuxuryTheme.primaryGold,
+                      onChanged: (val) => setModalState(() => selectedMethod = val!),
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 50,
+                    child: ElevatedButton(
+                      onPressed: isProcessing
+                          ? null
+                          : () async {
+                              setModalState(() => isProcessing = true);
+                              HapticFeedback.mediumImpact();
+                              await state.updateFoodOrderPayment(
+                                order.id,
+                                order.totalPrice,
+                                "Paid",
+                              );
+                              if (mounted) {
+                                Navigator.pop(sheetCtx);
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    backgroundColor: LuxuryTheme.surface,
+                                    behavior: SnackBarBehavior.floating,
+                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                                    content: Row(
+                                      children: [
+                                        Icon(Icons.check_circle_rounded, color: HotelTheme.success, size: 20),
+                                        const SizedBox(width: 10),
+                                        const Expanded(
+                                          child: Text(
+                                            "Balance Paid Successfully! Your order is now fully settled.",
+                                            style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                );
+                              }
+                            },
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: LuxuryTheme.primaryGold,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                      ),
+                      child: isProcessing
+                          ? const SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(color: Colors.black, strokeWidth: 2),
+                            )
+                          : Text(
+                              "PAY ${state.formatPrice(order.balanceDue)} NOW",
+                              style: const TextStyle(color: Colors.black, fontWeight: FontWeight.bold, fontSize: 13),
+                            ),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
     );
   }
 

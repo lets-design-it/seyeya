@@ -163,22 +163,70 @@ class _BookingSuccessDialogState extends State<BookingSuccessDialog> with Ticker
                       ),
                       const Divider(color: Colors.white10, height: 24),
                       ...widget.details.entries.map((entry) {
+                        final isPaymentStatus = entry.key.toLowerCase().contains("payment status");
+                        final isBalanceDue = entry.key.toLowerCase().contains("balance due");
+                        final isPartiallyPaid = entry.value.toLowerCase().contains("partially paid");
+                        final isPaid = entry.value.toLowerCase() == "paid";
+
                         return Padding(
                           padding: const EdgeInsets.only(bottom: 8.0),
                           child: Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(
-                                entry.key,
-                                style: TextStyle(color: HotelTheme.textSecondary, fontSize: 13),
-                              ),
-                              Text(
-                                entry.value,
-                                style: TextStyle(
-                                  color: HotelTheme.textPrimary,
-                                  fontWeight: FontWeight.w600,
-                                  fontSize: 13,
+                              Expanded(
+                                flex: 4,
+                                child: Text(
+                                  entry.key,
+                                  style: TextStyle(
+                                    color: isBalanceDue ? HotelTheme.accentOrange : HotelTheme.textSecondary,
+                                    fontSize: 13,
+                                    fontWeight: isBalanceDue ? FontWeight.bold : FontWeight.normal,
+                                  ),
                                 ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                flex: 5,
+                                child: isPaymentStatus
+                                    ? Align(
+                                        alignment: Alignment.centerRight,
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                          decoration: BoxDecoration(
+                                            color: isPartiallyPaid
+                                                ? HotelTheme.primaryGold.withOpacity(0.2)
+                                                : (isPaid ? HotelTheme.success.withOpacity(0.2) : Colors.white10),
+                                            borderRadius: BorderRadius.circular(6),
+                                            border: Border.all(
+                                              color: isPartiallyPaid
+                                                  ? HotelTheme.primaryGold.withOpacity(0.5)
+                                                  : (isPaid ? HotelTheme.success.withOpacity(0.5) : Colors.white24),
+                                            ),
+                                          ),
+                                          child: Text(
+                                            entry.value.toUpperCase(),
+                                            style: TextStyle(
+                                              color: isPartiallyPaid
+                                                  ? HotelTheme.primaryGold
+                                                  : (isPaid ? HotelTheme.success : Colors.white70),
+                                              fontWeight: FontWeight.bold,
+                                              fontSize: 10,
+                                            ),
+                                          ),
+                                        ),
+                                      )
+                                    : Text(
+                                        entry.value,
+                                        textAlign: TextAlign.end,
+                                        style: TextStyle(
+                                          color: isBalanceDue
+                                              ? HotelTheme.accentOrange
+                                              : (entry.key.contains("Paid") ? HotelTheme.primaryGold : HotelTheme.textPrimary),
+                                          fontWeight: (isBalanceDue || entry.key.contains("Paid")) ? FontWeight.bold : FontWeight.w600,
+                                          fontSize: 13,
+                                        ),
+                                      ),
                               ),
                             ],
                           ),

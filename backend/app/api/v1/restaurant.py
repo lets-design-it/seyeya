@@ -1,6 +1,7 @@
 """
 Restaurant module routes
 """
+from app.services.notifications import logger
 import logging
 import sys
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -308,9 +309,12 @@ async def create_order(
     current_user: dict = Depends(get_current_user)
 ):
     """Create a new restaurant order"""
+    log_req = f"\n📦 [BACKEND ORDER REQUEST RECEIVED] -> Customer ID: {request.customer_id}, Items: {len(request.items)}, Option: {request.delivery_option}\n"
+    sys.stderr.write(log_req)
+    sys.stderr.flush()
     try:
         service = RestaurantOrderService(db)
-        return await service.create_order(
+        created_order = await service.create_order(
             customer_id=request.customer_id,
             items_data=[item.model_dump() for item in request.items],
             delivery_option=request.delivery_option,
@@ -320,9 +324,19 @@ async def create_order(
             delivery_address=request.delivery_address,
             preferred_time=request.preferred_time,
             special_instr=request.special_instr,
-            seating_location=request.seating_location
+            seating_location=request.seating_location,
+            amount_paid=request.amount_paid,
+            payment_method=request.payment_method,
+            payment_status=request.payment_status
         )
+        log_res = f"✅ [BACKEND ORDER CREATED] -> Order ID: {created_order.order_id}, Ref: {created_order.order_number}, Total: {created_order.total_amount}\n"
+        sys.stderr.write(log_res)
+        sys.stderr.flush()
+        return created_order
     except Exception as e:
+        log_err = f"❌ [BACKEND ORDER CREATION ERROR] -> {str(e)}\n"
+        sys.stderr.write(log_err)
+        sys.stderr.flush()
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(e)
@@ -525,7 +539,13 @@ async def _get_or_create_active_pricing(db: AsyncSession) -> DeliveryPricing:
 @router.get("/delivery-pricing/active", response_model=DeliveryPricingResponse)
 async def get_active_delivery_pricing(db: AsyncSession = Depends(get_db)):
     """Get the active delivery pricing configuration (public/app endpoint)"""
-    return await _get_or_create_active_pricing(db)
+    from sqlalchemy.future import select
+    from app.models import DeliveryPricing
+    res = await db.execute(select(DeliveryPricing).where(DeliveryPricing.is_active == True).order_by(DeliveryPricing.pricing_id.desc()))
+    pricing = res.scalars().first()
+    if not pricing:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No active delivery pricing found")
+    return pricing
 
 
 @router.post("/delivery-pricing/calculate", response_model=DeliveryCalculationResponse)
@@ -536,8 +556,14 @@ async def calculate_delivery_pricing(request: DeliveryCalculationRequest, db: As
     from app.utils.haversine import get_driving_distance_km
     from decimal import Decimal
     
-    logger = logging.getLogger("uvicorn.error")
-    pricing = await _get_or_create_active_pricing(db)
+    res = await db.execute(select(DeliveryPricing).where(DeliveryPricing.is_active == True).order_by(DeliveryPricing.pricing_id.desc()))
+    pricing = res.scalars().first()
+    
+    if not pricing:
+        return DeliveryCalculationResponse(
+            is_deliverable=False,
+            message="Delivery is currently unavailable (no active pricing)"
+        )
         
     distance_km = await get_driving_distance_km(
         float(pricing.restaurant_lat), float(pricing.restaurant_lng),

@@ -69,6 +69,10 @@ class _CheckoutPaymentSheetState extends State<CheckoutPaymentSheet> {
   // Room charge controller
   final _roomNumberController = TextEditingController(text: "402"); // default dummy room
 
+  // Mobile Money state & controller
+  String _mobileMoneyProvider = 'MTN Mobile Money';
+  final _mmPhoneController = TextEditingController();
+
   @override
   void initState() {
     super.initState();
@@ -118,6 +122,9 @@ class _CheckoutPaymentSheetState extends State<CheckoutPaymentSheet> {
     if (_emailController.text.isEmpty && state.userProfile.email.isNotEmpty) {
       _emailController.text = state.userProfile.email;
     }
+    if (_mmPhoneController.text.isEmpty && _phoneController.text.isNotEmpty) {
+      _mmPhoneController.text = _phoneController.text;
+    }
     
     if (state.paymentCards.isNotEmpty && _selectedSavedCard == null && _paymentMethod != 'invoice') {
       _selectedSavedCard = state.paymentCards.first;
@@ -141,6 +148,7 @@ class _CheckoutPaymentSheetState extends State<CheckoutPaymentSheet> {
     _expiryController.dispose();
     _cvvController.dispose();
     _roomNumberController.dispose();
+    _mmPhoneController.dispose();
     super.dispose();
   }
 
@@ -434,169 +442,170 @@ class _CheckoutPaymentSheetState extends State<CheckoutPaymentSheet> {
                 ),
                 const SizedBox(height: 20),
 
-                // Section 2: Booking Account Category (Checkboxes for Corporate or Not)
-                Text(
-                  "Booking Account Category",
-                  style: TextStyle(
-                    color: HotelTheme.textPrimary,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 14,
-                    letterSpacing: 0.5,
-                  ),
-                ),
-                const SizedBox(height: 12),
-
-                Row(
-                  children: [
-                    Expanded(
-                      child: InkWell(
-                        onTap: () {
-                          setState(() {
-                            _isCompanyBooking = false;
-                            if (_paymentMethod == 'invoice' && widget.bookingType != 'conference') {
-                              _paymentMethod = 'room_charge';
-                            }
-                          });
-                        },
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
-                          decoration: BoxDecoration(
-                            color: !_isCompanyBooking ? HotelTheme.primaryGold.withOpacity(0.12) : Colors.white.withOpacity(0.02),
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(
-                              color: !_isCompanyBooking ? HotelTheme.primaryGold : Colors.white10,
-                            ),
-                          ),
-                          child: Row(
-                            children: [
-                              Checkbox(
-                                value: !_isCompanyBooking,
-                                onChanged: (val) {
-                                  if (val == true) {
-                                    setState(() {
-                                      _isCompanyBooking = false;
-                                      if (_paymentMethod == 'invoice' && widget.bookingType != 'conference') {
-                                        _paymentMethod = 'room_charge';
-                                      }
-                                    });
-                                  }
-                                },
-                                activeColor: HotelTheme.primaryGold,
-                                checkColor: Colors.black,
-                                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                              ),
-                              const SizedBox(width: 4),
-                              const Expanded(
-                                child: Text(
-                                  "Individual Client",
-                                  style: TextStyle(
-                                    color: Colors.white,
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 12,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
+                // Section 2: Booking Account Category (Checkboxes for Corporate or Not - hidden for food orders)
+                if (widget.bookingType != 'food' && widget.bookingType != 'table') ...[
+                  Text(
+                    "Booking Account Category",
+                    style: TextStyle(
+                      color: HotelTheme.textPrimary,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 14,
+                      letterSpacing: 0.5,
                     ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: InkWell(
-                        onTap: () {
-                          setState(() {
-                            _isCompanyBooking = true;
-                            if (_paymentMethod != 'invoice' && _paymentMethod != 'saved_card' && _paymentMethod != 'new_card') {
-                              _paymentMethod = 'invoice';
-                            }
-                          });
-                        },
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
-                          decoration: BoxDecoration(
-                            color: _isCompanyBooking ? HotelTheme.primaryGold.withOpacity(0.12) : Colors.white.withOpacity(0.02),
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(
-                              color: _isCompanyBooking ? HotelTheme.primaryGold : Colors.white10,
-                            ),
-                          ),
-                          child: Row(
-                            children: [
-                              Checkbox(
-                                value: _isCompanyBooking,
-                                onChanged: (val) {
-                                  if (val == true) {
-                                    setState(() {
-                                      _isCompanyBooking = true;
-                                      if (_paymentMethod != 'invoice' && _paymentMethod != 'saved_card' && _paymentMethod != 'new_card') {
-                                        _paymentMethod = 'invoice';
-                                      }
-                                    });
-                                  }
-                                },
-                                activeColor: HotelTheme.primaryGold,
-                                checkColor: Colors.black,
-                                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                              ),
-                              const SizedBox(width: 4),
-                              const Expanded(
-                                child: Text(
-                                  "Corporate Client",
-                                  style: TextStyle(
-                                    color: Colors.white,
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 12,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-
-                // Corporate Details Fields
-                if (_isCompanyBooking) ...[
-                  TextFormField(
-                    controller: _companyNameController,
-                    style: TextStyle(color: HotelTheme.textPrimary, fontSize: 13),
-                    decoration: _buildInputDecoration("Corporate Facility / Company Name *"),
-                    validator: (v) => _isCompanyBooking && (v == null || v.trim().isEmpty) ? 'Please enter corporate facility / company name' : null,
                   ),
                   const SizedBox(height: 12),
+
                   Row(
                     children: [
                       Expanded(
-                        child: TextFormField(
-                          controller: _companyTaxIdController,
-                          style: TextStyle(color: HotelTheme.textPrimary, fontSize: 13),
-                          decoration: _buildInputDecoration("TIN / VAT / Tax ID"),
+                        child: InkWell(
+                          onTap: () {
+                            setState(() {
+                              _isCompanyBooking = false;
+                              if (_paymentMethod == 'invoice' && widget.bookingType != 'conference') {
+                                _paymentMethod = 'room_charge';
+                              }
+                            });
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
+                            decoration: BoxDecoration(
+                              color: !_isCompanyBooking ? HotelTheme.primaryGold.withOpacity(0.12) : Colors.white.withOpacity(0.02),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: !_isCompanyBooking ? HotelTheme.primaryGold : Colors.white10,
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                Checkbox(
+                                  value: !_isCompanyBooking,
+                                  onChanged: (val) {
+                                    if (val == true) {
+                                      setState(() {
+                                        _isCompanyBooking = false;
+                                        if (_paymentMethod == 'invoice' && widget.bookingType != 'conference') {
+                                          _paymentMethod = 'room_charge';
+                                        }
+                                      });
+                                    }
+                                  },
+                                  activeColor: HotelTheme.primaryGold,
+                                  checkColor: Colors.black,
+                                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                ),
+                                const SizedBox(width: 4),
+                                const Expanded(
+                                  child: Text(
+                                    "Individual Client",
+                                    style: TextStyle(
+                                      color: Colors.white,
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
                         ),
                       ),
-                      const SizedBox(width: 12),
+                      const SizedBox(width: 10),
                       Expanded(
-                        child: TextFormField(
-                          controller: _poNumberController,
-                          style: TextStyle(color: HotelTheme.textPrimary, fontSize: 13),
-                          decoration: _buildInputDecoration("PO / Ref Number"),
+                        child: InkWell(
+                          onTap: () {
+                            setState(() {
+                              _isCompanyBooking = true;
+                              if (_paymentMethod != 'invoice' && _paymentMethod != 'saved_card' && _paymentMethod != 'new_card') {
+                                _paymentMethod = 'invoice';
+                              }
+                            });
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
+                            decoration: BoxDecoration(
+                              color: _isCompanyBooking ? HotelTheme.primaryGold.withOpacity(0.12) : Colors.white.withOpacity(0.02),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: _isCompanyBooking ? HotelTheme.primaryGold : Colors.white10,
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                Checkbox(
+                                  value: _isCompanyBooking,
+                                  onChanged: (val) {
+                                    if (val == true) {
+                                      setState(() {
+                                        _isCompanyBooking = true;
+                                        if (_paymentMethod != 'invoice' && _paymentMethod != 'saved_card' && _paymentMethod != 'new_card') {
+                                          _paymentMethod = 'invoice';
+                                        }
+                                      });
+                                    }
+                                  },
+                                  activeColor: HotelTheme.primaryGold,
+                                  checkColor: Colors.black,
+                                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                ),
+                                const SizedBox(width: 4),
+                                const Expanded(
+                                  child: Text(
+                                    "Corporate Client",
+                                    style: TextStyle(
+                                      color: Colors.white,
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
                         ),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 12),
-                  TextFormField(
-                    controller: _companyAddressController,
-                    style: TextStyle(color: HotelTheme.textPrimary, fontSize: 13),
-                    decoration: _buildInputDecoration("Company Billing Address"),
-                  ),
-                  const SizedBox(height: 20),
+                  const SizedBox(height: 16),
+
+                  // Corporate Details Fields
+                  if (_isCompanyBooking) ...[
+                    TextFormField(
+                      controller: _companyNameController,
+                      style: TextStyle(color: HotelTheme.textPrimary, fontSize: 13),
+                      decoration: _buildInputDecoration("Corporate Facility / Company Name *"),
+                      validator: (v) => _isCompanyBooking && (v == null || v.trim().isEmpty) ? 'Please enter corporate facility / company name' : null,
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextFormField(
+                            controller: _companyTaxIdController,
+                            style: TextStyle(color: HotelTheme.textPrimary, fontSize: 13),
+                            decoration: _buildInputDecoration("TIN / VAT / Tax ID"),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: TextFormField(
+                            controller: _poNumberController,
+                            style: TextStyle(color: HotelTheme.textPrimary, fontSize: 13),
+                            decoration: _buildInputDecoration("PO / Ref Number"),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    TextFormField(
+                      controller: _companyAddressController,
+                      style: TextStyle(color: HotelTheme.textPrimary, fontSize: 13),
+                      decoration: _buildInputDecoration("Company Billing Address"),
+                    ),
+                    const SizedBox(height: 20),
+                  ],
+                  const Divider(color: Colors.white10, height: 32),
                 ],
-                
-                const Divider(color: Colors.white10, height: 32),
 
                 // Section 2: Payment Details
                 Text(
@@ -753,6 +762,116 @@ class _CheckoutPaymentSheetState extends State<CheckoutPaymentSheet> {
                   ),
                 ],
 
+                // Mobile Money (MTN / Airtel) Option
+                RadioListTile<String>(
+                  value: 'mobile_money',
+                  groupValue: _paymentMethod,
+                  onChanged: (val) {
+                    setState(() {
+                      _paymentMethod = val!;
+                      if (_mmPhoneController.text.isEmpty && _phoneController.text.isNotEmpty) {
+                        _mmPhoneController.text = _phoneController.text;
+                      }
+                    });
+                  },
+                  activeColor: HotelTheme.primaryGold,
+                  title: Row(
+                    children: [
+                      Text(
+                        "Mobile Money (MTN / Airtel)",
+                        style: TextStyle(color: HotelTheme.textPrimary, fontSize: 13, fontWeight: FontWeight.bold),
+                      ),
+                      
+                    ],
+                  ),
+                  subtitle: Text(
+                    "Pay instantly via MTN MoMo or Airtel Money push prompt",
+                    style: TextStyle(color: HotelTheme.textPrimary.withOpacity(0.6), fontSize: 11),
+                  ),
+                ),
+                if (_paymentMethod == 'mobile_money') ...[
+                  Padding(
+                    padding: const EdgeInsets.only(left: 24.0, right: 12.0, top: 4.0),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: ChoiceChip(
+                                label: const Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    Icon(Icons.phone_android, size: 14, color: Colors.amber),
+                                    SizedBox(width: 4),
+                                    Text("MTN MoMo", style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                                  ],
+                                ),
+                                selected: _mobileMoneyProvider == 'MTN Mobile Money',
+                                selectedColor: HotelTheme.primaryGold,
+                                backgroundColor: Colors.white.withOpacity(0.05),
+                                labelStyle: TextStyle(color: _mobileMoneyProvider == 'MTN Mobile Money' ? Colors.black : Colors.white),
+                                onSelected: (sel) {
+                                  if (sel) setState(() => _mobileMoneyProvider = 'MTN Mobile Money');
+                                },
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: ChoiceChip(
+                                label: const Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    Icon(Icons.phone_android, size: 14, color: Colors.redAccent),
+                                    SizedBox(width: 4),
+                                    Text("Airtel Money", style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                                  ],
+                                ),
+                                selected: _mobileMoneyProvider == 'Airtel Money',
+                                selectedColor: HotelTheme.primaryGold,
+                                backgroundColor: Colors.white.withOpacity(0.05),
+                                labelStyle: TextStyle(color: _mobileMoneyProvider == 'Airtel Money' ? Colors.black : Colors.white),
+                                onSelected: (sel) {
+                                  if (sel) setState(() => _mobileMoneyProvider = 'Airtel Money');
+                                },
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        TextFormField(
+                          controller: _mmPhoneController,
+                          style: TextStyle(color: HotelTheme.textPrimary, fontSize: 13),
+                          keyboardType: TextInputType.phone,
+                          decoration: _buildInputDecoration("Mobile Money Phone Number (e.g. 0771234567) *"),
+                          validator: (v) => _paymentMethod == 'mobile_money' && (v == null || v.trim().isEmpty) ? 'Required' : null,
+                        ),
+                        const SizedBox(height: 8),
+                        Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: HotelTheme.primaryGold.withOpacity(0.12),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: HotelTheme.primaryGold.withOpacity(0.3)),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(Icons.notifications_active_outlined, color: HotelTheme.primaryGold, size: 22),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  "A PIN prompt will be sent to your phone to authorize payment.",
+                                  style: TextStyle(color: HotelTheme.textPrimary, fontSize: 12, height: 1.3),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+
                 // Cash on Delivery / Pay on Premises Option
                 RadioListTile<String>(
                   value: 'cash',
@@ -813,7 +932,10 @@ class _CheckoutPaymentSheetState extends State<CheckoutPaymentSheet> {
                         pDetails['po_number'] = _poNumberController.text.trim();
                         pDetails['invoice_due'] = "Net 30 Days";
                       }
-                      if (_paymentMethod == 'saved_card') {
+                      if (_paymentMethod == 'mobile_money') {
+                        pDetails['mobile_money_provider'] = _mobileMoneyProvider;
+                        pDetails['mobile_money_phone'] = _mmPhoneController.text.trim();
+                      } else if (_paymentMethod == 'saved_card') {
                         pDetails['card_id'] = _selectedSavedCard?.id;
                         pDetails['card_summary'] = "${_selectedSavedCard?.cardType} (${_selectedSavedCard?.cardNumber})";
                       } else if (_paymentMethod == 'new_card') {

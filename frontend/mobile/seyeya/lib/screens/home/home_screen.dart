@@ -234,9 +234,9 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                 _buildEditorialHero(context, state),
 
                 // 2. CONCIERGE QUICK ACTION DOCK
-                _buildConciergeDock(context),
+                // _buildConciergeDock(context),
 
-                const SizedBox(height: 24),
+                // const SizedBox(height: 24),
 
                 // 4. BESPOKE SERVICE GATEWAYS
                 _buildServiceGateways(context, state),
@@ -624,36 +624,36 @@ Widget _buildEditorialHero(BuildContext context, AppState state) {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: Colors.black.withOpacity(0.55),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: LuxuryTheme.primaryGold.withOpacity(0.4)),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: const [
-                    Icon(Icons.stars_rounded, color: LuxuryTheme.primaryGold, size: 14),
-                    SizedBox(width: 5),
-                    Text(
-                      "GOLD VIP MEMBER • 580 PTS",
-                      style: TextStyle(
-                        color: LuxuryTheme.primaryGold, 
-                        fontSize: 10, 
-                        fontWeight: FontWeight.bold, 
-                        letterSpacing: 0.5
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 8),
+              // Container(
+              //   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              //   decoration: BoxDecoration(
+              //     color: Colors.black.withOpacity(0.55),
+              //     borderRadius: BorderRadius.circular(12),
+              //     border: Border.all(color: LuxuryTheme.primaryGold.withOpacity(0.4)),
+              //   ),
+              //   child: Row(
+              //     mainAxisSize: MainAxisSize.min,
+              //     children: const [
+              //       Icon(Icons.stars_rounded, color: LuxuryTheme.primaryGold, size: 14),
+              //       SizedBox(width: 5),
+              //       Text(
+              //         "GOLD VIP MEMBER • 580 PTS",
+              //         style: TextStyle(
+              //           color: LuxuryTheme.primaryGold, 
+              //           fontSize: 10, 
+              //           fontWeight: FontWeight.bold, 
+              //           letterSpacing: 0.5
+              //         ),
+              //       ),
+              //     ],
+              //   ),
+              // ),
+              // const SizedBox(height: 8),
               Text(
-                "$timeGreeting,\n$guestName",
+                "$timeGreeting, $guestName",
                 style: const TextStyle(
                   color: Colors.white,
-                  fontSize: 28,
+                  fontSize: 24,
                   fontWeight: FontWeight.bold,
                   letterSpacing: -0.5,
                   height: 1.15,
@@ -944,24 +944,24 @@ Widget _buildEditorialHero(BuildContext context, AppState state) {
               ),
             ],
           ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(
-                child: _buildGatewayTile(
-                  title: "My Itinerary",
-                  subtitle: "Active bookings",
-                  icon: Icons.event_note_rounded,
-                  onTap: () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(builder: (_) => const BookingsHistoryScreen()),
-                    );
-                  },
-                ),
-              ),
-            ],
-          ),
+          // const SizedBox(height: 10),
+          // Row(
+          //   children: [
+          //     Expanded(
+          //       child: _buildGatewayTile(
+          //         title: "My Itinerary",
+          //         subtitle: "Active bookings",
+          //         icon: Icons.event_note_rounded,
+          //         onTap: () {
+          //           Navigator.push(
+          //             context,
+          //             MaterialPageRoute(builder: (_) => const BookingsHistoryScreen()),
+          //           );
+          //         },
+          //       ),
+          //     ),
+          //   ],
+          // ),
         ],
       ),
     );

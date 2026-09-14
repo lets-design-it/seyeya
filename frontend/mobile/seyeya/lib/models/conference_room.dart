@@ -192,6 +192,7 @@ class ConferenceReservation {
   final String bookingReference;
   final String status;
   final String eventName;
+  final int? customerId;
 
   ConferenceReservation({
     required this.id,
@@ -205,6 +206,7 @@ class ConferenceReservation {
     required this.bookingReference,
     this.status = "RESERVED",
     this.eventName = "Executive Meeting",
+    this.customerId,
   });
 
   factory ConferenceReservation.fromJson(Map<String, dynamic> json, List<ConferenceRoom> availableHalls) {
@@ -273,6 +275,7 @@ class ConferenceReservation {
       bookingReference: json['reservation_code'] ?? "CONF-RES",
       status: json['reservation_status'] ?? "RESERVED",
       eventName: json['event_name'] ?? "Executive Meeting",
+      customerId: json['customer_id'] is int ? json['customer_id'] : int.tryParse(json['customer_id']?.toString() ?? ''),
     );
   }
 }

@@ -1029,14 +1029,17 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> fetchRoomReservations() async {
-    if (!_isLoggedIn || userProfile.customerId == null) {
+    if (!_isLoggedIn) {
       if (roomReservations.isNotEmpty) {
         roomReservations.clear();
         notifyListenersSafe();
       }
       return;
     }
-    final custId = userProfile.customerId!;
+    final int? custId = userProfile.customerId;
+    final String path = custId != null 
+        ? '/api/v1/accommodation/reservations?customer_id=$custId'
+        : '/api/v1/accommodation/reservations';
 
     try {
       if (rooms.isEmpty) {
@@ -1066,12 +1069,11 @@ class AppState extends ChangeNotifier {
         debugPrint("Error fetching physical rooms mapping: $e");
       }
 
-      final url = Uri.parse('$baseUrl/api/v1/accommodation/reservations?customer_id=$custId');
       final headers = {
         'Content-Type': 'application/json',
         if (_accessToken != null) 'Authorization': 'Bearer $_accessToken',
       };
-      final response = await http.get(url, headers: headers).timeout(const Duration(seconds: 30));
+      final response = await _httpGetWithFallback(path, headers: headers, timeoutPerHost: const Duration(seconds: 30));
 
       if (response.statusCode == 200) {
         final List<dynamic> list = jsonDecode(response.body);
@@ -1108,7 +1110,7 @@ class AppState extends ChangeNotifier {
 
   // Food Order Actions
   Future<void> fetchFoodOrders() async {
-    if (!_isLoggedIn || userProfile.customerId == null) {
+    if (!_isLoggedIn) {
       if (foodOrders.isNotEmpty) {
         foodOrders.clear();
         notifyListenersSafe();
@@ -1116,14 +1118,21 @@ class AppState extends ChangeNotifier {
       return;
     }
     
-    final url = Uri.parse('$baseUrl/api/v1/restaurant/orders?customer_id=${userProfile.customerId}');
+    final int? custId = userProfile.customerId;
+    final String path = custId != null 
+        ? '/api/v1/restaurant/orders?customer_id=$custId'
+        : '/api/v1/restaurant/orders';
+
     try {
-      final response = await http.get(
-        url,
-        headers: {
-          'Accept': 'application/json',
-          'Authorization': 'Bearer $_accessToken',
-        },
+      final headers = {
+        'Accept': 'application/json',
+        if (_accessToken != null) 'Authorization': 'Bearer $_accessToken',
+      };
+      
+      final response = await _httpGetWithFallback(
+        path,
+        headers: headers,
+        timeoutPerHost: const Duration(seconds: 30),
       );
       
       if (response.statusCode == 200) {
@@ -1144,6 +1153,9 @@ class AppState extends ChangeNotifier {
     String destinationDetail, {
     double? deliveryLat,
     double? deliveryLng,
+    double? amountPaid,
+    String? paymentMethod,
+    String? paymentStatus,
   }) async {
     final custId = userProfile.customerId ?? 1;
     final List<Map<String, dynamic>> itemsList = [];
@@ -1172,6 +1184,9 @@ class AppState extends ChangeNotifier {
       "delivery_address": destinationDetail,
       if (deliveryLat != null) "delivery_lat": deliveryLat,
       if (deliveryLng != null) "delivery_lng": deliveryLng,
+      if (amountPaid != null) "amount_paid": amountPaid,
+      if (paymentMethod != null) "payment_method": paymentMethod,
+      if (paymentStatus != null) "payment_status": paymentStatus,
       "items": itemsList,
     });
 
@@ -1183,6 +1198,9 @@ class AppState extends ChangeNotifier {
     final savedCart = List<CartItem>.from(cart);
 
     try {
+      debugPrint("🚀 [FOOD ORDER REQUEST] -> POST /api/v1/restaurant/orders");
+      debugPrint("   Payload: $body");
+
       final response = await _httpPostWithFallback(
         '/api/v1/restaurant/orders',
         headers: headers,
@@ -1190,21 +1208,24 @@ class AppState extends ChangeNotifier {
         timeoutPerHost: const Duration(seconds: 30),
       );
 
+      debugPrint("📥 [FOOD ORDER RESPONSE] (HTTP ${response.statusCode}): ${response.body}");
+
       if (response.statusCode == 200 || response.statusCode == 201) {
         final orderJson = jsonDecode(response.body);
         final newOrder = FoodOrder.fromJson(orderJson, menu);
         
         foodOrders.insert(0, newOrder);
-        clearCart();
         notifyListeners();
         
         // Fetch user food orders to keep history in sync with DB
         fetchFoodOrders();
         
         return newOrder;
+      } else {
+        debugPrint("⚠️ [FOOD ORDER REJECTED] HTTP ${response.statusCode}: ${response.body}");
       }
     } catch (e) {
-      debugPrint("Error placing food order on backend: $e");
+      debugPrint("❌ Error placing food order on backend: $e");
     }
 
     // Fallback: create order locally so user experience is never blocked!
@@ -1222,11 +1243,63 @@ class AppState extends ChangeNotifier {
       totalPrice: sub + tax,
       orderReference: "FOOD-${_generateRandomRef()}",
       status: "Preparing",
+      amountPaid: amountPaid ?? 0.0,
+      balanceDue: (sub + tax) - (amountPaid ?? 0.0),
+      paymentStatus: paymentStatus ?? (amountPaid != null && amountPaid > 0 ? "Partially Paid" : "Pending"),
     );
     foodOrders.insert(0, localOrder);
-    clearCart();
     notifyListeners();
     return localOrder;
+  }
+
+  Future<bool> updateFoodOrderPayment(String orderId, double amountPaid, String paymentStatus) async {
+    final intId = int.tryParse(orderId);
+    if (intId != null) {
+      try {
+        final body = jsonEncode({
+          "amount_paid": amountPaid,
+          "payment_status": paymentStatus,
+        });
+        final headers = {
+          'Content-Type': 'application/json',
+          if (_accessToken != null) 'Authorization': 'Bearer $_accessToken',
+        };
+        final response = await _httpPatchWithFallback(
+          '/api/v1/restaurant/orders/$intId',
+          headers: headers,
+          body: body,
+        );
+        if (response.statusCode == 200) {
+          debugPrint("✅ [FOOD ORDER PAYMENT UPDATED] Order #$intId -> $paymentStatus (Paid: $amountPaid)");
+        }
+      } catch (e) {
+        debugPrint("❌ Error updating food order payment: $e");
+      }
+    } else {
+      final idx = foodOrders.indexWhere((o) => o.id == orderId);
+      if (idx != -1) {
+        final o = foodOrders[idx];
+        foodOrders[idx] = FoodOrder(
+          id: o.id,
+          items: o.items,
+          orderTime: o.orderTime,
+          deliveryMethod: o.deliveryMethod,
+          destinationDetail: o.destinationDetail,
+          subtotal: o.subtotal,
+          deliveryFee: o.deliveryFee,
+          taxAmount: o.taxAmount,
+          totalPrice: o.totalPrice,
+          orderReference: o.orderReference,
+          status: o.status,
+          amountPaid: amountPaid,
+          balanceDue: (o.totalPrice - amountPaid).clamp(0.0, double.infinity),
+          paymentStatus: paymentStatus,
+        );
+        notifyListeners();
+      }
+    }
+    await fetchFoodOrders();
+    return true;
   }
 
   // Conference Fetch & Booking Actions
@@ -1292,27 +1365,35 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> fetchConferenceReservations() async {
-    if (!_isLoggedIn || userProfile.customerId == null) {
+    if (!_isLoggedIn) {
       if (conferenceReservations.isNotEmpty) {
         conferenceReservations.clear();
         notifyListenersSafe();
       }
       return;
     }
+    final int? custId = userProfile.customerId;
+    final String path = custId != null 
+        ? '/api/v1/conference/reservations?customer_id=$custId'
+        : '/api/v1/conference/reservations';
+
     try {
-      final url = Uri.parse('$baseUrl/api/v1/conference/reservations?customer_id=${userProfile.customerId}');
-      final response = await http.get(
-        url,
+      final response = await _httpGetWithFallback(
+        path,
         headers: {
           'Content-Type': 'application/json',
           if (_accessToken != null) 'Authorization': 'Bearer $_accessToken',
         },
+        timeoutPerHost: const Duration(seconds: 30),
       );
       if (response.statusCode == 200) {
         final List<dynamic> jsonList = jsonDecode(response.body);
         conferenceReservations.clear();
         for (var j in jsonList) {
-          conferenceReservations.add(ConferenceReservation.fromJson(j, conferenceHalls));
+          final res = ConferenceReservation.fromJson(j, conferenceHalls);
+          if (custId == null || res.customerId == null || res.customerId == custId) {
+            conferenceReservations.add(res);
+          }
         }
         notifyListenersSafe();
       }

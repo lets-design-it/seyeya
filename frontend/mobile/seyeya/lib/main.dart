@@ -1,8 +1,7 @@
 import 'package:flutter/material.dart';
 import 'theme/hotel_theme.dart';
 import 'state/app_state.dart';
-import 'screens/main_navigation.dart';
-import 'screens/auth/login_screen.dart';
+import 'screens/splash_screen.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -26,7 +25,7 @@ class MyApp extends StatelessWidget {
       title: 'Seyeya Courts',
       debugShowCheckedModeBanner: false,
       theme: HotelTheme.themeData,
-      home: state.isLoggedIn ? const MainNavigation() : const LoginScreen(),
+      home: const SplashScreen(),
     );
   }
 }

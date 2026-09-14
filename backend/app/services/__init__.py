@@ -589,7 +589,7 @@ class RestaurantOrderService:
         self.order_repo = RestaurantOrderRepository(db)
         self.menu_repo = MenuRepository(db)
     
-    async def create_order(self, customer_id: Optional[int] = None, items_data: Optional[list] = None, delivery_option: str = "Premises", delivery_lat: Optional[Decimal] = None, delivery_lng: Optional[Decimal] = None, delivery_charge: Optional[Decimal] = None, delivery_address: Optional[str] = None, preferred_time: Optional[datetime] = None, special_instr: Optional[str] = None, seating_location: Optional[str] = None) -> RestaurantOrder:
+    async def create_order(self, customer_id: Optional[int] = None, items_data: Optional[list] = None, delivery_option: str = "Premises", delivery_lat: Optional[Decimal] = None, delivery_lng: Optional[Decimal] = None, delivery_charge: Optional[Decimal] = None, delivery_address: Optional[str] = None, preferred_time: Optional[datetime] = None, special_instr: Optional[str] = None, seating_location: Optional[str] = None, amount_paid: Optional[Decimal] = None, payment_method: Optional[str] = None, payment_status: Optional[str] = None) -> RestaurantOrder:
         """Create a new restaurant order"""
         # Generate unique order number
         order_number = f"ORD-{datetime.utcnow().strftime('%Y')}-{str(uuid.uuid4())[:8].upper()}"
@@ -686,6 +686,7 @@ class RestaurantOrderService:
                 # Update total price of order item after adding extras
                 order_item.total_price = total_price
                 
+                order.items.append(order_item)
                 self.db.add(order_item)
                 total += total_price
             
@@ -731,10 +732,24 @@ class RestaurantOrderService:
             order.tax_amount = tax
             order.sub_total = total
             order.total_amount = total + charge + tax
-            order.balance_due = order.total_amount - (order.amount_paid or Decimal(0))
+            
+            paid_amount = Decimal(str(amount_paid)) if amount_paid is not None else Decimal(0)
+            order.amount_paid = paid_amount
+            order.balance_due = order.total_amount - paid_amount
+            
+            if payment_status:
+                order.payment_status = payment_status
+            elif paid_amount >= order.total_amount and order.total_amount > Decimal(0):
+                order.payment_status = "Paid"
+            elif paid_amount > Decimal(0):
+                order.payment_status = "Partially Paid"
+            else:
+                order.payment_status = "Pending"
         
         self.db.add(order)
         await self.db.commit()
+        
+        created_order_id = order.order_id
         
         # Trigger notification event
         try:
@@ -743,12 +758,12 @@ class RestaurantOrderService:
             await notif_service.create_event(
                 event_type="Order Placed",
                 reference_type="RestaurantOrder",
-                reference_id=str(order.order_id)
+                reference_id=str(created_order_id)
             )
         except Exception as e:
             pass
             
-        return await self.get_order(order.order_id)
+        return await self.get_order(created_order_id)
     
     async def get_order(self, order_id: int) -> Optional[RestaurantOrder]:
         """Get order details"""
@@ -817,6 +832,8 @@ class RestaurantOrderService:
                 selectinload(RestaurantOrder.items).selectinload(OrderItem.accompaniment),
                 selectinload(RestaurantOrder.items).selectinload(OrderItem.menu_item)
             )
+            .order_by(RestaurantOrder.created_at.desc())
+            .execution_options(populate_existing=True)
             .offset(skip)
             .limit(limit)
         )

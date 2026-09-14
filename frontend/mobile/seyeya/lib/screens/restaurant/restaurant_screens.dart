@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../theme/hotel_theme.dart';
@@ -1084,6 +1085,7 @@ class _RestaurantMenuScreenState extends State<RestaurantMenuScreen>
   Timer? _pollingTimer;
 
   bool _isProgrammaticScroll = false;
+  double _lastScrollOffset = 0.0;
   final GlobalKey _stickyHeaderKey = GlobalKey();
   final Map<int, GlobalKey> _categoryKeys = {};
 
@@ -1106,7 +1108,7 @@ class _RestaurantMenuScreenState extends State<RestaurantMenuScreen>
       await state.fetchMenu();
     });
 
-    _pollingTimer = Timer.periodic(const Duration(seconds: 5), (timer) {
+    _pollingTimer = Timer.periodic(const Duration(seconds: 60), (timer) {
       if (mounted) {
         AppStateProvider.of(context).fetchMenu(showLoadingSpinner: false);
       }
@@ -1128,7 +1130,11 @@ class _RestaurantMenuScreenState extends State<RestaurantMenuScreen>
     if (_isProgrammaticScroll) return;
     if (!_scrollController.hasClients) return;
 
-    if (_scrollController.offset < 80) {
+    final currentOffset = _scrollController.offset;
+    if ((currentOffset - _lastScrollOffset).abs() < 12 && currentOffset > 80) return;
+    _lastScrollOffset = currentOffset;
+
+    if (currentOffset < 80) {
       if (_selectedCategoryNotifier.value != null) {
         _selectedCategoryNotifier.value = null;
       }
@@ -1873,7 +1879,9 @@ class _RestaurantMenuScreenState extends State<RestaurantMenuScreen>
             final item = items[index];
             return Padding(
               padding: const EdgeInsets.only(bottom: 14),
-              child: _buildLuxuryDishCard(item, state),
+              child: RepaintBoundary(
+                child: _buildLuxuryDishCard(item, state),
+              ),
             );
           },
           childCount: items.length,
@@ -1914,6 +1922,8 @@ class _RestaurantMenuScreenState extends State<RestaurantMenuScreen>
                           : "https://images.unsplash.com/photo-1544025162-d76694265947?auto=format&fit=crop&w=400&q=80",
                       width: 96,
                       height: 96,
+                      cacheWidth: 300,
+                      cacheHeight: 300,
                       fit: BoxFit.cover,
                       errorBuilder: (context, error, stackTrace) => Container(
                         height: 96,
@@ -2253,7 +2263,7 @@ class _StickyCategoryHeaderDelegate extends SliverPersistentHeaderDelegate {
 
   @override
   bool shouldRebuild(covariant _StickyCategoryHeaderDelegate oldDelegate) {
-    return oldDelegate.categories != categories;
+    return !listEquals(oldDelegate.categories, categories);
   }
 }
 
@@ -3423,7 +3433,7 @@ class _FoodCartScreenState extends State<FoodCartScreen> {
                                     context: context,
                                     isScrollControlled: true,
                                     backgroundColor: Colors.transparent,
-                                    builder: (context) {
+                                    builder: (sheetContext) {
                                       return CheckoutPaymentSheet(
                                         totalAmount: total,
                                         bookingType: 'food',
@@ -3435,95 +3445,123 @@ class _FoodCartScreenState extends State<FoodCartScreen> {
                                           required String paymentMethod,
                                           required Map<String, dynamic> paymentDetails,
                                         }) async {
+                                          BuildContext? progressCtx;
                                           showDialog(
                                             context: context,
                                             barrierDismissible: false,
-                                            builder: (dialogCtx) =>
-                                                const Center(child: CircularProgressIndicator()),
+                                            builder: (dialogCtx) {
+                                              progressCtx = dialogCtx;
+                                              return const Center(child: CircularProgressIndicator());
+                                            },
                                           );
 
-                                          try {
-                                            final order = await state.placeFoodOrder(
-                                              _deliveryMethod,
-                                              finalDest,
-                                              deliveryLat: _deliveryLatitude,
-                                              deliveryLng: _deliveryLongitude,
-                                            );
+                                           try {
+                                             double? paidAmt;
+                                             String? payStatus;
+                                             final prepPct = paymentDetails['prepayment_percent'] ?? 50;
 
-                                            if (!mounted) return;
-                                            // Pop progress dialog safely
-                                            if (Navigator.of(context, rootNavigator: true).canPop()) {
-                                              Navigator.of(context, rootNavigator: true).pop();
-                                            }
+                                             if (_deliveryMethod == "For Delivery") {
+                                               if (paymentDetails['prepayment_amount'] is num) {
+                                                 paidAmt = (paymentDetails['prepayment_amount'] as num).toDouble();
+                                               } else {
+                                                 paidAmt = total * (prepPct / 100.0);
+                                               }
+                                               payStatus = "Partially Paid";
+                                             } else {
+                                               paidAmt = total;
+                                               payStatus = "Paid";
+                                             }
 
-                                            // Pop CartViewSheet if present
-                                            if (Navigator.of(context).canPop()) {
-                                              Navigator.of(context).pop();
-                                            }
+                                             final order = await state.placeFoodOrder(
+                                               _deliveryMethod,
+                                               finalDest,
+                                               deliveryLat: _deliveryLatitude,
+                                               deliveryLng: _deliveryLongitude,
+                                               amountPaid: paidAmt,
+                                               paymentMethod: paymentMethod,
+                                               paymentStatus: payStatus,
+                                             );
 
-                                            final foodSummaryMap = <String, String>{};
-                                            foodSummaryMap["Order Reference"] = order.orderReference;
-                                            for (var it in order.items) {
-                                              foodSummaryMap[it.foodItem.name] =
-                                                  "${it.quantity}x (${state.formatPrice(it.totalPrice)})";
-                                            }
-                                            foodSummaryMap["Subtotal"] = state.formatPrice(order.subtotal);
-                                            if (order.deliveryFee > 0) {
-                                              foodSummaryMap["Delivery Charge"] =
-                                                  state.formatPrice(order.deliveryFee);
-                                            }
-                                            if (_selectedZone != null) {
-                                              foodSummaryMap["Delivery Zone"] = _selectedZone!.name;
-                                            }
-                                            foodSummaryMap["VAT Tax (18%)"] = state.formatPrice(order.taxAmount);
-                                            foodSummaryMap["Orderer"] = "$ordererName ($ordererPhone)";
-                                            foodSummaryMap["Delivery Type"] = _deliveryMethod;
-                                            foodSummaryMap["Destination"] = finalDest;
-                                            foodSummaryMap["Payment"] = paymentMethod.toUpperCase();
-                                            foodSummaryMap["Grand Total"] =
-                                                state.formatPrice(order.totalPrice);
+                                             // Unconditionally dismiss progress spinner
+                                             if (progressCtx != null && progressCtx!.mounted) {
+                                               Navigator.of(progressCtx!).pop();
+                                             }
 
-                                            if (_deliveryMethod == "For Delivery") {
-                                              final prepPct = paymentDetails['prepayment_percent'] ?? 50;
-                                              final double prepAmt = paymentDetails['prepayment_amount'] is double
-                                                  ? paymentDetails['prepayment_amount'] as double
-                                                  : (order.totalPrice * (prepPct / 100.0));
-                                              final double remBal = order.totalPrice - prepAmt;
+                                             // Clear cart after order is successfully placed
+                                             state.clearCart();
 
-                                              foodSummaryMap["Prepayment Paid ($prepPct%)"] = state.formatPrice(prepAmt);
-                                              if (remBal > 0) {
-                                                foodSummaryMap["Balance Due on Delivery"] = state.formatPrice(remBal);
-                                              }
-                                            }
+                                             final foodSummaryMap = <String, String>{};
+                                             foodSummaryMap["Order Reference"] = order.orderReference;
+                                             for (var it in order.items) {
+                                               foodSummaryMap[it.foodItem.name] =
+                                                   "${it.quantity}x (${state.formatPrice(it.totalPrice)})";
+                                             }
+                                             foodSummaryMap["Subtotal"] = state.formatPrice(order.subtotal);
+                                             if (order.deliveryFee > 0) {
+                                               foodSummaryMap["Delivery Charge"] =
+                                                   state.formatPrice(order.deliveryFee);
+                                             }
+                                             if (_selectedZone != null) {
+                                               foodSummaryMap["Delivery Zone"] = _selectedZone!.name;
+                                             }
+                                             foodSummaryMap["VAT Tax (18%)"] = state.formatPrice(order.taxAmount);
+                                             foodSummaryMap["Orderer"] = "$ordererName ($ordererPhone)";
+                                             foodSummaryMap["Delivery Type"] = _deliveryMethod;
+                                             foodSummaryMap["Destination"] = finalDest;
+                                             if (paymentMethod == 'mobile_money') {
+                                               final provider = paymentDetails['mobile_money_provider'] ?? 'Mobile Money';
+                                               final phone = paymentDetails['mobile_money_phone'] ?? '';
+                                               foodSummaryMap["Payment"] = "$provider ($phone)";
+                                             } else {
+                                               foodSummaryMap["Payment"] = paymentMethod.toUpperCase();
+                                             }
+                                             foodSummaryMap["Grand Total"] =
+                                                 state.formatPrice(order.totalPrice);
+                                             foodSummaryMap["Payment Status"] = order.paymentStatus;
 
-                                            showDialog(
-                                              context: context,
-                                              barrierDismissible: false,
-                                              builder: (dialogCtx) => BookingSuccessDialog(
-                                                title: "Order Placed Successfully!",
-                                                subtitle: "Your meal is being prepared by our kitchen.",
-                                                bookingType: 'food',
-                                                details: foodSummaryMap,
-                                                onViewBookings: () {
-                                                  Navigator.of(context).pushAndRemoveUntil(
-                                                    MaterialPageRoute(
-                                                        builder: (context) =>
-                                                            const BookingsHistoryScreen()),
-                                                    (route) => false,
-                                                  );
-                                                },
-                                              ),
-                                            );
-                                          } catch (e) {
-                                            if (!context.mounted) return;
-                                            final nav = Navigator.maybeOf(context, rootNavigator: true);
-                                            if (nav != null && nav.canPop()) {
-                                              nav.pop();
-                                            }
-                                            if (!context.mounted) return;
-                                            ErrorDialog.show(context, e.toString().replaceAll("Exception: ", ""), title: "Order Failed");
-                                          }
-                                        },
+                                             if (_deliveryMethod == "For Delivery") {
+                                               final prepPct = paymentDetails['prepayment_percent'] ?? 50;
+                                               final double prepAmt = order.amountPaid > 0 
+                                                   ? order.amountPaid 
+                                                   : (paymentDetails['prepayment_amount'] is double
+                                                       ? paymentDetails['prepayment_amount'] as double
+                                                       : (order.totalPrice * (prepPct / 100.0)));
+                                               final double remBal = order.totalPrice - prepAmt;
+
+                                               foodSummaryMap["Prepayment Paid ($prepPct%)"] = state.formatPrice(prepAmt);
+                                               if (remBal > 0) {
+                                                 foodSummaryMap["Balance Due on Delivery"] = state.formatPrice(remBal);
+                                               }
+                                             }
+
+                                             if (!mounted) return;
+
+                                             showDialog(
+                                               context: context,
+                                               barrierDismissible: false,
+                                               builder: (dialogCtx) => BookingSuccessDialog(
+                                                 title: "Order Placed Successfully!",
+                                                 subtitle: "Your meal is being prepared by our kitchen.",
+                                                 bookingType: 'food',
+                                                 details: foodSummaryMap,
+                                                 onViewBookings: () {
+                                                   Navigator.of(context).pushAndRemoveUntil(
+                                                     MaterialPageRoute(
+                                                         builder: (context) =>
+                                                             const BookingsHistoryScreen()),
+                                                     (route) => false,
+                                                   );
+                                                 },
+                                               ),
+                                             );
+                                           } catch (e) {
+                                             if (progressCtx != null && progressCtx!.mounted) {
+                                               Navigator.of(progressCtx!).pop();
+                                             }
+                                             if (!context.mounted) return;
+                                             ErrorDialog.show(context, e.toString().replaceAll("Exception: ", ""), title: "Order Failed");
+                                           }
+                                         },
                                       );
                                     },
                                   );

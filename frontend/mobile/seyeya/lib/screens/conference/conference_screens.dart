@@ -486,7 +486,7 @@ class _ConferenceListScreenState extends State<ConferenceListScreen> {
                         ],
                       ),
                       const Text(
-                        "Configure →",
+                        "Book →",
                         style: TextStyle(
                           color: LuxuryTheme.primaryGold,
                           fontSize: 12,
@@ -1104,7 +1104,7 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
                             context: context,
                             isScrollControlled: true,
                             backgroundColor: Colors.transparent,
-                            builder: (context) {
+                            builder: (sheetContext) {
                               return CheckoutPaymentSheet(
                                 totalAmount: grandTotal,
                                 bookingType: 'conference',
@@ -1115,98 +1115,127 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
                                   required String paymentMethod,
                                   required Map<String, dynamic> paymentDetails,
                                 }) async {
-                                  final bool isCompany = paymentDetails['is_company'] == true || paymentMethod == 'invoice';
-                                  final String companyName = paymentDetails['company_name']?.toString().trim() ?? '';
-                                  final String taxId = paymentDetails['tax_id']?.toString().trim() ?? '';
-
-                                  final List<Map<String, dynamic>> resPayload = _selectedResourceIds.map((id) => {
-                                    'resource_id': id,
-                                    'quantity': 1,
-                                  }).toList();
-
-                                  List<Map<String, dynamic>>? mealPayload;
-                                  if (_selectedMealPackageId != null) {
-                                    mealPayload = [
-                                      {
-                                        'package_id': _selectedMealPackageId!,
-                                        'num_participants': _mealParticipants,
-                                      }
-                                    ];
-                                  }
-
-                                  final String eventNameStr = isCompany && companyName.isNotEmpty
-                                      ? "Corporate Event: $companyName ($ordererName)"
-                                      : "Conference Booking by $ordererName";
-
-                                  final List<String> compiledAmenities = List.from(_selectedAmenities);
-                                  if (isCompany) {
-                                    if (companyName.isNotEmpty) {
-                                      compiledAmenities.add("Client: Corporate ($companyName)");
-                                    } else {
-                                      compiledAmenities.add("Client: Corporate");
-                                    }
-                                    compiledAmenities.add("Billing: Net 30 Invoicing");
-                                  } else {
-                                    compiledAmenities.add("Client: Individual");
-                                  }
-
-                                  final reservation = await state.bookConference(
-                                    widget.room,
-                                    _selectedDate,
-                                    _startTime,
-                                    _durationHours,
-                                    _selectedLayout,
-                                    compiledAmenities,
-                                    selectedResources: resPayload,
-                                    selectedMeals: mealPayload,
-                                    totalPriceOverride: grandTotal,
-                                    eventName: eventNameStr,
-                                  );
-
-                                  if (!mounted) return;
-
+                                  BuildContext? progressCtx;
                                   showDialog(
                                     context: context,
                                     barrierDismissible: false,
-                                    builder: (context) {
-                                      final Map<String, String> dialogDetails = {
-                                        "Account Type": isCompany ? "CORPORATE CLIENT" : "INDIVIDUAL CLIENT",
-                                      };
-                                      if (isCompany && companyName.isNotEmpty) {
-                                        dialogDetails["Facility / Company"] = companyName;
-                                        if (taxId.isNotEmpty) dialogDetails["Tax ID / TIN"] = taxId;
-                                      }
-                                      dialogDetails.addAll({
-                                        "Representative": "$ordererName ($ordererPhone)",
-                                        "Hall Name": reservation.conferenceRoom.name,
-                                        "Reserved Date": "${reservation.date.day}/${reservation.date.month}/${reservation.date.year}",
-                                        "Start Time": reservation.startTime.format(context),
-                                        "Duration": "${reservation.durationHours} hours",
-                                        "Seating Layout": reservation.setupLayout,
-                                        "Booking Ref": reservation.bookingReference,
-                                        "Payment Method": paymentMethod == 'invoice' ? "CORPORATE INVOICE (NET 30 DAYS)" : paymentMethod.toUpperCase(),
-                                        "Total Charges": state.formatPrice(reservation.totalPrice),
-                                      });
-
-                                      return BookingSuccessDialog(
-                                        title: isCompany ? "Corporate Venue Booking Confirmed!" : "Venue Reserved!",
-                                        subtitle: paymentMethod == 'invoice'
-                                            ? "Corporate invoice issued to $ordererEmail with payment due within 30 days."
-                                            : "Your conference hall booking is confirmed.",
-                                        bookingType: 'conference',
-                                        details: dialogDetails,
-                                        onViewBookings: () {
-                                          Navigator.of(context).pushAndRemoveUntil(
-                                            MaterialPageRoute(builder: (context) => const MainNavigation(initialTab: 0)),
-                                            (route) => false,
-                                          );
-                                          Navigator.of(context).push(
-                                            MaterialPageRoute(builder: (context) => const BookingsHistoryScreen()),
-                                          );
-                                        },
-                                      );
+                                    builder: (dialogCtx) {
+                                      progressCtx = dialogCtx;
+                                      return const Center(child: CircularProgressIndicator());
                                     },
                                   );
+
+                                  try {
+                                    final bool isCompany = paymentDetails['is_company'] == true || paymentMethod == 'invoice';
+                                    final String companyName = paymentDetails['company_name']?.toString().trim() ?? '';
+                                    final String taxId = paymentDetails['tax_id']?.toString().trim() ?? '';
+
+                                    final List<Map<String, dynamic>> resPayload = _selectedResourceIds.map((id) => {
+                                      'resource_id': id,
+                                      'quantity': 1,
+                                    }).toList();
+
+                                    List<Map<String, dynamic>>? mealPayload;
+                                    if (_selectedMealPackageId != null) {
+                                      mealPayload = [
+                                        {
+                                          'package_id': _selectedMealPackageId!,
+                                          'num_participants': _mealParticipants,
+                                        }
+                                      ];
+                                    }
+
+                                    final String eventNameStr = isCompany && companyName.isNotEmpty
+                                        ? "Corporate Event: $companyName ($ordererName)"
+                                        : "Conference Booking by $ordererName";
+
+                                    final List<String> compiledAmenities = List.from(_selectedAmenities);
+                                    if (isCompany) {
+                                      if (companyName.isNotEmpty) {
+                                        compiledAmenities.add("Client: Corporate ($companyName)");
+                                      } else {
+                                        compiledAmenities.add("Client: Corporate");
+                                      }
+                                      compiledAmenities.add("Billing: Net 30 Invoicing");
+                                    } else {
+                                      compiledAmenities.add("Client: Individual");
+                                    }
+
+                                    final reservation = await state.bookConference(
+                                      widget.room,
+                                      _selectedDate,
+                                      _startTime,
+                                      _durationHours,
+                                      _selectedLayout,
+                                      compiledAmenities,
+                                      selectedResources: resPayload,
+                                      selectedMeals: mealPayload,
+                                      totalPriceOverride: grandTotal,
+                                      eventName: eventNameStr,
+                                    );
+
+                                    // Dismiss progress spinner
+                                    if (progressCtx != null && progressCtx!.mounted) {
+                                      Navigator.of(progressCtx!).pop();
+                                    }
+
+                                    if (!mounted) return;
+
+                                    showDialog(
+                                      context: context,
+                                      barrierDismissible: false,
+                                      builder: (dialogCtx) {
+                                        final Map<String, String> dialogDetails = {
+                                          "Account Type": isCompany ? "CORPORATE CLIENT" : "INDIVIDUAL CLIENT",
+                                        };
+                                        if (isCompany && companyName.isNotEmpty) {
+                                          dialogDetails["Facility / Company"] = companyName;
+                                          if (taxId.isNotEmpty) dialogDetails["Tax ID / TIN"] = taxId;
+                                        }
+                                        dialogDetails.addAll({
+                                          "Representative": "$ordererName ($ordererPhone)",
+                                          "Hall Name": reservation.conferenceRoom.name,
+                                          "Reserved Date": "${reservation.date.day}/${reservation.date.month}/${reservation.date.year}",
+                                          "Start Time": reservation.startTime.format(dialogCtx),
+                                          "Duration": "${reservation.durationHours} hours",
+                                          "Seating Layout": reservation.setupLayout,
+                                          "Booking Ref": reservation.bookingReference,
+                                          "Payment Method": paymentMethod == 'invoice' ? "CORPORATE INVOICE (NET 30 DAYS)" : paymentMethod.toUpperCase(),
+                                          "Total Charges": state.formatPrice(reservation.totalPrice),
+                                        });
+
+                                        return BookingSuccessDialog(
+                                          title: isCompany ? "Corporate Venue Booking Confirmed!" : "Venue Reserved!",
+                                          subtitle: paymentMethod == 'invoice'
+                                              ? "Corporate invoice issued to $ordererEmail with payment due within 30 days."
+                                              : "Your conference hall booking is confirmed.",
+                                          bookingType: 'conference',
+                                          details: dialogDetails,
+                                          onViewBookings: () {
+                                            Navigator.of(dialogCtx).pushAndRemoveUntil(
+                                              MaterialPageRoute(builder: (context) => const MainNavigation(initialTab: 0)),
+                                              (route) => false,
+                                            );
+                                            Navigator.of(dialogCtx).push(
+                                              MaterialPageRoute(builder: (context) => const BookingsHistoryScreen()),
+                                            );
+                                          },
+                                        );
+                                      },
+                                    );
+                                  } catch (e) {
+                                    if (progressCtx != null && progressCtx!.mounted) {
+                                      Navigator.of(progressCtx!).pop();
+                                    }
+                                    if (mounted) {
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        SnackBar(
+                                          content: Text("Booking failed: ${e.toString()}"),
+                                          backgroundColor: Colors.redAccent,
+                                        ),
+                                      );
+                                    }
+                                  }
                                 },
                               );
                             },
