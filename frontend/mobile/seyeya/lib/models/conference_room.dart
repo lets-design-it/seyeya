@@ -12,6 +12,61 @@ int _safeParseInt(dynamic val, [int fallback = 0]) {
   return int.tryParse(val.toString()) ?? fallback;
 }
 
+class HallFacility {
+  final int id;
+  final int hallId;
+  final int facilityId;
+  final String name;
+  final String category;
+  final String description;
+  final double price;
+  final String pricingType;
+  final String iconName;
+  final String status;
+
+  const HallFacility({
+    required this.id,
+    required this.hallId,
+    required this.facilityId,
+    required this.name,
+    required this.category,
+    required this.description,
+    required this.price,
+    this.pricingType = "FIXED",
+    this.iconName = "Sparkles",
+    this.status = "Available",
+  });
+
+  factory HallFacility.fromJson(Map<String, dynamic> json) {
+    final Map<String, dynamic> fMap = json['facility'] is Map<String, dynamic>
+        ? json['facility'] as Map<String, dynamic>
+        : json;
+
+    final String nameStr = fMap['name']?.toString() ?? json['name']?.toString() ?? 'Facility';
+    final String catStr = fMap['category']?.toString() ??
+        (fMap['category_relation'] is Map ? fMap['category_relation']['name']?.toString() : null) ??
+        'General Services';
+    final String descStr = fMap['description']?.toString() ?? json['description']?.toString() ?? '';
+    final double priceVal = _safeParseDouble(fMap['price'] ?? json['price'], 0.0);
+    final String pType = fMap['pricing_type']?.toString() ?? json['pricing_type']?.toString() ?? 'FIXED';
+    final String iconStr = fMap['icon_name']?.toString() ?? json['icon_name']?.toString() ?? 'Sparkles';
+    final String statusStr = json['status']?.toString() ?? fMap['status']?.toString() ?? 'Available';
+
+    return HallFacility(
+      id: _safeParseInt(json['id'] ?? fMap['id']),
+      hallId: _safeParseInt(json['hall_id'] ?? fMap['hall_id']),
+      facilityId: _safeParseInt(fMap['facility_id'] ?? json['facility_id']),
+      name: nameStr,
+      category: catStr,
+      description: descStr,
+      price: priceVal,
+      pricingType: pType,
+      iconName: iconStr,
+      status: statusStr,
+    );
+  }
+}
+
 class ConferenceRoom {
   final String id;
   final String name;
@@ -20,8 +75,10 @@ class ConferenceRoom {
   final double hourlyRate;
   final double? halfDayRate;
   final double? fullDayRate;
+  final double? standardPrice;
   final String imageUrl;
   final List<String> amenities;
+  final List<HallFacility> facilities;
   final List<String> availableLayouts; // e.g., "Boardroom", "Theater", "U-Shape", "Banquet"
   final double rating;
   final int sizeSqM;
@@ -34,8 +91,10 @@ class ConferenceRoom {
     required this.hourlyRate,
     this.halfDayRate,
     this.fullDayRate,
+    this.standardPrice,
     required this.imageUrl,
     required this.amenities,
+    required this.facilities,
     required this.availableLayouts,
     required this.rating,
     required this.sizeSqM,
@@ -48,7 +107,15 @@ class ConferenceRoom {
     final double hrRate = _safeParseDouble(json['hourly_rate'] ?? json['hourlyRate'], 75.0);
     final double? halfRate = json['half_day_rate'] != null ? _safeParseDouble(json['half_day_rate']) : null;
     final double? fullRate = json['full_day_rate'] != null ? _safeParseDouble(json['full_day_rate']) : null;
+    final double? stdPrice = json['standard_price'] != null ? _safeParseDouble(json['standard_price']) : null;
     final String desc = json['description'] ?? 'State-of-the-art conference space with high-speed Internet and premium AV system.';
+
+    List<HallFacility> parsedFacilities = [];
+    if (json['facilities'] != null && json['facilities'] is List) {
+      parsedFacilities = (json['facilities'] as List)
+          .map((f) => HallFacility.fromJson(f is Map<String, dynamic> ? f : {}))
+          .toList();
+    }
 
     List<String> amList = [];
     if (json['amenities'] != null) {
@@ -58,8 +125,60 @@ class ConferenceRoom {
         amList = (json['amenities'] as String).split(',').map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
       }
     }
-    if (amList.isEmpty) {
-      amList = ["High-Speed Wi-Fi", "HD Laser Projector", "Wireless Mics", "Air Conditioning", "Catering Service"];
+
+    if (parsedFacilities.isNotEmpty) {
+      // Derive string amenities list from structured DB facilities
+      final facNames = parsedFacilities.map((f) => f.name).toList();
+      for (var fname in facNames) {
+        if (!amList.contains(fname)) {
+          amList.add(fname);
+        }
+      }
+    } else {
+      // Fallback: create default HallFacility objects with attached prices
+      if (amList.isEmpty) {
+        amList = ["High-Speed Wi-Fi", "HD Laser Projector", "Wireless Mics", "Air Conditioning", "Catering Service"];
+      }
+      int facIdx = 1;
+      parsedFacilities = amList.map((aName) {
+        double fPrice = 0.0;
+        String fCat = "Amenities";
+        String fIcon = "Sparkles";
+        final lower = aName.toLowerCase();
+        if (lower.contains("pa") || lower.contains("sound") || lower.contains("mic")) {
+          fPrice = 100000.0;
+          fCat = "Audio/Visual";
+          fIcon = "Volume2";
+        } else if (lower.contains("projector") || lower.contains("display") || lower.contains("tv")) {
+          fPrice = 150000.0;
+          fCat = "Audio/Visual";
+          fIcon = "Projector";
+        } else if (lower.contains("wi-fi") || lower.contains("internet") || lower.contains("router")) {
+          fPrice = 50000.0;
+          fCat = "Connectivity";
+          fIcon = "Wifi";
+        } else if (lower.contains("stage") || lower.contains("podium") || lower.contains("lighting")) {
+          fPrice = 200000.0;
+          fCat = "Staging & Hall";
+          fIcon = "Mic";
+        } else if (lower.contains("catering") || lower.contains("coffee") || lower.contains("food")) {
+          fPrice = 30000.0;
+          fCat = "Catering & Dining";
+          fIcon = "Utensils";
+        }
+        return HallFacility(
+          id: facIdx,
+          hallId: _safeParseInt(json['hall_id'] ?? json['id']),
+          facilityId: facIdx++,
+          name: aName,
+          category: fCat,
+          description: "$aName facility for $nameStr",
+          price: fPrice,
+          pricingType: fPrice > 0 ? "FIXED" : "INCLUDED",
+          iconName: fIcon,
+          status: "Available",
+        );
+      }).toList();
     }
 
     final String photo = (json['image_url'] != null && json['image_url'].toString().isNotEmpty)
@@ -74,8 +193,10 @@ class ConferenceRoom {
       hourlyRate: hrRate,
       halfDayRate: halfRate,
       fullDayRate: fullRate,
+      standardPrice: stdPrice,
       imageUrl: photo,
       amenities: amList,
+      facilities: parsedFacilities,
       availableLayouts: const ["Boardroom", "Theater", "Classroom", "U-Shape", "Banquet"],
       rating: 4.8,
       sizeSqM: cap > 100 ? 300 : (cap > 40 ? 120 : 60),
@@ -91,8 +212,16 @@ class ConferenceRoom {
       hourlyRate: 250000.0,
       halfDayRate: 900000.0,
       fullDayRate: 1500000.0,
+      standardPrice: 2000000.0,
       imageUrl: "https://images.unsplash.com/photo-1511578314322-379afb476865?auto=format&fit=crop&w=600&q=80",
       amenities: ["Concert PA & Sound", "Dual Laser Projectors", "Configurable Stage", "Dimmable LED RGB Lighting", "Dedicated Wi-Fi"],
+      facilities: [
+        HallFacility(id: 1, hallId: 1, facilityId: 2, name: "Concert PA & Sound", category: "Audio/Visual", description: "High-powered PA system & wireless mics", price: 100000.0, pricingType: "FIXED", iconName: "Volume2"),
+        HallFacility(id: 2, hallId: 1, facilityId: 3, name: "Dual Laser Projectors", category: "Audio/Visual", description: "4K Laser projection motorized 150-inch screen", price: 150000.0, pricingType: "FIXED", iconName: "Projector"),
+        HallFacility(id: 3, hallId: 1, facilityId: 5, name: "Configurable Stage", category: "Staging & Hall", description: "Modular executive stage with wooden lectern", price: 200000.0, pricingType: "FIXED", iconName: "Mic"),
+        HallFacility(id: 4, hallId: 1, facilityId: 6, name: "Dimmable LED RGB Lighting", category: "Audio/Visual", description: "Ambient stage spotlights & RGB mood lights", price: 300000.0, pricingType: "FIXED", iconName: "Zap"),
+        HallFacility(id: 5, hallId: 1, facilityId: 4, name: "Dedicated Wi-Fi", category: "Connectivity", description: "Dedicated 1Gbps fiber internet", price: 50000.0, pricingType: "FIXED", iconName: "Wifi"),
+      ],
       availableLayouts: ["Theater", "Banquet", "Classroom"],
       rating: 4.9,
       sizeSqM: 420,
@@ -105,8 +234,14 @@ class ConferenceRoom {
       hourlyRate: 75000.0,
       halfDayRate: 250000.0,
       fullDayRate: 450000.0,
+      standardPrice: 600000.0,
       imageUrl: "https://images.unsplash.com/photo-1431540015161-0bf868a2d407?auto=format&fit=crop&w=600&q=80",
       amenities: ["Ultra HD Display", "Video Conferencing System", "Smart Whiteboard", "Privacy Glass", "Catering Service"],
+      facilities: [
+        HallFacility(id: 6, hallId: 2, facilityId: 3, name: "Ultra HD Display", category: "Audio/Visual", description: "85-inch 4K Commercial Display Panel", price: 150000.0, pricingType: "FIXED", iconName: "Projector"),
+        HallFacility(id: 7, hallId: 2, facilityId: 4, name: "Video Conferencing System", category: "Connectivity", description: "Integrated Zoom/Teams Video Bar", price: 100000.0, pricingType: "FIXED", iconName: "Wifi"),
+        HallFacility(id: 8, hallId: 2, facilityId: 1, name: "Catering Service", category: "Catering & Dining", description: "Executive refreshments & coffee breaks", price: 30000.0, pricingType: "FIXED", iconName: "Utensils"),
+      ],
       availableLayouts: ["Boardroom"],
       rating: 4.8,
       sizeSqM: 60,
@@ -119,8 +254,14 @@ class ConferenceRoom {
       hourlyRate: 110000.0,
       halfDayRate: 400000.0,
       fullDayRate: 700000.0,
+      standardPrice: 900000.0,
       imageUrl: "https://images.unsplash.com/photo-1517502884422-41eaaced0168?auto=format&fit=crop&w=600&q=80",
       amenities: ["4K Short-throw Projector", "Wireless Mics", "Moveable Acoustic Dividers", "Self-service Coffee Station"],
+      facilities: [
+        HallFacility(id: 9, hallId: 3, facilityId: 3, name: "4K Short-throw Projector", category: "Audio/Visual", description: "Short-throw projector with white screen", price: 150000.0, pricingType: "FIXED", iconName: "Projector"),
+        HallFacility(id: 10, hallId: 3, facilityId: 2, name: "Wireless Mics", category: "Audio/Visual", description: "Dual UHF Handheld wireless mics", price: 100000.0, pricingType: "FIXED", iconName: "Volume2"),
+        HallFacility(id: 11, hallId: 3, facilityId: 7, name: "Self-service Coffee Station", category: "Catering & Dining", description: "Espresso machine & herbal tea bar", price: 80000.0, pricingType: "FIXED", iconName: "Coffee"),
+      ],
       availableLayouts: ["Classroom", "U-Shape", "Theater"],
       rating: 4.7,
       sizeSqM: 110,
@@ -228,6 +369,7 @@ class ConferenceReservation {
           imageUrl: "https://images.unsplash.com/photo-1517245386807-bb43f82c33c4?auto=format&fit=crop&w=800&q=80",
           description: "Conference Hall",
           amenities: const ["Projector", "Wi-Fi"],
+          facilities: const [],
           availableLayouts: const ["Boardroom", "Theater"],
           rating: 4.8,
           sizeSqM: 150,

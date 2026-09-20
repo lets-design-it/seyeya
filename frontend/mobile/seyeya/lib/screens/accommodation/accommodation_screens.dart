@@ -210,6 +210,22 @@ class _RoomsListScreenState extends State<RoomsListScreen> with SingleTickerProv
       backgroundColor: LuxuryTheme.background,
       actions: [
         Padding(
+          padding: const EdgeInsets.only(right: 6),
+          child: CircleAvatar(
+            backgroundColor: Colors.black.withOpacity(0.4),
+            child: IconButton(
+              icon: const Icon(Icons.person_outline_rounded, color: Colors.white, size: 20),
+              onPressed: () {
+                HapticFeedback.lightImpact();
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (context) => const ProfileScreen()),
+                );
+              },
+            ),
+          ),
+        ),
+        Padding(
           padding: const EdgeInsets.only(right: 12),
           child: CircleAvatar(
             backgroundColor: Colors.black.withOpacity(0.4),

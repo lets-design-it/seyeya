@@ -1441,6 +1441,26 @@ class _RestaurantMenuScreenState extends State<RestaurantMenuScreen>
         GestureDetector(
           onTap: () {
             HapticFeedback.lightImpact();
+            Navigator.push(
+              context,
+              MaterialPageRoute(builder: (context) => const ProfileScreen()),
+            );
+          },
+          child: Container(
+            margin: const EdgeInsets.only(right: 8),
+            width: 42,
+            height: 42,
+            decoration: BoxDecoration(
+              color: DiningTheme.surface,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: DiningTheme.borderLight),
+            ),
+            child: const Icon(Icons.person_outline_rounded, color: Colors.white, size: 20),
+          ),
+        ),
+        GestureDetector(
+          onTap: () {
+            HapticFeedback.lightImpact();
             ScaffoldMessenger.of(context).showSnackBar(
               const SnackBar(
                 content: Text('No new dining notifications'),
@@ -1450,7 +1470,7 @@ class _RestaurantMenuScreenState extends State<RestaurantMenuScreen>
             );
           },
           child: Container(
-            margin: const EdgeInsets.only(right: 10),
+            margin: const EdgeInsets.only(right: 8),
             width: 42,
             height: 42,
             decoration: BoxDecoration(

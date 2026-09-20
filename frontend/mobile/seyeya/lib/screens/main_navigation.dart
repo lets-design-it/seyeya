@@ -211,7 +211,6 @@ class _MainNavigationState extends State<MainNavigation> {
       const RestaurantMenuScreen(),
       const EventsScreen(),
       const ConferenceListScreen(),
-      const ProfileScreen(),
     ];
 
     final safeIndex = (_currentIndex >= 0 && _currentIndex < screens.length) ? _currentIndex : 0;
@@ -271,7 +270,6 @@ class _MainNavigationState extends State<MainNavigation> {
                 _buildNavItem(2, Icons.restaurant_outlined, Icons.restaurant_rounded, "Dining", badgeCount: state.cartCount),
                 _buildNavItem(3, Icons.event_available_outlined, Icons.event_available_rounded, "Events"),
                 _buildNavItem(4, Icons.business_center_outlined, Icons.business_center_rounded, "Halls"),
-                _buildNavItem(5, Icons.person_outline_rounded, Icons.person_rounded, "Account"),
               ],
             ),
           ),

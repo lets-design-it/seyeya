@@ -10,6 +10,7 @@ import '../accommodation/accommodation_screens.dart';
 import '../restaurant/restaurant_screens.dart';
 import '../conference/conference_screens.dart';
 import '../bookings/bookings_history_screen.dart';
+import '../profile/profile_screen.dart';
 
 
 
@@ -551,7 +552,10 @@ Widget _buildEditorialHero(BuildContext context, AppState state) {
                     GestureDetector(
                       onTap: () {
                         HapticFeedback.lightImpact();
-                        widget.onNavigateToTab(4);
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (context) => const ProfileScreen()),
+                        );
                       },
                       child: Container(
                         width: 34,
