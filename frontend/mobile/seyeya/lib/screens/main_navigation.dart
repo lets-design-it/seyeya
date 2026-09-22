@@ -269,7 +269,7 @@ class _MainNavigationState extends State<MainNavigation> {
                 _buildNavItem(1, Icons.king_bed_outlined, Icons.king_bed_rounded, "Suites"),
                 _buildNavItem(2, Icons.restaurant_outlined, Icons.restaurant_rounded, "Dining", badgeCount: state.cartCount),
                 _buildNavItem(3, Icons.event_available_outlined, Icons.event_available_rounded, "Events"),
-                _buildNavItem(4, Icons.business_center_outlined, Icons.business_center_rounded, "Halls"),
+                _buildNavItem(4, Icons.business_center_outlined, Icons.business_center_rounded, "Conference"),
               ],
             ),
           ),

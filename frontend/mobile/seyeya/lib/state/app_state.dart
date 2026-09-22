@@ -30,11 +30,16 @@ List<String> get candidateBaseUrls {
     if (webHost != '127.0.0.1') {
       list.add('http://$webHost:8000');
     }
-  } else {
-    // Mobile / Android
-    list.add('http://127.0.0.1:8000');
+  } else if (!kIsWeb && Platform.isAndroid) {
+    // Android emulator connects to host machine via 10.0.2.2:8000
     list.add('http://10.0.2.2:8000');
+    list.add('http://127.0.0.1:8000');
     list.add('http://10.0.100.10:8000');
+  } else {
+    // Windows / Desktop / iOS
+    list.add('http://127.0.0.1:8000');
+    list.add('http://localhost:8000');
+    list.add('http://10.0.2.2:8000');
   }
   return list.toSet().toList();
 }
@@ -49,7 +54,7 @@ String get baseUrl {
 Future<http.Response> _httpGetWithFallback(
   String path, {
   Map<String, String>? headers,
-  Duration timeoutPerHost = const Duration(seconds: 30),
+  Duration timeoutPerHost = const Duration(seconds: 4),
 }) async {
   final candidates = candidateBaseUrls;
   Object? lastError;
@@ -76,7 +81,7 @@ Future<http.Response> _httpPostWithFallback(
   String path, {
   Map<String, String>? headers,
   Object? body,
-  Duration timeoutPerHost = const Duration(seconds: 30),
+  Duration timeoutPerHost = const Duration(seconds: 4),
 }) async {
   final candidates = candidateBaseUrls;
   Object? lastError;
@@ -109,7 +114,7 @@ Future<http.Response> _httpPatchWithFallback(
   String path, {
   Map<String, String>? headers,
   Object? body,
-  Duration timeoutPerHost = const Duration(seconds: 30),
+  Duration timeoutPerHost = const Duration(seconds: 4),
 }) async {
   final candidates = candidateBaseUrls;
   Object? lastError;
@@ -1316,9 +1321,7 @@ class AppState extends ChangeNotifier {
 
       if (hallsResp.statusCode == 200) {
         final List<dynamic> jsonList = jsonDecode(hallsResp.body);
-        if (jsonList.isNotEmpty) {
-          conferenceHalls = jsonList.map((j) => ConferenceRoom.fromJson(j)).toList();
-        }
+        conferenceHalls = jsonList.map((j) => ConferenceRoom.fromJson(j)).toList();
       }
 
       if (resResp.statusCode == 200) {
@@ -1413,6 +1416,7 @@ class AppState extends ChangeNotifier {
     List<Map<String, dynamic>>? selectedMeals,
     double? totalPriceOverride,
     String eventName = "Executive Meeting",
+    int? numParticipants,
   }) async {
     final custId = userProfile.customerId ?? 1;
     final hallIdInt = int.tryParse(room.id) ?? 1;
@@ -1441,7 +1445,7 @@ class AppState extends ChangeNotifier {
         'event_end_date': dateStr,
         'start_time': startHourStr,
         'end_time': endHourStr,
-        'num_participants': room.capacity > 0 ? room.capacity : 20,
+        'num_participants': numParticipants ?? (room.capacity > 0 ? room.capacity : 20),
         'booking_type': setupLayout,
         'special_requests': selectedAmenities.isNotEmpty ? selectedAmenities.join(', ') : null,
         if (selectedResources != null && selectedResources.isNotEmpty) 'resources': selectedResources,

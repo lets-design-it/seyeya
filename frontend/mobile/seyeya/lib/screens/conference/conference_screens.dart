@@ -13,7 +13,7 @@ import '../bookings/bookings_history_screen.dart';
 
 
 // ============================================================================
-// 1. CONFERENCE LIST SCREEN
+// 1. SINGLE CONFERENCE HALL SCREEN
 // ============================================================================
 class ConferenceListScreen extends StatefulWidget {
   const ConferenceListScreen({super.key});
@@ -23,12 +23,6 @@ class ConferenceListScreen extends StatefulWidget {
 }
 
 class _ConferenceListScreenState extends State<ConferenceListScreen> {
-  String _searchQuery = "";
-  double _minCapacity = 10.0;
-  bool _showFilters = false;
-  final TextEditingController _searchController = TextEditingController();
-  final ScrollController _scrollController = ScrollController();
-
   @override
   void initState() {
     super.initState();
@@ -38,486 +32,61 @@ class _ConferenceListScreenState extends State<ConferenceListScreen> {
   }
 
   @override
-  void dispose() {
-    _searchController.dispose();
-    _scrollController.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
     final state = AppStateProvider.of(context);
 
-    // Filtering logic
-    final filteredRooms = state.conferenceRooms.where((room) {
-      final matchesCapacity = !_showFilters || room.capacity >= _minCapacity;
-      final matchesSearch = room.name.toLowerCase().contains(_searchQuery.toLowerCase()) ||
-          room.description.toLowerCase().contains(_searchQuery.toLowerCase());
-      return matchesCapacity && matchesSearch;
-    }).toList();
-
-    return Scaffold(
-      backgroundColor: LuxuryTheme.background,
-      body: RefreshIndicator(
-        onRefresh: () => state.fetchConferenceData(showLoadingSpinner: false),
-        color: LuxuryTheme.primaryGold,
-        backgroundColor: LuxuryTheme.surface,
-        child: CustomScrollView(
-          controller: _scrollController,
-          physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
-          slivers: [
-            // 1. Parallax Hero Sliver App Bar
-            _buildSliverAppBar(context),
-
-            // 2. Search & Filter Bar
-            SliverToBoxAdapter(
-              child: _buildSearchBar(),
-            ),
-
-            // 3. Expandable Capacity Filter Drawer
-            if (_showFilters)
-              SliverToBoxAdapter(
-                child: _buildFilterDrawer(),
-              ),
-
-            // 4. Section Header
-            if (!state.isLoadingConference)
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 14, 20, 10),
-                  child: Row(
-                    children: const [
-                      Icon(Icons.meeting_room_rounded, color: LuxuryTheme.primaryGold, size: 20),
-                      SizedBox(width: 8),
-                      Text("Executive Halls & Boardrooms", style: LuxuryTheme.titleMedium),
-                    ],
-                  ),
-                ),
-              ),
-
-            // 5. Loading State
-            if (state.isLoadingConference && state.conferenceRooms.isEmpty)
-              const SliverToBoxAdapter(
-                child: Padding(
-                  padding: EdgeInsets.symmetric(vertical: 40),
-                  child: Center(
-                    child: CircularProgressIndicator(color: LuxuryTheme.primaryGold),
-                  ),
-                ),
-              ),
-
-            // 6. Empty State
-            if (filteredRooms.isEmpty && !state.isLoadingConference)
-              const SliverToBoxAdapter(
-                child: Padding(
-                  padding: EdgeInsets.all(40.0),
-                  child: Center(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(Icons.business_center_outlined, size: 48, color: LuxuryTheme.textMuted),
-                        SizedBox(height: 12),
-                        Text(
-                          "No conference halls match your criteria.",
-                          style: TextStyle(fontSize: 14, color: LuxuryTheme.textMuted, fontWeight: FontWeight.w500),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              )
-            else if (!state.isLoadingConference)
-              // 7. Venue List
-              SliverPadding(
-                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-                sliver: SliverList(
-                  delegate: SliverChildBuilderDelegate(
-                    (context, index) {
-                      final room = filteredRooms[index];
-                      return Padding(
-                        padding: const EdgeInsets.only(bottom: 14),
-                        child: _buildConferenceCard(context, state, room),
-                      );
-                    },
-                    childCount: filteredRooms.length,
-                  ),
-                ),
-              ),
-
-            const SliverToBoxAdapter(child: SizedBox(height: 80)),
-          ],
+    if (state.isLoadingConference && state.conferenceRooms.isEmpty) {
+      return Scaffold(
+        backgroundColor: LuxuryTheme.background,
+        appBar: AppBar(
+          backgroundColor: LuxuryTheme.background,
+          elevation: 0,
+          automaticallyImplyLeading: false,
+          title: const Text("Conference Hall", style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: Colors.white)),
         ),
-      ),
-    );
-  }
+        body: const Center(
+          child: CircularProgressIndicator(color: LuxuryTheme.primaryGold),
+        ),
+      );
+    }
 
-  // --- Hero Parallax Sliver App Bar ---
-  Widget _buildSliverAppBar(BuildContext context) {
-    return SliverAppBar(
-      expandedHeight: 180,
-      pinned: true,
-      elevation: 0,
-      automaticallyImplyLeading: false,
-      backgroundColor: LuxuryTheme.background,
-      actions: [
-        Padding(
-          padding: const EdgeInsets.only(right: 6),
-          child: CircleAvatar(
-            backgroundColor: Colors.black.withOpacity(0.4),
-            child: IconButton(
-              icon: const Icon(Icons.person_outline_rounded, color: Colors.white, size: 20),
-              onPressed: () {
-                HapticFeedback.lightImpact();
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (context) => const ProfileScreen()),
-                );
-              },
-            ),
-          ),
+    if (state.conferenceRooms.isEmpty) {
+      return Scaffold(
+        backgroundColor: LuxuryTheme.background,
+        appBar: AppBar(
+          backgroundColor: LuxuryTheme.background,
+          elevation: 0,
+          automaticallyImplyLeading: false,
+          title: const Text("Conference Hall", style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: Colors.white)),
         ),
-        Padding(
-          padding: const EdgeInsets.only(right: 12),
-          child: CircleAvatar(
-            backgroundColor: Colors.black.withOpacity(0.4),
-            child: IconButton(
-              icon: const Icon(Icons.notifications_none_rounded, color: Colors.white, size: 20),
-              onPressed: () {},
-            ),
-          ),
-        ),
-      ],
-      flexibleSpace: FlexibleSpaceBar(
-        titlePadding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
-        title: const Text(
-          "Conferences & Events",
-          style: TextStyle(
-            fontSize: 18,
-            fontWeight: FontWeight.bold,
-            color: Colors.white,
-            letterSpacing: -0.3,
-          ),
-        ),
-        background: Stack(
-          fit: StackFit.expand,
-          children: [
-            Image.network(
-              "https://images.unsplash.com/photo-1511578314322-379afb476865?auto=format&fit=crop&w=1200&q=80",
-              fit: BoxFit.cover,
-            ),
-            Container(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    Colors.black.withOpacity(0.35),
-                    LuxuryTheme.background.withOpacity(0.85),
-                    LuxuryTheme.background,
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildSearchBar() {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 4, 20, 10),
-      child: Row(
-        children: [
-          Expanded(
-            child: Container(
-              height: 48,
-              decoration: BoxDecoration(
-                color: LuxuryTheme.surface,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: LuxuryTheme.borderLight),
-              ),
-              padding: const EdgeInsets.symmetric(horizontal: 14),
-              child: Row(
-                children: [
-                  const Icon(Icons.search_rounded, color: LuxuryTheme.textMuted, size: 20),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: TextField(
-                      controller: _searchController,
-                      onChanged: (val) => setState(() => _searchQuery = val),
-                      style: const TextStyle(color: LuxuryTheme.textPrimary, fontSize: 13),
-                      decoration: const InputDecoration(
-                        hintText: "Search halls, meeting rooms, layouts...",
-                        hintStyle: TextStyle(color: LuxuryTheme.textMuted, fontSize: 13),
-                        border: InputBorder.none,
-                        isDense: true,
-                      ),
-                    ),
-                  ),
-                  if (_searchQuery.isNotEmpty)
-                    GestureDetector(
-                      onTap: () {
-                        _searchController.clear();
-                        setState(() => _searchQuery = "");
-                      },
-                      child: const Icon(Icons.close_rounded, color: LuxuryTheme.textMuted, size: 18),
-                    ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(width: 10),
-          GestureDetector(
-            onTap: () {
-              HapticFeedback.lightImpact();
-              setState(() => _showFilters = !_showFilters);
-            },
-            child: Container(
-              height: 48,
-              width: 48,
-              decoration: BoxDecoration(
-                color: _showFilters ? LuxuryTheme.primaryGold : LuxuryTheme.surface,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(
-                  color: _showFilters ? LuxuryTheme.primaryGold : LuxuryTheme.borderLight,
-                ),
-              ),
-              child: Icon(
-                Icons.tune_rounded,
-                color: _showFilters ? Colors.black : LuxuryTheme.textMuted,
-                size: 20,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildFilterDrawer() {
-    return Container(
-      margin: const EdgeInsets.fromLTRB(20, 0, 20, 14),
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: LuxuryTheme.surface,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: LuxuryTheme.borderLight),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        body: Center(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
             children: [
+              const Icon(Icons.business_center_outlined, size: 48, color: LuxuryTheme.textMuted),
+              const SizedBox(height: 16),
               const Text(
-                "Minimum Capacity",
-                style: TextStyle(color: LuxuryTheme.textPrimary, fontSize: 13, fontWeight: FontWeight.bold),
+                "No conference hall details available.",
+                style: TextStyle(color: LuxuryTheme.textMuted, fontSize: 14, fontWeight: FontWeight.w500),
               ),
-              Text(
-                "${_minCapacity.toInt()} Guests (Pax)",
-                style: const TextStyle(color: LuxuryTheme.primaryGold, fontSize: 13, fontWeight: FontWeight.bold),
+              const SizedBox(height: 16),
+              ElevatedButton.icon(
+                onPressed: () => state.fetchConferenceData(),
+                icon: const Icon(Icons.refresh_rounded, size: 18),
+                label: const Text("Refresh Hall Data"),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: LuxuryTheme.primaryGold,
+                  foregroundColor: Colors.black,
+                ),
               ),
             ],
           ),
-          SliderTheme(
-            data: SliderThemeData(
-              trackHeight: 3,
-              activeTrackColor: LuxuryTheme.primaryGold,
-              inactiveTrackColor: Colors.white12,
-              thumbColor: LuxuryTheme.primaryGold,
-              overlayColor: LuxuryTheme.primaryGold.withOpacity(0.12),
-            ),
-            child: Slider(
-              value: _minCapacity,
-              min: 10,
-              max: 500,
-              onChanged: (val) => setState(() => _minCapacity = val),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildConferenceCard(BuildContext context, AppState state, ConferenceRoom room) {
-    return Container(
-      decoration: BoxDecoration(
-        color: LuxuryTheme.surface,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: LuxuryTheme.borderLight),
-      ),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(16),
-        onTap: () {
-          HapticFeedback.lightImpact();
-          Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (context) => ConferenceDetailScreen(room: room),
-            ),
-          );
-        },
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Stack(
-              children: [
-                ClipRRect(
-                  borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
-                  child: Image.network(
-                    room.imageUrl,
-                    height: 160,
-                    width: double.infinity,
-                    fit: BoxFit.cover,
-                    errorBuilder: (context, error, stackTrace) {
-                      return Container(
-                        height: 160,
-                        width: double.infinity,
-                        color: LuxuryTheme.surfaceLight,
-                        child: const Center(
-                          child: Icon(Icons.business_outlined, color: LuxuryTheme.textMuted, size: 48),
-                        ),
-                      );
-                    },
-                  ),
-                ),
-                Positioned(
-                  top: 10,
-                  right: 10,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: Colors.black.withOpacity(0.65),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(Icons.star_rounded, color: Colors.amber, size: 14),
-                        const SizedBox(width: 4),
-                        Text(
-                          "${room.rating}",
-                          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 11),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            Padding(
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(
-                        child: Text(
-                          room.name,
-                          style: const TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.bold,
-                            color: Colors.white,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          Text(
-                            "${state.formatPrice(room.hourlyRate)}/hr",
-                            style: const TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.bold,
-                              color: LuxuryTheme.primaryGold,
-                            ),
-                          ),
-                          Text(
-                            "Half: ${state.formatPrice(room.halfDayRate ?? (room.hourlyRate * 4))} • Full: ${state.formatPrice(room.fullDayRate ?? (room.hourlyRate * 8))}",
-                            style: const TextStyle(
-                              fontSize: 9,
-                              color: LuxuryTheme.textMuted,
-                              fontWeight: FontWeight.w500,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    room.description,
-                    style: LuxuryTheme.bodySmall,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  const SizedBox(height: 12),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Row(
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                            decoration: BoxDecoration(
-                              color: LuxuryTheme.accentEmerald.withOpacity(0.12),
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: Row(
-                              children: [
-                                const Icon(Icons.groups_outlined, color: LuxuryTheme.accentEmerald, size: 12),
-                                const SizedBox(width: 4),
-                                Text(
-                                  "Up to ${room.capacity} Pax",
-                                  style: const TextStyle(color: LuxuryTheme.accentEmerald, fontSize: 11, fontWeight: FontWeight.w600),
-                                ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                            decoration: BoxDecoration(
-                              color: Colors.white.withOpacity(0.05),
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: Row(
-                              children: [
-                                const Icon(Icons.square_foot, color: LuxuryTheme.textMuted, size: 12),
-                                const SizedBox(width: 4),
-                                Text(
-                                  "${room.sizeSqM} m²",
-                                  style: const TextStyle(color: LuxuryTheme.textMuted, fontSize: 11, fontWeight: FontWeight.w600),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                      const Text(
-                        "Book →",
-                        style: TextStyle(
-                          color: LuxuryTheme.primaryGold,
-                          fontSize: 12,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ],
         ),
-      ),
-    );
+      );
+    }
+
+    final hall = state.conferenceRooms.first;
+    return ConferenceDetailScreen(room: hall, isTab: true);
   }
 }
 
@@ -526,30 +95,43 @@ class _ConferenceListScreenState extends State<ConferenceListScreen> {
 // ============================================================================
 class ConferenceDetailScreen extends StatefulWidget {
   final ConferenceRoom room;
+  final bool isTab;
 
-  const ConferenceDetailScreen({super.key, required this.room});
+  const ConferenceDetailScreen({super.key, required this.room, this.isTab = false});
 
   @override
   State<ConferenceDetailScreen> createState() => _ConferenceDetailScreenState();
 }
 
 class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
-  late String _selectedLayout;
   DateTime _selectedDate = DateTime.now().add(const Duration(days: 2));
   TimeOfDay _startTime = const TimeOfDay(hour: 9, minute: 0);
-  int _durationHours = 4;
-  int _selectedRateType = 0; // 0: Hourly Rate, 1: Half-Day, 2: Full-Day
   final List<String> _selectedAmenities = [];
 
   final Set<int> _selectedResourceIds = {};
   int? _selectedMealPackageId;
   int _mealParticipants = 20;
+  late TextEditingController _participantsController;
 
   @override
   void initState() {
     super.initState();
-    _selectedLayout = widget.room.availableLayouts.first;
     _mealParticipants = widget.room.capacity > 0 ? widget.room.capacity : 20;
+    _participantsController = TextEditingController(text: '$_mealParticipants');
+  }
+
+  @override
+  void dispose() {
+    _participantsController.dispose();
+    super.dispose();
+  }
+
+  void _updateParticipants(int newCount) {
+    if (newCount < 1) return;
+    setState(() {
+      _mealParticipants = newCount;
+      _participantsController.text = '$_mealParticipants';
+    });
   }
 
   Future<void> _selectDate(BuildContext context) async {
@@ -628,69 +210,14 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
     }
   }
 
-  IconData _getLayoutIcon(String layout) {
-    switch (layout.toLowerCase()) {
-      case "boardroom": return Icons.table_restaurant_outlined;
-      case "theater": return Icons.chair_alt;
-      case "banquet": return Icons.wine_bar;
-      case "classroom": return Icons.school_outlined;
-      default: return Icons.grid_view;
-    }
-  }
-
-  Widget _buildRatePackageOption(int idx, String title, String priceStr, bool isSelected, VoidCallback onTap) {
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 150),
-        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 6),
-        decoration: BoxDecoration(
-          color: isSelected ? LuxuryTheme.primaryGold.withOpacity(0.15) : LuxuryTheme.surface,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: isSelected ? LuxuryTheme.primaryGold : LuxuryTheme.borderLight,
-            width: isSelected ? 1.5 : 1,
-          ),
-        ),
-        child: Column(
-          children: [
-            Text(
-              title,
-              style: TextStyle(
-                color: isSelected ? LuxuryTheme.primaryGold : Colors.white,
-                fontWeight: FontWeight.bold,
-                fontSize: 11,
-              ),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              priceStr,
-              style: TextStyle(
-                color: isSelected ? LuxuryTheme.primaryGold : LuxuryTheme.textMuted,
-                fontWeight: FontWeight.w600,
-                fontSize: 11,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final state = AppStateProvider.of(context);
     
-    double roomCharge = widget.room.hourlyRate * _durationHours;
-    String rateLabel = "Hall rent (${state.formatPrice(widget.room.hourlyRate)} × $_durationHours hrs)";
-
-    if (_selectedRateType == 1) {
-      roomCharge = widget.room.halfDayRate ?? (widget.room.hourlyRate * 4);
-      rateLabel = "Half-Day Package (4 hrs)";
-    } else if (_selectedRateType == 2) {
-      roomCharge = widget.room.fullDayRate ?? (widget.room.hourlyRate * 8);
-      rateLabel = "Full-Day Package (8 hrs)";
-    }
+    final double roomCharge = (widget.room.standardPrice != null && widget.room.standardPrice! > 0)
+        ? widget.room.standardPrice!
+        : (widget.room.hourlyRate > 0 ? widget.room.hourlyRate : 0.0);
+    const String rateLabel = "Standard Hall Price";
 
     double resourceCharge = 0.0;
     for (var res in state.conferenceResources) {
@@ -724,14 +251,47 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
       appBar: AppBar(
         backgroundColor: LuxuryTheme.background,
         elevation: 0,
-        leading: IconButton(
-          onPressed: () => Navigator.pop(context),
-          icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
+        automaticallyImplyLeading: !widget.isTab,
+        leading: widget.isTab
+            ? null
+            : IconButton(
+                onPressed: () => Navigator.pop(context),
+                icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
+              ),
+        title: Text(
+          widget.isTab ? "Conference Hall" : "Reserve Meeting Space",
+          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: Colors.white),
         ),
-        title: const Text(
-          "Reserve Meeting Space",
-          style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: Colors.white),
-        ),
+        actions: widget.isTab
+            ? [
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: CircleAvatar(
+                    backgroundColor: Colors.black.withOpacity(0.4),
+                    child: IconButton(
+                      icon: const Icon(Icons.person_outline_rounded, color: Colors.white, size: 20),
+                      onPressed: () {
+                        HapticFeedback.lightImpact();
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (context) => const ProfileScreen()),
+                        );
+                      },
+                    ),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.only(right: 12),
+                  child: CircleAvatar(
+                    backgroundColor: Colors.black.withOpacity(0.4),
+                    child: IconButton(
+                      icon: const Icon(Icons.notifications_none_rounded, color: Colors.white, size: 20),
+                      onPressed: () {},
+                    ),
+                  ),
+                ),
+              ]
+            : null,
       ),
       body: Stack(
         children: [
@@ -772,119 +332,54 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
                             Text(widget.room.name, style: LuxuryTheme.titleLarge),
                             const SizedBox(height: 6),
                             Text(widget.room.description, style: LuxuryTheme.bodySmall),
-                            if (widget.room.standardPrice != null && widget.room.standardPrice! > 0) ...[
-                              const SizedBox(height: 8),
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                decoration: BoxDecoration(
-                                  color: LuxuryTheme.primaryGold.withOpacity(0.12),
-                                  borderRadius: BorderRadius.circular(8),
-                                  border: Border.all(color: LuxuryTheme.primaryGold.withOpacity(0.5)),
-                                ),
-                                child: Text(
-                                  "Standard Hall Rate: ${state.formatPrice(widget.room.standardPrice!)}",
-                                  style: const TextStyle(
-                                    fontSize: 11,
-                                    color: LuxuryTheme.primaryGold,
-                                    fontWeight: FontWeight.bold,
+                            const SizedBox(height: 10),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                  decoration: BoxDecoration(
+                                    color: LuxuryTheme.accentEmerald.withOpacity(0.12),
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      const Icon(Icons.groups_outlined, color: LuxuryTheme.accentEmerald, size: 14),
+                                      const SizedBox(width: 4),
+                                      Text(
+                                        "Capacity: ${widget.room.capacity} Pax",
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          color: LuxuryTheme.accentEmerald,
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
-                              ),
-                            ],
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                  decoration: BoxDecoration(
+                                    color: LuxuryTheme.primaryGold.withOpacity(0.12),
+                                    borderRadius: BorderRadius.circular(8),
+                                    border: Border.all(color: LuxuryTheme.primaryGold.withOpacity(0.5)),
+                                  ),
+                                  child: Text(
+                                    "Standard Price: ${state.formatPrice(roomCharge)}",
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      color: LuxuryTheme.primaryGold,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
                           ],
                         ),
                       ),
                     ],
                   ),
-                ),
-                const SizedBox(height: 24),
-
-                // Rate Package Options
-                const Text("Select Rate Package", style: LuxuryTheme.titleMedium),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: _buildRatePackageOption(
-                        0,
-                        "Hourly Rate",
-                        "${state.formatPrice(widget.room.hourlyRate)}/hr",
-                        _selectedRateType == 0,
-                        () => setState(() => _selectedRateType = 0),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: _buildRatePackageOption(
-                        1,
-                        "Half Day (4h)",
-                        state.formatPrice(widget.room.halfDayRate ?? (widget.room.hourlyRate * 4)),
-                        _selectedRateType == 1,
-                        () => setState(() {
-                          _selectedRateType = 1;
-                          _durationHours = 4;
-                        }),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: _buildRatePackageOption(
-                        2,
-                        "Full Day (8h)",
-                        state.formatPrice(widget.room.fullDayRate ?? (widget.room.hourlyRate * 8)),
-                        _selectedRateType == 2,
-                        () => setState(() {
-                          _selectedRateType = 2;
-                          _durationHours = 8;
-                        }),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 24),
-
-                // Seating Configuration
-                const Text("Seating Configuration", style: LuxuryTheme.titleMedium),
-                const SizedBox(height: 10),
-                Row(
-                  children: widget.room.availableLayouts.map((layout) {
-                    final isSel = _selectedLayout == layout;
-                    return Expanded(
-                      child: GestureDetector(
-                        onTap: () => setState(() => _selectedLayout = layout),
-                        child: Container(
-                          margin: const EdgeInsets.symmetric(horizontal: 3),
-                          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
-                          decoration: BoxDecoration(
-                            color: isSel ? LuxuryTheme.primaryGold : LuxuryTheme.surface,
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(
-                              color: isSel ? LuxuryTheme.primaryGold : LuxuryTheme.borderLight,
-                            ),
-                          ),
-                          child: Column(
-                            children: [
-                              Icon(
-                                _getLayoutIcon(layout),
-                                color: isSel ? Colors.black : LuxuryTheme.textMuted,
-                                size: 20,
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                layout,
-                                style: TextStyle(
-                                  color: isSel ? Colors.black : LuxuryTheme.textPrimary,
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                                textAlign: TextAlign.center,
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    );
-                  }).toList(),
                 ),
                 const SizedBox(height: 24),
 
@@ -958,34 +453,95 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
                 ),
                 const SizedBox(height: 24),
 
-                // Duration Slider
+                // Number of Participants (People) Counter Card
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    const Text("Rental Duration", style: LuxuryTheme.titleMedium),
-                    Text(
-                      "$_durationHours hours",
-                      style: const TextStyle(color: LuxuryTheme.primaryGold, fontWeight: FontWeight.bold, fontSize: 14),
-                    ),
+                    const Text("Number of Participants", style: LuxuryTheme.titleMedium),
+                    if (widget.room.capacity > 0)
+                      Text(
+                        "Max Capacity: ${widget.room.capacity} Pax",
+                        style: const TextStyle(fontSize: 11, color: LuxuryTheme.textMuted, fontWeight: FontWeight.w500),
+                      ),
                   ],
                 ),
-                SliderTheme(
-                  data: SliderThemeData(
-                    trackHeight: 3,
-                    activeTrackColor: LuxuryTheme.primaryGold,
-                    inactiveTrackColor: Colors.white12,
-                    thumbColor: LuxuryTheme.primaryGold,
-                    overlayColor: LuxuryTheme.primaryGold.withOpacity(0.12),
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                  decoration: BoxDecoration(
+                    color: LuxuryTheme.surface,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: LuxuryTheme.borderLight),
                   ),
-                  child: Slider(
-                    value: _durationHours.toDouble(),
-                    min: 1,
-                    max: 12,
-                    divisions: 11,
-                    onChanged: (val) => setState(() => _durationHours = val.toInt()),
+                  child: Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: LuxuryTheme.primaryGold.withOpacity(0.12),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: const Icon(Icons.groups_outlined, color: LuxuryTheme.primaryGold, size: 22),
+                      ),
+                      const SizedBox(width: 14),
+                      const Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              "Expected Headcount",
+                              style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Colors.white),
+                            ),
+                            SizedBox(height: 2),
+                            Text(
+                              "Applied to catering & per-person services",
+                              style: TextStyle(fontSize: 11, color: LuxuryTheme.textMuted),
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        onPressed: _mealParticipants > 1 ? () => _updateParticipants(_mealParticipants - 1) : null,
+                        icon: Icon(
+                          Icons.remove_circle_outline_rounded,
+                          color: _mealParticipants > 1 ? LuxuryTheme.primaryGold : Colors.white24,
+                          size: 24,
+                        ),
+                      ),
+                      SizedBox(
+                        width: 48,
+                        child: TextField(
+                          controller: _participantsController,
+                          keyboardType: TextInputType.number,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white),
+                          decoration: const InputDecoration(
+                            isDense: true,
+                            contentPadding: EdgeInsets.symmetric(vertical: 4),
+                            border: InputBorder.none,
+                          ),
+                          onChanged: (val) {
+                            final parsed = int.tryParse(val);
+                            if (parsed != null && parsed >= 1) {
+                              setState(() {
+                                _mealParticipants = parsed;
+                              });
+                            }
+                          },
+                        ),
+                      ),
+                      IconButton(
+                        onPressed: () => _updateParticipants(_mealParticipants + 1),
+                        icon: const Icon(
+                          Icons.add_circle_outline_rounded,
+                          color: LuxuryTheme.primaryGold,
+                          size: 24,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-                const SizedBox(height: 20),
+                const SizedBox(height: 24),
 
                 // AV Equipment Resources
                 if (state.conferenceResources.isNotEmpty) ...[
@@ -1042,6 +598,7 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
                   const SizedBox(height: 10),
                   ...state.conferenceMealPackages.map((meal) {
                     final isSel = _selectedMealPackageId == meal.packageId;
+                    final totalMealCost = meal.pricePerPerson * _mealParticipants;
                     return Container(
                       margin: const EdgeInsets.only(bottom: 8),
                       child: InkWell(
@@ -1074,13 +631,25 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
                                   ),
                                   const SizedBox(width: 10),
                                   Expanded(
-                                    child: Text(
-                                      meal.packageName,
-                                      style: TextStyle(
-                                        fontSize: 13,
-                                        fontWeight: isSel ? FontWeight.bold : FontWeight.w600,
-                                        color: Colors.white,
-                                      ),
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          meal.packageName,
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: isSel ? FontWeight.bold : FontWeight.w600,
+                                            color: Colors.white,
+                                          ),
+                                        ),
+                                        if (isSel) ...[
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            "Subtotal: ${state.formatPrice(totalMealCost)} (${state.formatPrice(meal.pricePerPerson)} × $_mealParticipants Pax)",
+                                            style: const TextStyle(fontSize: 11, color: LuxuryTheme.accentEmerald, fontWeight: FontWeight.bold),
+                                          ),
+                                        ],
+                                      ],
                                     ),
                                   ),
                                   Text(
@@ -1103,7 +672,7 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
                 ],
 
                 // Hall Amenities & Attached Pricing Display
-                const Text("Hall Amenities & Attached Pricing", style: LuxuryTheme.titleMedium),
+                const Text("Hall Amenities", style: LuxuryTheme.titleMedium),
                 const SizedBox(height: 10),
                 if (widget.room.facilities.isNotEmpty) ...[
                   ...widget.room.facilities.map((fac) {
@@ -1372,13 +941,14 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
                                       widget.room,
                                       _selectedDate,
                                       _startTime,
-                                      _durationHours,
-                                      _selectedLayout,
+                                      1,
+                                      "Standard",
                                       compiledAmenities,
                                       selectedResources: resPayload,
                                       selectedMeals: mealPayload,
                                       totalPriceOverride: grandTotal,
                                       eventName: eventNameStr,
+                                      numParticipants: _mealParticipants,
                                     );
 
                                     // Dismiss progress spinner
@@ -1404,8 +974,6 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
                                           "Hall Name": reservation.conferenceRoom.name,
                                           "Reserved Date": "${reservation.date.day}/${reservation.date.month}/${reservation.date.year}",
                                           "Start Time": reservation.startTime.format(dialogCtx),
-                                          "Duration": "${reservation.durationHours} hours",
-                                          "Seating Layout": reservation.setupLayout,
                                           "Booking Ref": reservation.bookingReference,
                                           "Payment Method": paymentMethod == 'invoice' ? "CORPORATE INVOICE (NET 30 DAYS)" : paymentMethod.toUpperCase(),
                                           "Total Charges": state.formatPrice(reservation.totalPrice),
