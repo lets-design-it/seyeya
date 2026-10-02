@@ -9,6 +9,7 @@ from decimal import Decimal
 from typing import Optional, Tuple, List
 import uuid
 import secrets
+import asyncio
 from app.repositories import (
     UserRepository, CustomerRepository, MenuRepository,
     RestaurantOrderRepository, AccommodationRepository,
@@ -126,23 +127,21 @@ class AuthService:
         """Login user"""
         user = await self.user_repo.get_by_email(email)
         
-        # Log login attempt
+        is_valid_pwd = False
+        if user and user.password_hash:
+            is_valid_pwd = await asyncio.to_thread(verify_password, password, user.password_hash)
+            
         login_log = LoginLog(
             email=email,
+            user_id=user.user_id if user else None,
             ip_address=ip_address,
             user_agent=user_agent,
-            login_status="Failed" if not user else ("Failed" if not verify_password(password, user.password_hash) else "Success")
+            login_status="Success" if (user and is_valid_pwd) else "Failed"
         )
+        self.db.add(login_log)
+        await self.db.commit()
         
-        if not user:
-            self.db.add(login_log)
-            await self.db.commit()
-            raise ValueError("Invalid email or password")
-        
-        if not verify_password(password, user.password_hash):
-            login_log.user_id = user.user_id
-            self.db.add(login_log)
-            await self.db.commit()
+        if not user or not is_valid_pwd:
             raise ValueError("Invalid email or password")
         
         # Update login log

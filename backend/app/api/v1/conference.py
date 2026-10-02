@@ -173,13 +173,12 @@ async def delete_hall(
 
 @router.get("/reservations", response_model=List[ConferenceReservationResponse])
 async def list_reservations(
-    # customer_id: Optional[int] = None,
     db: AsyncSession = Depends(get_db),
     current_user: dict = Depends(get_current_user)
 ):
-    """Get all conference reservations, optionally filtered by customer_id"""
+    """Get all conference reservations"""
     repo = ConferenceRepository(db)
-    reservations = await repo.get_all_reservations(customer_id=customer_id)
+    reservations = await repo.get_all_reservations()
     return reservations
 
 

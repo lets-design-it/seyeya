@@ -897,7 +897,7 @@ export const Conferences: React.FC<ConferencesProps> = ({
   const filteredFacilities = facilities.filter((fac) => {
     const matchesSearch = fac.name.toLowerCase().includes(facilitySearchTerm.toLowerCase()) ||
       (fac.description && fac.description.toLowerCase().includes(facilitySearchTerm.toLowerCase()));
-    
+
     let matchesCategory = true;
     if (facilityCategoryFilter !== 'All') {
       const targetCat = facilityCategories.find(c => String(c.id) === facilityCategoryFilter || c.name === facilityCategoryFilter);
@@ -1111,7 +1111,7 @@ export const Conferences: React.FC<ConferencesProps> = ({
               {filteredCategories.map((cat) => {
                 const CatIcon = getCategoryIconComponent(cat.icon_name);
                 const assignedFacs = facilities.filter(f => f.category_id === cat.id || (cat.facilities && cat.facilities.some(cf => cf.facility_id === f.facility_id)));
-                
+
                 return (
                   <Card key={cat.id} className="p-5 bg-card border border-border dark:border-zinc-800 rounded-2xl shadow-xs hover:shadow-md transition-all flex flex-col justify-between group">
                     <div className="space-y-3">
@@ -1501,8 +1501,8 @@ export const Conferences: React.FC<ConferencesProps> = ({
                             </Badge>
                           )}
                           <Badge className={`font-bold text-[10px] px-2.5 py-0.5 rounded-lg shadow-xs border-none ${ev.is_active
-                              ? 'bg-emerald-500 text-white'
-                              : 'bg-zinc-500 text-white'
+                            ? 'bg-emerald-500 text-white'
+                            : 'bg-zinc-500 text-white'
                             }`}>
                             {ev.is_active ? 'Active' : 'Inactive'}
                           </Badge>
@@ -2132,7 +2132,7 @@ export const Conferences: React.FC<ConferencesProps> = ({
           <div
             onClick={() => setIsResDrawerOpen(false)}
             className="fixed inset-0 z-50 bg-zinc-950/25 dark:bg-zinc-950/50 backdrop-blur-xs transition-opacity duration-300"
-            className="fixed inset-0 z-50 bg-zinc-950/40 backdrop-blur-md transition-opacity duration-300"
+          //className="fixed inset-0 z-50 bg-zinc-950/40 backdrop-blur-md transition-opacity duration-300"
           />
 
           {/* Wide Slide-out Drawer */}
@@ -2159,14 +2159,14 @@ export const Conferences: React.FC<ConferencesProps> = ({
             {/* Scrollable Form Body */}
             <form onSubmit={handleAddReservationSubmit} className="flex-1 overflow-y-auto p-6 bg-white dark:bg-zinc-900 space-y-6">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                
+
                 {/* LEFT COLUMN: Client, Venue & Timing */}
                 <div className="space-y-4">
                   <div className="p-4 rounded-2xl bg-zinc-50/50 dark:bg-zinc-955/30 border border-zinc-200 dark:border-zinc-800/80 space-y-3.5">
                     <h5 className="text-xs font-bold uppercase tracking-wider text-[#D4AF37] flex items-center gap-1.5">
                       Client & Organisation Profile
                     </h5>
-                    
+
                     <div>
                       <label className="block text-xs font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 mb-1.5">Select Client Profile *</label>
                       <select
@@ -2446,11 +2446,10 @@ export const Conferences: React.FC<ConferencesProps> = ({
                             return (
                               <div
                                 key={fac.id}
-                                className={`p-3 rounded-xl border transition-all ${
-                                  isSelected
-                                    ? 'border-[#D4AF37] bg-amber-500/5 dark:bg-amber-550/10 shadow-xs'
-                                    : 'border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900'
-                                }`}
+                                className={`p-3 rounded-xl border transition-all ${isSelected
+                                  ? 'border-[#D4AF37] bg-amber-500/5 dark:bg-amber-550/10 shadow-xs'
+                                  : 'border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900'
+                                  }`}
                               >
                                 <div className="flex items-center justify-between gap-2">
                                   <label className="flex items-center gap-2 cursor-pointer text-xs font-bold text-zinc-900 dark:text-zinc-100 flex-1 min-w-0">

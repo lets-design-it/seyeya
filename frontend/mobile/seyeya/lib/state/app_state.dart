@@ -39,7 +39,6 @@ List<String> get candidateBaseUrls {
     // Windows / Desktop / iOS
     list.add('http://127.0.0.1:8000');
     list.add('http://localhost:8000');
-    list.add('http://10.0.2.2:8000');
   }
   return list.toSet().toList();
 }
@@ -54,7 +53,7 @@ String get baseUrl {
 Future<http.Response> _httpGetWithFallback(
   String path, {
   Map<String, String>? headers,
-  Duration timeoutPerHost = const Duration(seconds: 4),
+  Duration timeoutPerHost = const Duration(seconds: 15),
 }) async {
   final candidates = candidateBaseUrls;
   Object? lastError;
@@ -81,7 +80,7 @@ Future<http.Response> _httpPostWithFallback(
   String path, {
   Map<String, String>? headers,
   Object? body,
-  Duration timeoutPerHost = const Duration(seconds: 4),
+  Duration timeoutPerHost = const Duration(seconds: 15),
 }) async {
   final candidates = candidateBaseUrls;
   Object? lastError;
@@ -114,7 +113,7 @@ Future<http.Response> _httpPatchWithFallback(
   String path, {
   Map<String, String>? headers,
   Object? body,
-  Duration timeoutPerHost = const Duration(seconds: 4),
+  Duration timeoutPerHost = const Duration(seconds: 15),
 }) async {
   final candidates = candidateBaseUrls;
   Object? lastError;
