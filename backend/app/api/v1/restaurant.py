@@ -325,6 +325,7 @@ async def create_order(
             preferred_time=request.preferred_time,
             special_instr=request.special_instr,
             seating_location=request.seating_location,
+<<<<<<< HEAD
             amount_paid=request.amount_paid,
             payment_method=request.payment_method,
             payment_status=request.payment_status
@@ -339,6 +340,25 @@ async def create_order(
         await db.commit()
         
         return await service.get_order(created_order.order_id)
+=======
+            allergy_info=request.allergy_info,
+            assigned_waiter=request.assigned_waiter
+        )
+        
+        # Trigger notification event for restaurant order
+        try:
+            from app.services.notifications import NotificationService
+            notif_service = NotificationService(db)
+            await notif_service.create_event(
+                event_type="Order Placed",
+                reference_type="RestaurantOrder",
+                reference_id=str(order.order_id)
+            )
+        except Exception:
+            pass
+            
+        return await service.get_order(order.order_id)
+>>>>>>> main
     except Exception as e:
         log_err = f"❌ [BACKEND ORDER CREATION ERROR] -> {str(e)}\n"
         sys.stderr.write(log_err)
