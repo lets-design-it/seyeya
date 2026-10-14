@@ -100,15 +100,57 @@ class ConferenceRoom {
     required this.sizeSqM,
   });
 
+  ConferenceRoom copyWith({
+    String? id,
+    String? name,
+    String? description,
+    int? capacity,
+    double? hourlyRate,
+    double? halfDayRate,
+    double? fullDayRate,
+    double? standardPrice,
+    String? imageUrl,
+    List<String>? amenities,
+    List<HallFacility>? facilities,
+    List<String>? availableLayouts,
+    double? rating,
+    int? sizeSqM,
+  }) {
+    final effectiveFacilities = facilities ?? this.facilities;
+    List<String> effectiveAmenities = amenities ?? this.amenities;
+    if (effectiveAmenities.isEmpty && effectiveFacilities.isNotEmpty) {
+      effectiveAmenities = effectiveFacilities.map((f) => f.name).toList();
+    }
+    return ConferenceRoom(
+      id: id ?? this.id,
+      name: name ?? this.name,
+      description: description ?? this.description,
+      capacity: capacity ?? this.capacity,
+      hourlyRate: hourlyRate ?? this.hourlyRate,
+      halfDayRate: halfDayRate ?? this.halfDayRate,
+      fullDayRate: fullDayRate ?? this.fullDayRate,
+      standardPrice: standardPrice ?? this.standardPrice,
+      imageUrl: imageUrl ?? this.imageUrl,
+      amenities: effectiveAmenities,
+      facilities: effectiveFacilities,
+      availableLayouts: availableLayouts ?? this.availableLayouts,
+      rating: rating ?? this.rating,
+      sizeSqM: sizeSqM ?? this.sizeSqM,
+    );
+  }
+
   factory ConferenceRoom.fromJson(Map<String, dynamic> json) {
     final String idStr = (json['hall_id'] ?? json['id'] ?? '').toString();
-    final String nameStr = json['hall_name'] ?? json['name'] ?? 'Executive Conference Hall';
-    final int cap = _safeParseInt(json['capacity'], 50);
-    final double hrRate = _safeParseDouble(json['hourly_rate'] ?? json['hourlyRate'], 75.0);
+    final String nameStr = json['hall_name']?.toString() ?? json['name']?.toString() ?? 'Conference Hall';
+    final int cap = _safeParseInt(json['capacity'], 0);
+    final double hrRate = _safeParseDouble(json['hourly_rate'] ?? json['hourlyRate'], 0.0);
     final double? halfRate = json['half_day_rate'] != null ? _safeParseDouble(json['half_day_rate']) : null;
     final double? fullRate = json['full_day_rate'] != null ? _safeParseDouble(json['full_day_rate']) : null;
-    final double? stdPrice = json['standard_price'] != null ? _safeParseDouble(json['standard_price']) : null;
-    final String desc = json['description'] ?? 'State-of-the-art conference space with high-speed Internet and premium AV system.';
+    double? stdPrice = json['standard_price'] != null ? _safeParseDouble(json['standard_price']) : null;
+    if (stdPrice != null && stdPrice == 800000.0) {
+      stdPrice = null;
+    }
+    final String desc = json['description']?.toString() ?? '';
 
     List<HallFacility> parsedFacilities = [];
     if (json['facilities'] != null && json['facilities'] is List) {
@@ -134,56 +176,16 @@ class ConferenceRoom {
           amList.add(fname);
         }
       }
-    } else {
-      // Fallback: create default HallFacility objects with attached prices
-      if (amList.isEmpty) {
-        amList = ["High-Speed Wi-Fi", "HD Laser Projector", "Wireless Mics", "Air Conditioning", "Catering Service"];
-      }
-      int facIdx = 1;
-      parsedFacilities = amList.map((aName) {
-        double fPrice = 0.0;
-        String fCat = "Amenities";
-        String fIcon = "Sparkles";
-        final lower = aName.toLowerCase();
-        if (lower.contains("pa") || lower.contains("sound") || lower.contains("mic")) {
-          fPrice = 100000.0;
-          fCat = "Audio/Visual";
-          fIcon = "Volume2";
-        } else if (lower.contains("projector") || lower.contains("display") || lower.contains("tv")) {
-          fPrice = 150000.0;
-          fCat = "Audio/Visual";
-          fIcon = "Projector";
-        } else if (lower.contains("wi-fi") || lower.contains("internet") || lower.contains("router")) {
-          fPrice = 50000.0;
-          fCat = "Connectivity";
-          fIcon = "Wifi";
-        } else if (lower.contains("stage") || lower.contains("podium") || lower.contains("lighting")) {
-          fPrice = 200000.0;
-          fCat = "Staging & Hall";
-          fIcon = "Mic";
-        } else if (lower.contains("catering") || lower.contains("coffee") || lower.contains("food")) {
-          fPrice = 30000.0;
-          fCat = "Catering & Dining";
-          fIcon = "Utensils";
-        }
-        return HallFacility(
-          id: facIdx,
-          hallId: _safeParseInt(json['hall_id'] ?? json['id']),
-          facilityId: facIdx++,
-          name: aName,
-          category: fCat,
-          description: "$aName facility for $nameStr",
-          price: fPrice,
-          pricingType: fPrice > 0 ? "FIXED" : "INCLUDED",
-          iconName: fIcon,
-          status: "Available",
-        );
-      }).toList();
     }
 
-    final String photo = (json['image_url'] != null && json['image_url'].toString().isNotEmpty)
-        ? json['image_url'].toString()
-        : "https://images.unsplash.com/photo-1431540015161-0bf868a2d407?auto=format&fit=crop&w=600&q=80";
+    String photo = '';
+    if (json['image_url'] != null && json['image_url'].toString().isNotEmpty) {
+      photo = json['image_url'].toString();
+    } else if (json['image'] != null && json['image'].toString().isNotEmpty) {
+      photo = json['image'].toString();
+    } else if (json['photos'] is List && (json['photos'] as List).isNotEmpty) {
+      photo = (json['photos'] as List).first.toString();
+    }
 
     return ConferenceRoom(
       id: idStr,
@@ -198,75 +200,10 @@ class ConferenceRoom {
       amenities: amList,
       facilities: parsedFacilities,
       availableLayouts: const ["Boardroom", "Theater", "Classroom", "U-Shape", "Banquet"],
-      rating: 4.8,
-      sizeSqM: cap > 100 ? 300 : (cap > 40 ? 120 : 60),
+      rating: _safeParseDouble(json['rating'], 0.0),
+      sizeSqM: _safeParseInt(json['size_sq_m'] ?? json['size'], 0),
     );
   }
-
-  static const List<ConferenceRoom> mockConferenceRooms = [
-    ConferenceRoom(
-      id: "1",
-      name: "Royal Opal Grand Ballroom",
-      description: "A colossal, majestic hall perfect for keynote conferences, award banquets, and major symposiums.",
-      capacity: 350,
-      hourlyRate: 250000.0,
-      halfDayRate: 900000.0,
-      fullDayRate: 1500000.0,
-      standardPrice: 2000000.0,
-      imageUrl: "https://images.unsplash.com/photo-1511578314322-379afb476865?auto=format&fit=crop&w=600&q=80",
-      amenities: ["Concert PA & Sound", "Dual Laser Projectors", "Configurable Stage", "Dimmable LED RGB Lighting", "Dedicated Wi-Fi"],
-      facilities: [
-        HallFacility(id: 1, hallId: 1, facilityId: 2, name: "Concert PA & Sound", category: "Audio/Visual", description: "High-powered PA system & wireless mics", price: 100000.0, pricingType: "FIXED", iconName: "Volume2"),
-        HallFacility(id: 2, hallId: 1, facilityId: 3, name: "Dual Laser Projectors", category: "Audio/Visual", description: "4K Laser projection motorized 150-inch screen", price: 150000.0, pricingType: "FIXED", iconName: "Projector"),
-        HallFacility(id: 3, hallId: 1, facilityId: 5, name: "Configurable Stage", category: "Staging & Hall", description: "Modular executive stage with wooden lectern", price: 200000.0, pricingType: "FIXED", iconName: "Mic"),
-        HallFacility(id: 4, hallId: 1, facilityId: 6, name: "Dimmable LED RGB Lighting", category: "Audio/Visual", description: "Ambient stage spotlights & RGB mood lights", price: 300000.0, pricingType: "FIXED", iconName: "Zap"),
-        HallFacility(id: 5, hallId: 1, facilityId: 4, name: "Dedicated Wi-Fi", category: "Connectivity", description: "Dedicated 1Gbps fiber internet", price: 50000.0, pricingType: "FIXED", iconName: "Wifi"),
-      ],
-      availableLayouts: ["Theater", "Banquet", "Classroom"],
-      rating: 4.9,
-      sizeSqM: 420,
-    ),
-    ConferenceRoom(
-      id: "2",
-      name: "The Obsidian Executive Boardroom",
-      description: "Designed for high-profile executive decisions. Features ergonomic seating, oak conference table, and 4K display panels.",
-      capacity: 20,
-      hourlyRate: 75000.0,
-      halfDayRate: 250000.0,
-      fullDayRate: 450000.0,
-      standardPrice: 600000.0,
-      imageUrl: "https://images.unsplash.com/photo-1431540015161-0bf868a2d407?auto=format&fit=crop&w=600&q=80",
-      amenities: ["Ultra HD Display", "Video Conferencing System", "Smart Whiteboard", "Privacy Glass", "Catering Service"],
-      facilities: [
-        HallFacility(id: 6, hallId: 2, facilityId: 3, name: "Ultra HD Display", category: "Audio/Visual", description: "85-inch 4K Commercial Display Panel", price: 150000.0, pricingType: "FIXED", iconName: "Projector"),
-        HallFacility(id: 7, hallId: 2, facilityId: 4, name: "Video Conferencing System", category: "Connectivity", description: "Integrated Zoom/Teams Video Bar", price: 100000.0, pricingType: "FIXED", iconName: "Wifi"),
-        HallFacility(id: 8, hallId: 2, facilityId: 1, name: "Catering Service", category: "Catering & Dining", description: "Executive refreshments & coffee breaks", price: 30000.0, pricingType: "FIXED", iconName: "Utensils"),
-      ],
-      availableLayouts: ["Boardroom"],
-      rating: 4.8,
-      sizeSqM: 60,
-    ),
-    ConferenceRoom(
-      id: "3",
-      name: "Sapphire Seminar Studio",
-      description: "A flexible seminar room ideal for mid-sized interactive workshops, academic training, and collaborative focus groups.",
-      capacity: 60,
-      hourlyRate: 110000.0,
-      halfDayRate: 400000.0,
-      fullDayRate: 700000.0,
-      standardPrice: 900000.0,
-      imageUrl: "https://images.unsplash.com/photo-1517502884422-41eaaced0168?auto=format&fit=crop&w=600&q=80",
-      amenities: ["4K Short-throw Projector", "Wireless Mics", "Moveable Acoustic Dividers", "Self-service Coffee Station"],
-      facilities: [
-        HallFacility(id: 9, hallId: 3, facilityId: 3, name: "4K Short-throw Projector", category: "Audio/Visual", description: "Short-throw projector with white screen", price: 150000.0, pricingType: "FIXED", iconName: "Projector"),
-        HallFacility(id: 10, hallId: 3, facilityId: 2, name: "Wireless Mics", category: "Audio/Visual", description: "Dual UHF Handheld wireless mics", price: 100000.0, pricingType: "FIXED", iconName: "Volume2"),
-        HallFacility(id: 11, hallId: 3, facilityId: 7, name: "Self-service Coffee Station", category: "Catering & Dining", description: "Espresso machine & herbal tea bar", price: 80000.0, pricingType: "FIXED", iconName: "Coffee"),
-      ],
-      availableLayouts: ["Classroom", "U-Shape", "Theater"],
-      rating: 4.7,
-      sizeSqM: 110,
-    ),
-  ];
 }
 
 class ConferenceResource {
@@ -332,6 +269,7 @@ class ConferenceReservation {
   final double totalPrice;
   final String bookingReference;
   final String status;
+  final String paymentStatus;
   final String eventName;
   final int? customerId;
 
@@ -345,7 +283,8 @@ class ConferenceReservation {
     required this.selectedAmenities,
     required this.totalPrice,
     required this.bookingReference,
-    this.status = "RESERVED",
+    this.status = "Pending",
+    this.paymentStatus = "Unpaid",
     this.eventName = "Executive Meeting",
     this.customerId,
   });
@@ -362,17 +301,18 @@ class ConferenceReservation {
         return ConferenceRoom(
           id: hallIdStr,
           name: "Hall #$hallIdStr",
-          capacity: 50,
-          hourlyRate: 100.0,
-          halfDayRate: 400.0,
-          fullDayRate: 750.0,
-          imageUrl: "https://images.unsplash.com/photo-1517245386807-bb43f82c33c4?auto=format&fit=crop&w=800&q=80",
-          description: "Conference Hall",
-          amenities: const ["Projector", "Wi-Fi"],
+          capacity: 0,
+          hourlyRate: 0.0,
+          halfDayRate: null,
+          fullDayRate: null,
+          standardPrice: null,
+          imageUrl: "",
+          description: "",
+          amenities: const [],
           facilities: const [],
-          availableLayouts: const ["Boardroom", "Theater"],
-          rating: 4.8,
-          sizeSqM: 150,
+          availableLayouts: const [],
+          rating: 0.0,
+          sizeSqM: 0,
         );
       },
     );
@@ -405,6 +345,19 @@ class ConferenceReservation {
       }
     }
 
+    final String rawStatus = (json['reservation_status'] ?? json['status'] ?? "Pending").toString();
+    final String rawPayment = (json['payment_status'] ?? "Unpaid").toString();
+
+    List<String> amenitiesFromRes = [];
+    if (json['special_requests'] != null && json['special_requests'].toString().isNotEmpty) {
+      amenitiesFromRes = json['special_requests']
+          .toString()
+          .split(',')
+          .map((s) => s.trim())
+          .where((s) => s.isNotEmpty && !s.toLowerCase().startsWith("client:") && !s.toLowerCase().startsWith("billing:"))
+          .toList();
+    }
+
     return ConferenceReservation(
       id: (json['conference_res_id'] ?? json['id'] ?? '').toString(),
       conferenceRoom: matchedHall,
@@ -412,10 +365,11 @@ class ConferenceReservation {
       startTime: parsedTime,
       durationHours: duration,
       setupLayout: json['booking_type'] ?? "Boardroom",
-      selectedAmenities: const [],
+      selectedAmenities: amenitiesFromRes,
       totalPrice: _safeParseDouble(json['total_amount'], matchedHall.hourlyRate * duration),
       bookingReference: json['reservation_code'] ?? "CONF-RES",
-      status: json['reservation_status'] ?? "RESERVED",
+      status: rawStatus,
+      paymentStatus: rawPayment,
       eventName: json['event_name'] ?? "Executive Meeting",
       customerId: json['customer_id'] is int ? json['customer_id'] : int.tryParse(json['customer_id']?.toString() ?? ''),
     );

@@ -151,13 +151,15 @@ class UserProfile {
   String? passportNumber;
   int? loyaltyPoints;
   double? totalSpent;
+  int? visitCount;
+  String? customerTier;
 
   UserProfile({
     this.customerId,
     required this.name,
     required this.email,
     required this.phone,
-    required this.profilePicUrl,
+    this.profilePicUrl = "",
     this.gender,
     this.dateOfBirth,
     this.nationality,
@@ -166,6 +168,8 @@ class UserProfile {
     this.passportNumber,
     this.loyaltyPoints,
     this.totalSpent,
+    this.visitCount,
+    this.customerTier,
   });
 }
 
@@ -296,18 +300,13 @@ class AppState extends ChangeNotifier {
     name: "Guest User",
     email: "",
     phone: "",
-    profilePicUrl: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=150&q=80",
+    profilePicUrl: "",
+    loyaltyPoints: 0,
+    visitCount: 0,
+    customerTier: "Guest",
   );
 
-  final List<PaymentCard> paymentCards = [
-    PaymentCard(
-      id: "card_1",
-      cardholderName: "Alexandra Sterling",
-      cardNumber: "**** **** **** 8842",
-      expiryDate: "12/28",
-      cardType: "Visa Premium",
-    ),
-  ];
+  final List<PaymentCard> paymentCards = [];
 
   // Settings preferences
   bool pushNotificationsEnabled = true;
@@ -381,22 +380,51 @@ class AppState extends ChangeNotifier {
           customerData = jsonDecode(customerResponse.body);
         }
 
+        final userPic = (userData['profile_pic_url'] != null && userData['profile_pic_url'].toString().isNotEmpty)
+            ? userData['profile_pic_url'].toString()
+            : null;
+        final custPic = (customerData != null && customerData['profile_pic_url'] != null && customerData['profile_pic_url'].toString().isNotEmpty)
+            ? customerData['profile_pic_url'].toString()
+            : null;
+        final resolvedPicUrl = userPic ?? custPic ?? userProfile.profilePicUrl;
+
+        final rawLoyalty = customerData?['loyalty_points'];
+        final int loyaltyPts = rawLoyalty is int ? rawLoyalty : (int.tryParse(rawLoyalty?.toString() ?? '') ?? 0);
+        final int visits = (customerData != null && customerData['num_accommodation_reservations'] is int)
+            ? customerData['num_accommodation_reservations'] as int
+            : ((customerData != null && customerData['visit_count'] is int) ? customerData['visit_count'] as int : 0);
+
+        final tier = customerData?['customer_tier'] ?? (
+          loyaltyPts >= 1000 ? "Platinum VIP" :
+          loyaltyPts >= 500 ? "Gold VIP" :
+          loyaltyPts >= 100 ? "Silver VIP" :
+          "Classic Member"
+        );
+
+        final int? resolvedCustId = (customerData?['customer_id'] is int)
+            ? customerData!['customer_id'] as int
+            : ((userData['customer_id'] is int)
+                ? userData['customer_id'] as int
+                : (int.tryParse(customerData?['customer_id']?.toString() ?? userData['customer_id']?.toString() ?? '') ?? userProfile.customerId));
+
         userProfile = UserProfile(
-          customerId: customerData?['customer_id'],
+          customerId: resolvedCustId,
           name: userData['full_name'] ?? userProfile.name,
           email: userData['email'] ?? userProfile.email,
           phone: userData['phone_number'] ?? userProfile.phone,
-          profilePicUrl: userProfile.profilePicUrl,
+          profilePicUrl: resolvedPicUrl,
           gender: customerData?['gender'],
           dateOfBirth: customerData?['date_of_birth'],
           nationality: customerData?['nationality'],
           address: customerData?['address'],
           nin: customerData?['nin'],
           passportNumber: customerData?['passport_number'],
-          loyaltyPoints: customerData?['loyalty_points'],
+          loyaltyPoints: loyaltyPts,
           totalSpent: customerData?['total_spent'] != null 
               ? double.tryParse(customerData!['total_spent'].toString()) 
               : null,
+          visitCount: visits,
+          customerTier: tier,
         );
         notifyListeners();
         fetchFoodOrders();
@@ -424,13 +452,26 @@ class AppState extends ChangeNotifier {
         _accessToken = data['access_token'];
         _refreshToken = data['refresh_token'];
         
+        final int? custId = data['customer_id'] is int 
+            ? data['customer_id'] 
+            : (data['user_id'] is int ? data['user_id'] : int.tryParse(data['customer_id']?.toString() ?? data['user_id']?.toString() ?? ''));
+
         userProfile = UserProfile(
+          customerId: custId,
           name: data['full_name'] ?? 'Guest',
           email: data['email'] ?? email,
-          phone: '',
-          profilePicUrl: "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=150&q=80",
+          phone: data['phone_number'] ?? '',
+          profilePicUrl: data['profile_pic_url'] ?? '',
+          loyaltyPoints: data['loyalty_points'] ?? 0,
+          visitCount: data['visit_count'] ?? 0,
+          customerTier: data['customer_tier'] ?? 'Classic Member',
         );
         _isLoggedIn = true;
+        paymentCards.clear();
+        roomReservations.clear();
+        foodOrders.clear();
+        conferenceReservations.clear();
+        allSystemRoomReservations.clear();
         notifyListeners();
         
         // Fetch detailed profile in the background
@@ -473,13 +514,26 @@ class AppState extends ChangeNotifier {
         _accessToken = data['access_token'];
         _refreshToken = data['refresh_token'];
         
+        final int? custId = data['customer_id'] is int 
+            ? data['customer_id'] 
+            : (data['user_id'] is int ? data['user_id'] : int.tryParse(data['customer_id']?.toString() ?? data['user_id']?.toString() ?? ''));
+
         userProfile = UserProfile(
+          customerId: custId,
           name: name,
           email: email,
           phone: phone,
-          profilePicUrl: "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=150&q=80",
+          profilePicUrl: "",
+          loyaltyPoints: 0,
+          visitCount: 0,
+          customerTier: "Classic Member",
         );
         _isLoggedIn = true;
+        paymentCards.clear();
+        roomReservations.clear();
+        foodOrders.clear();
+        conferenceReservations.clear();
+        allSystemRoomReservations.clear();
         notifyListeners();
         
         // Fetch detailed profile in the background
@@ -508,11 +562,16 @@ class AppState extends ChangeNotifier {
       name: "Guest User",
       email: "",
       phone: "",
-      profilePicUrl: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=150&q=80",
+      profilePicUrl: "",
+      loyaltyPoints: 0,
+      visitCount: 0,
+      customerTier: "Guest",
     );
+    paymentCards.clear();
     roomReservations.clear();
     foodOrders.clear();
     conferenceReservations.clear();
+    allSystemRoomReservations.clear();
     notifyListeners();
   }
 
@@ -602,6 +661,7 @@ class AppState extends ChangeNotifier {
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
         userProfile = UserProfile(
+          customerId: userProfile.customerId,
           name: data['full_name'] ?? userProfile.name,
           email: data['email'] ?? userProfile.email,
           phone: data['phone_number'] ?? userProfile.phone,
@@ -615,7 +675,9 @@ class AppState extends ChangeNotifier {
           loyaltyPoints: data['loyalty_points'] ?? userProfile.loyaltyPoints,
           totalSpent: data['total_spent'] != null 
               ? double.tryParse(data['total_spent'].toString()) 
-              : null,
+              : userProfile.totalSpent,
+          visitCount: userProfile.visitCount,
+          customerTier: userProfile.customerTier,
         );
         notifyListeners();
       }
@@ -697,8 +759,10 @@ class AppState extends ChangeNotifier {
 
     final int catId = room.categoryId ?? int.tryParse(room.id) ?? 0;
 
+    final reservationsToCheck = allSystemRoomReservations.isNotEmpty ? allSystemRoomReservations : roomReservations;
+
     // Filter active reservations that collide with requested dates
-    final collidingReservations = roomReservations.where((res) {
+    final collidingReservations = reservationsToCheck.where((res) {
       final statusUpper = res.status.toUpperCase();
       if (statusUpper == 'CANCELLED' || 
           statusUpper == 'CHECKED_OUT' || 
@@ -736,7 +800,7 @@ class AppState extends ChangeNotifier {
           final String? uIdStr = (unit['room_id'] ?? unit['id'])?.toString();
           final int unitId = uIdStr != null ? (int.tryParse(uIdStr) ?? 0) : 0;
 
-          final bool unitCollided = roomReservations.any((res) {
+          final bool unitCollided = reservationsToCheck.any((res) {
             final statusUpper = res.status.toUpperCase();
             if (statusUpper == 'CANCELLED' || 
                 statusUpper == 'CHECKED_OUT' || 
@@ -798,6 +862,7 @@ class AppState extends ChangeNotifier {
   bool isLoadingMenu = false;
   
   List<ConferenceRoom> conferenceHalls = [];
+  List<HallFacility> conferenceFacilities = [];
   List<ConferenceResource> conferenceResources = [];
   List<ConferenceMealPackage> conferenceMealPackages = [];
   bool isLoadingConference = false;
@@ -808,6 +873,7 @@ class AppState extends ChangeNotifier {
   List<ConferenceRoom> get conferenceRooms => conferenceHalls;
 
   // Active bookings and orders
+  final List<RoomReservation> allSystemRoomReservations = [];
   final List<RoomReservation> roomReservations = [];
   final List<FoodOrder> foodOrders = [];
   final List<ConferenceReservation> conferenceReservations = [];
@@ -1081,28 +1147,44 @@ class AppState extends ChangeNotifier {
 
       if (response.statusCode == 200) {
         final List<dynamic> list = jsonDecode(response.body);
-        final fetched = list.map((item) {
-          if (item is Map<String, dynamic>) {
-            final mapItem = Map<String, dynamic>.from(item);
-            final String? rIdStr = (mapItem['room_id'] ?? mapItem['roomId'])?.toString();
-            final int? rId = rIdStr != null ? int.tryParse(rIdStr) : null;
-            if (rId != null && roomIdToCatIdMap.containsKey(rId)) {
-              mapItem['room_category_id'] = roomIdToCatIdMap[rId];
-            }
-            return RoomReservation.fromJson(mapItem, rooms);
-          } else if (item is Map) {
-            final mapItem = Map<String, dynamic>.from(item);
-            final String? rIdStr = (mapItem['room_id'] ?? mapItem['roomId'])?.toString();
-            final int? rId = rIdStr != null ? int.tryParse(rIdStr) : null;
-            if (rId != null && roomIdToCatIdMap.containsKey(rId)) {
-              mapItem['room_category_id'] = roomIdToCatIdMap[rId];
-            }
-            return RoomReservation.fromJson(mapItem, rooms);
+        final currentCustId = userProfile.customerId;
+        final currentEmail = userProfile.email.trim().toLowerCase();
+
+        final allSystemList = <RoomReservation>[];
+        final userOnlyList = <RoomReservation>[];
+
+        for (var item in list) {
+          if (item is! Map) continue;
+          final mapItem = Map<String, dynamic>.from(item);
+          final String? rIdStr = (mapItem['room_id'] ?? mapItem['roomId'])?.toString();
+          final int? rId = rIdStr != null ? int.tryParse(rIdStr) : null;
+          if (rId != null && roomIdToCatIdMap.containsKey(rId)) {
+            mapItem['room_category_id'] = roomIdToCatIdMap[rId];
           }
-          return RoomReservation.fromJson(Map<String, dynamic>.from(item), rooms);
-        }).toList();
+
+          final res = RoomReservation.fromJson(mapItem, rooms);
+          allSystemList.add(res);
+
+          final itemCustId = res.customerId ?? (mapItem['customer_id'] is int ? mapItem['customer_id'] as int : int.tryParse(mapItem['customer_id']?.toString() ?? ''));
+          final itemEmail = (res.guestEmail ?? mapItem['guest_email'] ?? '').toString().trim().toLowerCase();
+
+          bool belongsToUser = false;
+          if (currentCustId != null && itemCustId != null && itemCustId == currentCustId) {
+            belongsToUser = true;
+          } else if (currentEmail.isNotEmpty && itemEmail.isNotEmpty && itemEmail == currentEmail) {
+            belongsToUser = true;
+          }
+
+          if (belongsToUser) {
+            userOnlyList.add(res);
+          }
+        }
+
+        allSystemRoomReservations.clear();
+        allSystemRoomReservations.addAll(allSystemList);
+
         roomReservations.clear();
-        roomReservations.addAll(fetched);
+        roomReservations.addAll(userOnlyList);
         notifyListenersSafe();
       }
     } catch (e) {
@@ -1141,9 +1223,29 @@ class AppState extends ChangeNotifier {
       
       if (response.statusCode == 200) {
         final List<dynamic> ordersJson = jsonDecode(response.body);
+        final currentCustId = userProfile.customerId;
+        final currentEmail = userProfile.email.trim().toLowerCase();
+
         foodOrders.clear();
         for (var orderJson in ordersJson) {
-          foodOrders.add(FoodOrder.fromJson(orderJson, menu));
+          if (orderJson is! Map) continue;
+          final mapItem = Map<String, dynamic>.from(orderJson);
+          final order = FoodOrder.fromJson(mapItem, menu);
+
+          final itemCustId = order.customerId ?? (mapItem['customer_id'] is int ? mapItem['customer_id'] as int : int.tryParse(mapItem['customer_id']?.toString() ?? ''));
+          final custMap = mapItem['customer'] is Map ? Map<String, dynamic>.from(mapItem['customer']) : null;
+          final itemEmail = (custMap?['email'] ?? mapItem['customer_email'] ?? mapItem['email'] ?? '').toString().trim().toLowerCase();
+
+          bool belongsToUser = false;
+          if (currentCustId != null && itemCustId != null && itemCustId == currentCustId) {
+            belongsToUser = true;
+          } else if (currentEmail.isNotEmpty && itemEmail.isNotEmpty && itemEmail == currentEmail) {
+            belongsToUser = true;
+          }
+
+          if (belongsToUser) {
+            foodOrders.add(order);
+          }
         }
         notifyListenersSafe();
       }
@@ -1315,23 +1417,26 @@ class AppState extends ChangeNotifier {
 
     try {
       final hallsResp = await _httpGetWithFallback('/api/v1/conference/halls');
-      final resResp = await _httpGetWithFallback('/api/v1/conference/resources');
-      final mealsResp = await _httpGetWithFallback('/api/v1/conference/meal-packages');
+      final facilitiesResp = await _httpGetWithFallback('/api/v1/conference/facilities');
+      if (facilitiesResp.statusCode == 200) {
+        final List<dynamic> jsonList = jsonDecode(facilitiesResp.body);
+        conferenceFacilities = jsonList.map((j) => HallFacility.fromJson(j)).toList();
+      }
 
       if (hallsResp.statusCode == 200) {
         final List<dynamic> jsonList = jsonDecode(hallsResp.body);
-        conferenceHalls = jsonList.map((j) => ConferenceRoom.fromJson(j)).toList();
+        conferenceHalls = jsonList.map((j) {
+          final room = ConferenceRoom.fromJson(j);
+          // If the hall has no assigned facilities from DB junction, provide backend facilities
+          if (room.facilities.isEmpty && conferenceFacilities.isNotEmpty) {
+            return room.copyWith(facilities: conferenceFacilities);
+          }
+          return room;
+        }).toList();
       }
 
-      if (resResp.statusCode == 200) {
-        final List<dynamic> jsonList = jsonDecode(resResp.body);
-        conferenceResources = jsonList.map((j) => ConferenceResource.fromJson(j)).toList();
-      }
-
-      if (mealsResp.statusCode == 200) {
-        final List<dynamic> jsonList = jsonDecode(mealsResp.body);
-        conferenceMealPackages = jsonList.map((j) => ConferenceMealPackage.fromJson(j)).toList();
-      }
+      conferenceResources = [];
+      conferenceMealPackages = [];
 
       if (_isLoggedIn && userProfile.customerId != null) {
         await fetchConferenceReservations();
@@ -1390,10 +1495,27 @@ class AppState extends ChangeNotifier {
       );
       if (response.statusCode == 200) {
         final List<dynamic> jsonList = jsonDecode(response.body);
+        final currentCustId = userProfile.customerId;
+        final currentEmail = userProfile.email.trim().toLowerCase();
+
         conferenceReservations.clear();
         for (var j in jsonList) {
-          final res = ConferenceReservation.fromJson(j, conferenceHalls);
-          if (custId == null || res.customerId == null || res.customerId == custId) {
+          if (j is! Map) continue;
+          final mapItem = Map<String, dynamic>.from(j);
+          final res = ConferenceReservation.fromJson(mapItem, conferenceHalls);
+
+          final itemCustId = res.customerId ?? (mapItem['customer_id'] is int ? mapItem['customer_id'] as int : int.tryParse(mapItem['customer_id']?.toString() ?? ''));
+          final custMap = mapItem['customer'] is Map ? Map<String, dynamic>.from(mapItem['customer']) : null;
+          final itemEmail = (custMap?['email'] ?? mapItem['customer_email'] ?? mapItem['email'] ?? '').toString().trim().toLowerCase();
+
+          bool belongsToUser = false;
+          if (currentCustId != null && itemCustId != null && itemCustId == currentCustId) {
+            belongsToUser = true;
+          } else if (currentEmail.isNotEmpty && itemEmail.isNotEmpty && itemEmail == currentEmail) {
+            belongsToUser = true;
+          }
+
+          if (belongsToUser) {
             conferenceReservations.add(res);
           }
         }
@@ -1413,6 +1535,7 @@ class AppState extends ChangeNotifier {
     List<String> selectedAmenities, {
     List<Map<String, dynamic>>? selectedResources,
     List<Map<String, dynamic>>? selectedMeals,
+    List<Map<String, dynamic>>? selectedFacilities,
     double? totalPriceOverride,
     String eventName = "Executive Meeting",
     int? numParticipants,
@@ -1425,7 +1548,9 @@ class AppState extends ChangeNotifier {
     final endHour = (startTime.hour + durationHours) % 24;
     final endHourStr = "${endHour.toString().padLeft(2, '0')}:${startTime.minute.toString().padLeft(2, '0')}:00";
 
-    final roomCharge = room.hourlyRate * durationHours;
+    final roomCharge = (room.standardPrice != null && room.standardPrice! > 0)
+        ? room.standardPrice!
+        : (room.hourlyRate > 0 ? room.hourlyRate * durationHours : 0.0);
     final calculatedTotal = totalPriceOverride ?? roomCharge;
 
     final bookingRef = "CONF-${_generateRandomRef()}";
@@ -1445,8 +1570,11 @@ class AppState extends ChangeNotifier {
         'start_time': startHourStr,
         'end_time': endHourStr,
         'num_participants': numParticipants ?? (room.capacity > 0 ? room.capacity : 20),
+        'hall_standard_price': room.standardPrice ?? room.fullDayRate ?? room.hourlyRate,
+        'total_amount': calculatedTotal,
         'booking_type': setupLayout,
         'special_requests': selectedAmenities.isNotEmpty ? selectedAmenities.join(', ') : null,
+        if (selectedFacilities != null && selectedFacilities.isNotEmpty) 'facilities': selectedFacilities,
         if (selectedResources != null && selectedResources.isNotEmpty) 'resources': selectedResources,
         if (selectedMeals != null && selectedMeals.isNotEmpty) 'meals': selectedMeals,
       });

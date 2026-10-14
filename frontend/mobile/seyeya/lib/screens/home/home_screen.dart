@@ -463,8 +463,27 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
   //     ),
   //   );
   // }
+  Widget _buildAvatarBadge(String name) {
+    final initials = name.trim().split(RegExp(r'\s+')).where((s) => s.isNotEmpty).map((s) => s[0]).take(2).join().toUpperCase();
+    return Container(
+      color: LuxuryTheme.surface,
+      child: Center(
+        child: initials.isNotEmpty
+            ? Text(
+                initials,
+                style: const TextStyle(
+                  color: LuxuryTheme.primaryGold,
+                  fontSize: 11,
+                  fontWeight: FontWeight.bold,
+                ),
+              )
+            : const Icon(Icons.person, color: LuxuryTheme.primaryGold, size: 16),
+      ),
+    );
+  }
+
   // ================= 1. IMMERSIVE EDITORIAL HERO WITH GLASS HEADER =================
-Widget _buildEditorialHero(BuildContext context, AppState state) {
+  Widget _buildEditorialHero(BuildContext context, AppState state) {
   final hour = DateTime.now().hour;
   final timeGreeting = hour < 12 ? "Good morning" : (hour < 17 ? "Good afternoon" : "Good evening");
   final guestName = state.isLoggedIn ? state.userProfile.name : "Valued Guest";
@@ -563,16 +582,16 @@ Widget _buildEditorialHero(BuildContext context, AppState state) {
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
                           border: Border.all(color: LuxuryTheme.primaryGold, width: 1.5),
+                          color: LuxuryTheme.surface,
                         ),
                         child: ClipOval(
-                          child: Image.network(
-                            state.userProfile.profilePicUrl,
-                            fit: BoxFit.cover,
-                            errorBuilder: (_, __, ___) => Container(
-                              color: LuxuryTheme.surface,
-                              child: const Icon(Icons.person, color: Colors.white, size: 18),
-                            ),
-                          ),
+                          child: (state.userProfile.profilePicUrl.isNotEmpty && state.userProfile.profilePicUrl.startsWith('http'))
+                              ? Image.network(
+                                  state.userProfile.profilePicUrl,
+                                  fit: BoxFit.cover,
+                                  errorBuilder: (_, __, ___) => _buildAvatarBadge(guestName),
+                                )
+                              : _buildAvatarBadge(guestName),
                         ),
                       ),
                     ),

@@ -495,6 +495,8 @@ class RoomReservation {
   final String status;
   final DateTime? createdAt;
   final List<Map<String, dynamic>> guestDetails;
+  final int? customerId;
+  final String? guestEmail;
 
   RoomReservation({
     required this.id,
@@ -507,6 +509,8 @@ class RoomReservation {
     this.status = "RESERVED",
     this.createdAt,
     this.guestDetails = const [],
+    this.customerId,
+    this.guestEmail,
   });
 
   factory RoomReservation.fromJson(
@@ -580,6 +584,11 @@ class RoomReservation {
     final int sumGuests = numAdults + numChildren;
     final int totalGuestCount = sumGuests > parsedGuestDetails.length ? sumGuests : parsedGuestDetails.length;
 
+    final int? resCustId = json['customer_id'] is int 
+        ? json['customer_id'] as int 
+        : int.tryParse(json['customer_id']?.toString() ?? '');
+    final String? resGuestEmail = json['guest_email']?.toString();
+
     return RoomReservation(
       id: (json['reservation_id'] ?? json['id'] ?? '').toString(),
       room: matchedRoom,
@@ -591,6 +600,8 @@ class RoomReservation {
       status: json['reservation_status'] ?? json['status'] ?? "RESERVED",
       createdAt: createdTime,
       guestDetails: parsedGuestDetails,
+      customerId: resCustId,
+      guestEmail: resGuestEmail,
     );
   }
 

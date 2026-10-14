@@ -49,8 +49,14 @@ class _BookingsHistoryScreenState extends State<BookingsHistoryScreen>
       _refreshAllData();
     });
 
-    // Background polling for status updates (e.g., kitchen progress)
-    _pollingTimer = Timer.periodic(const Duration(seconds: 15), (timer) {
+    _tabController.addListener(() {
+      if (!_tabController.indexIsChanging && mounted) {
+        _refreshAllData(silent: true);
+      }
+    });
+
+    // Background polling for live status monitoring (e.g., hall approvals & kitchen progress)
+    _pollingTimer = Timer.periodic(const Duration(seconds: 10), (timer) {
       if (mounted) {
         _refreshAllData(silent: true);
       }
@@ -555,11 +561,13 @@ class _BookingsHistoryScreenState extends State<BookingsHistoryScreen>
         itemCount: state.conferenceReservations.length,
         itemBuilder: (context, index) {
           final res = state.conferenceReservations[index];
+          final bool isPending = res.status.toLowerCase().contains("pend");
 
           return _buildFolioCard(
             title: res.conferenceRoom.name,
             imageUrl: res.conferenceRoom.imageUrl,
-            status: "CONFIRMED",
+            status: res.status,
+            paymentStatus: res.paymentStatus,
             reference: res.bookingReference,
             createdAt: res.date,
             totalPrice: state.formatPrice(res.totalPrice),
@@ -579,6 +587,11 @@ class _BookingsHistoryScreenState extends State<BookingsHistoryScreen>
                 label: "Seating Setup",
                 value: res.setupLayout,
               ),
+              _FolioRow(
+                icon: isPending ? Icons.hourglass_top_rounded : Icons.verified_outlined,
+                label: "Reservation Status",
+                value: res.status.toUpperCase(),
+              ),
               if (res.selectedAmenities.isNotEmpty)
                 _FolioRow(
                   icon: Icons.add_circle_outline_rounded,
@@ -586,6 +599,33 @@ class _BookingsHistoryScreenState extends State<BookingsHistoryScreen>
                   value: res.selectedAmenities.join(', '),
                 ),
             ],
+            extraFooter: isPending
+                ? Container(
+                    margin: const EdgeInsets.only(top: 10),
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF59E0B).withOpacity(0.08),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: const Color(0xFFF59E0B).withOpacity(0.3)),
+                    ),
+                    child: const Row(
+                      children: [
+                        Icon(Icons.hourglass_top_rounded, color: Color(0xFFF59E0B), size: 14),
+                        SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            "Pending Confirmation: Event venue coordinator is reviewing availability.",
+                            style: TextStyle(
+                              color: Color(0xFFF59E0B),
+                              fontSize: 10,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  )
+                : null,
           );
         },
       ),
@@ -599,10 +639,12 @@ class _BookingsHistoryScreenState extends State<BookingsHistoryScreen>
     required String title,
     required String imageUrl,
     required String status,
+    String? paymentStatus,
     required String reference,
     required DateTime createdAt,
     required String totalPrice,
     required List<_FolioRow> infoRows,
+    Widget? extraFooter,
   }) {
     return Container(
       margin: const EdgeInsets.only(bottom: 16),
@@ -662,7 +704,16 @@ class _BookingsHistoryScreenState extends State<BookingsHistoryScreen>
                               overflow: TextOverflow.ellipsis,
                             ),
                           ),
-                          _buildStatusBadge(status),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (paymentStatus != null && paymentStatus.isNotEmpty) ...[
+                                _buildPaymentBadge(paymentStatus),
+                                const SizedBox(width: 6),
+                              ],
+                              _buildStatusBadge(status),
+                            ],
+                          ),
                         ],
                       ),
                       const SizedBox(height: 4),
@@ -718,6 +769,7 @@ class _BookingsHistoryScreenState extends State<BookingsHistoryScreen>
                 ),
               ],
             ),
+            if (extraFooter != null) extraFooter,
           ],
         ),
       ),
@@ -730,12 +782,15 @@ class _BookingsHistoryScreenState extends State<BookingsHistoryScreen>
     Color fg;
     final lower = status.toLowerCase();
 
-    if (lower.contains("confirm") || lower.contains("deliver")) {
+    if (lower.contains("confirm") || lower.contains("deliver") || lower.contains("complet")) {
       bg = LuxuryTheme.accentEmerald.withOpacity(0.15);
       fg = LuxuryTheme.accentEmerald;
-    } else if (lower.contains("prep") || lower.contains("pend")) {
+    } else if (lower.contains("prep") || lower.contains("pend") || lower.contains("reserv")) {
       bg = const Color(0xFFF59E0B).withOpacity(0.15);
       fg = const Color(0xFFF59E0B);
+    } else if (lower.contains("cancel") || lower.contains("declin") || lower.contains("reject")) {
+      bg = const Color(0xFFEF4444).withOpacity(0.15);
+      fg = const Color(0xFFEF4444);
     } else {
       bg = Colors.white.withOpacity(0.1);
       fg = LuxuryTheme.textMuted;

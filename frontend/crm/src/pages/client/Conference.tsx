@@ -113,11 +113,11 @@ export const Conference: React.FC = () => {
 
   return (
     <div className="space-y-5 animate-fade-in pb-16 font-sans">
-      
+
       {/* Client Specs Card */}
       <Card variant="glass" className="p-4  shadow-md">
         <h4 className="text-xs font-bold text-foreground uppercase tracking-wider mb-3.5">Organizer Profile & Specs</h4>
-        
+
         {error && (
           <div className="mb-3.5 rounded-xl bg-red-500/10 border border-red-500/20 p-3 text-xs text-red-400">
             {error}
@@ -126,14 +126,14 @@ export const Conference: React.FC = () => {
 
         <form onSubmit={handleSubmit} className="space-y-3">
           <div className="grid grid-cols-2 gap-3">
-            <Input 
+            <Input
               label="Company Name"
               placeholder="e.g. Apex Corp"
               value={companyName}
               required
               onChange={(e) => setCompanyName(e.target.value)}
             />
-            <Input 
+            <Input
               label="Contact Person"
               placeholder="e.g. Sarah Jenkins"
               value={clientName}
@@ -143,7 +143,7 @@ export const Conference: React.FC = () => {
           </div>
 
           <div className="grid grid-cols-2 gap-3">
-            <Input 
+            <Input
               label="Email Address"
               type="email"
               placeholder="sarah@apex.com"
@@ -151,7 +151,7 @@ export const Conference: React.FC = () => {
               required
               onChange={(e) => setEmail(e.target.value)}
             />
-            <Input 
+            <Input
               label="Event Date"
               type="date"
               value={eventDate}
@@ -172,11 +172,10 @@ export const Conference: React.FC = () => {
               <button
                 key={hall.id}
                 onClick={() => handleHallShift(hall.id)}
-                className={`rounded-xl border p-2.5 bg-zinc-50 text-left transition-all duration-200 flex flex-col justify-between h-28 relative ${
-                  isSelected 
-                    ? 'border-violet-500 bg-card/80 shadow-[0_0_12px_rgba(139,92,246,0.1)]' 
-                    : 'border-zinc-900 hover:border-zinc-800'
-                }`}
+                className={`rounded-xl border p-2.5 bg-zinc-50 text-left transition-all duration-200 flex flex-col justify-between h-28 relative ${isSelected
+                  ? 'border-violet-500 bg-card/80 shadow-[0_0_12px_rgba(139,92,246,0.1)]'
+                  : 'border-zinc-900 hover:border-zinc-800'
+                  }`}
               >
                 <div>
                   <h5 className="text-xs font-bold text-zinc-100 line-clamp-1">{hall.name.replace('Seyeya ', '')}</h5>
@@ -194,14 +193,14 @@ export const Conference: React.FC = () => {
       {/* Headcount, Catering, Overlays Calculator */}
       <Card variant="glass" className="p-4 space-y-4  shadow-md">
         <h4 className="text-xs font-bold text-foreground uppercase tracking-wider  pb-2">Seating & Catering Overlay Options</h4>
-        
+
         {/* Headcount Slider */}
         <div className="space-y-1.5">
           <div className="flex items-center justify-between text-xs font-semibold">
             <span className="text-zinc-500">Expected Attendance:</span>
             <span className="text-zinc-250 font-bold">{guests} Guests (Capacity Limit: {selectedHall.capacity})</span>
           </div>
-          <input 
+          <input
             type="range"
             min={10}
             max={selectedHall.capacity}
@@ -213,7 +212,7 @@ export const Conference: React.FC = () => {
 
         {/* Days count */}
         <div className="grid grid-cols-2 gap-4">
-          <Input 
+          <Input
             label="Duration (Days)"
             type="number"
             min={1}
@@ -244,11 +243,10 @@ export const Conference: React.FC = () => {
             <button
               type="button"
               onClick={() => setSoundSystem(!soundSystem)}
-              className={`rounded-xl border p-2.5 text-left flex items-center justify-between transition-colors ${
-                soundSystem 
-                  ? 'border-violet-500/30 bg-violet-650/5 text-violet-400' 
-                  : 'border-zinc-900 bg-zinc-50 text-zinc-500'
-              }`}
+              className={`rounded-xl border p-2.5 text-left flex items-center justify-between transition-colors ${soundSystem
+                ? 'border-violet-500/30 bg-violet-650/5 text-violet-400'
+                : 'border-zinc-900 bg-zinc-50 text-zinc-500'
+                }`}
             >
               <span className="text-xs font-bold">Sound PA System</span>
               <Volume2 className="h-4 w-4" />
@@ -256,11 +254,10 @@ export const Conference: React.FC = () => {
             <button
               type="button"
               onClick={() => setProjector(!projector)}
-              className={`rounded-xl border p-2.5 text-left flex items-center justify-between transition-colors ${
-                projector 
-                  ? 'border-indigo-500/30 bg-indigo-650/5 text-indigo-400' 
-                  : 'border-zinc-900 bg-zinc-50 text-zinc-500'
-              }`}
+              className={`rounded-xl border p-2.5 text-left flex items-center justify-between transition-colors ${projector
+                ? 'border-indigo-500/30 bg-indigo-650/5 text-indigo-400'
+                : 'border-zinc-900 bg-zinc-50 text-zinc-500'
+                }`}
             >
               <span className="text-xs font-bold">HD Projector Display</span>
               <Video className="h-4 w-4" />
@@ -281,7 +278,7 @@ export const Conference: React.FC = () => {
           </span>
         </div>
 
-        <Button 
+        <Button
           onClick={handleSubmit}
           className="px-5 py-3"
         >
@@ -300,7 +297,7 @@ export const Conference: React.FC = () => {
             <p className="mt-2 text-xs text-zinc-550">
               Your customized conference quote has been submitted to the Seyeya events planner team. We will contact you soon.
             </p>
-            <Button 
+            <Button
               onClick={() => setIsSuccess(false)}
               className="w-full mt-6"
             >

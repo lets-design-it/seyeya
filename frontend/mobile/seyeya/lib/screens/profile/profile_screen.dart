@@ -1,7 +1,7 @@
+import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../theme/hotel_theme.dart';
-import '../../widgets/glass_widgets.dart';
 import '../../widgets/error_dialog.dart';
 import '../../state/app_state.dart';
 import '../bookings/bookings_history_screen.dart';
@@ -9,6 +9,7 @@ import 'settings_screen.dart';
 import 'payment_methods_screen.dart';
 import 'terms_conditions_screen.dart';
 import '../auth/login_screen.dart';
+import '../main_navigation.dart';
 
 
 
@@ -303,13 +304,52 @@ class ProfileScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final state = AppStateProvider.of(context);
     final user = state.userProfile;
+    final loyaltyPoints = user.loyaltyPoints ?? 0;
+    final completedStays = state.roomReservations.where((res) {
+      final s = res.status.toUpperCase();
+      return s == 'CHECKED_OUT' || s == 'CHECKED OUT' || s == 'COMPLETED';
+    }).length;
+    final staysCount = !state.isLoggedIn
+        ? 0
+        : ((user.visitCount != null && user.visitCount! > 0)
+            ? user.visitCount!
+            : completedStays);
+    final membershipTier = user.customerTier ?? (
+      loyaltyPoints >= 1000 ? "Platinum VIP" :
+      loyaltyPoints >= 500 ? "Gold VIP" :
+      loyaltyPoints >= 100 ? "Silver VIP" :
+      (state.isLoggedIn ? "Classic Member" : "Guest")
+    );
 
     return Scaffold(
       backgroundColor: LuxuryTheme.background,
+      extendBody: true,
       appBar: AppBar(
         backgroundColor: LuxuryTheme.background,
         elevation: 0,
         automaticallyImplyLeading: false,
+        leading: IconButton(
+          icon: Container(
+            padding: const EdgeInsets.all(7),
+            decoration: BoxDecoration(
+              color: Colors.white.withOpacity(0.08),
+              shape: BoxShape.circle,
+              border: Border.all(color: Colors.white.withOpacity(0.15)),
+            ),
+            child: const Icon(Icons.arrow_back_ios_new_rounded, color: Colors.white, size: 16),
+          ),
+          tooltip: "Back",
+          onPressed: () {
+            HapticFeedback.lightImpact();
+            if (Navigator.of(context).canPop()) {
+              Navigator.of(context).pop();
+            } else {
+              Navigator.of(context).pushReplacement(
+                MaterialPageRoute(builder: (_) => const MainNavigation(initialTab: 0)),
+              );
+            }
+          },
+        ),
         title: const Text(
           "Guest Membership & Account",
           style: TextStyle(
@@ -319,10 +359,33 @@ class ProfileScreen extends StatelessWidget {
             fontSize: 18,
           ),
         ),
+        actions: [
+          IconButton(
+            icon: Container(
+              padding: const EdgeInsets.all(7),
+              decoration: BoxDecoration(
+                color: Colors.white.withOpacity(0.08),
+                shape: BoxShape.circle,
+                border: Border.all(color: Colors.white.withOpacity(0.15)),
+              ),
+              child: const Icon(Icons.home_outlined, color: LuxuryTheme.primaryGold, size: 18),
+            ),
+            tooltip: "Home",
+            onPressed: () {
+              HapticFeedback.lightImpact();
+              Navigator.of(context).pushAndRemoveUntil(
+                MaterialPageRoute(builder: (_) => const MainNavigation(initialTab: 0)),
+                (route) => false,
+              );
+            },
+          ),
+          const SizedBox(width: 8),
+        ],
       ),
+      bottomNavigationBar: _buildLuxuryFloatingNavBar(context, state),
       body: ListView(
         physics: const BouncingScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(20, 8, 20, 100),
+        padding: const EdgeInsets.fromLTRB(20, 8, 20, 110),
         children: [
           // 1. VIP MEMBERSHIP CARD
           Container(
@@ -352,14 +415,13 @@ class ProfileScreen extends StatelessWidget {
                         border: Border.all(color: LuxuryTheme.primaryGold, width: 2),
                       ),
                       child: ClipOval(
-                        child: Image.network(
-                          user.profilePicUrl,
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, __, ___) => Container(
-                            color: LuxuryTheme.surfaceLight,
-                            child: const Icon(Icons.person, color: Colors.white, size: 32),
-                          ),
-                        ),
+                        child: (user.profilePicUrl.isNotEmpty && user.profilePicUrl.startsWith('http'))
+                            ? Image.network(
+                                user.profilePicUrl,
+                                fit: BoxFit.cover,
+                                errorBuilder: (_, __, ___) => _buildAvatarFallback(user.name),
+                              )
+                            : _buildAvatarFallback(user.name),
                       ),
                     ),
                     const SizedBox(width: 16),
@@ -368,7 +430,7 @@ class ProfileScreen extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            user.name,
+                            user.name.isNotEmpty ? user.name : "Valued Guest",
                             style: const TextStyle(
                               color: Colors.white,
                               fontSize: 18,
@@ -376,8 +438,12 @@ class ProfileScreen extends StatelessWidget {
                             ),
                           ),
                           const SizedBox(height: 3),
-                          Text(user.email, style: LuxuryTheme.bodySmall),
-                          Text(user.phone, style: LuxuryTheme.bodySmall),
+                          Text(
+                            user.email.isNotEmpty ? user.email : (state.isLoggedIn ? "No email linked" : "Sign in to view account"),
+                            style: LuxuryTheme.bodySmall,
+                          ),
+                          if (user.phone.isNotEmpty)
+                            Text(user.phone, style: LuxuryTheme.bodySmall),
                         ],
                       ),
                     ),
@@ -391,11 +457,11 @@ class ProfileScreen extends StatelessWidget {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceAround,
                   children: [
-                    _buildStatusMetric("MEMBERSHIP", "Gold VIP"),
+                    _buildStatusMetric("MEMBERSHIP", membershipTier),
                     Container(width: 1, height: 24, color: Colors.white10),
-                    _buildStatusMetric("REWARD POINTS", "580 pts"),
+                    _buildStatusMetric("REWARD POINTS", "$loyaltyPoints pts"),
                     Container(width: 1, height: 24, color: Colors.white10),
-                    _buildStatusMetric("STAYS COMPLETED", "3 Stays"),
+                    _buildStatusMetric("STAYS COMPLETED", "$staysCount ${staysCount == 1 ? 'Stay' : 'Stays'}"),
                   ],
                 ),
               ],
@@ -574,6 +640,138 @@ class ProfileScreen extends StatelessWidget {
               ),
             ),
             const Icon(Icons.arrow_forward_ios_rounded, color: Colors.white24, size: 14),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAvatarFallback(String name) {
+    final initials = name.trim().split(RegExp(r'\s+')).where((s) => s.isNotEmpty).map((s) => s[0]).take(2).join().toUpperCase();
+    return Container(
+      decoration: BoxDecoration(
+        color: LuxuryTheme.surfaceLight,
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            LuxuryTheme.primaryGold.withOpacity(0.25),
+            LuxuryTheme.surfaceLight,
+          ],
+        ),
+      ),
+      child: Center(
+        child: initials.isNotEmpty
+            ? Text(
+                initials,
+                style: const TextStyle(
+                  color: LuxuryTheme.primaryGold,
+                  fontSize: 22,
+                  fontWeight: FontWeight.bold,
+                  letterSpacing: 1.0,
+                ),
+              )
+            : const Icon(Icons.person, color: LuxuryTheme.primaryGold, size: 32),
+      ),
+    );
+  }
+
+  Widget _buildLuxuryFloatingNavBar(BuildContext context, AppState state) {
+    return Padding(
+      padding: const EdgeInsets.only(left: 10, right: 10, bottom: 20),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(36),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+          child: Container(
+            height: 70,
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            decoration: BoxDecoration(
+              color: LuxuryTheme.surface.withOpacity(0.85),
+              borderRadius: BorderRadius.circular(36),
+              border: Border.all(color: Colors.white.withOpacity(0.12)),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withOpacity(0.4),
+                  blurRadius: 24,
+                  offset: const Offset(0, 10),
+                ),
+              ],
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceAround,
+              children: [
+                _buildNavItem(context, 0, Icons.home_outlined, "Home"),
+                _buildNavItem(context, 1, Icons.king_bed_outlined, "Suites"),
+                _buildNavItem(context, 2, Icons.restaurant_outlined, "Dining", badgeCount: state.cartCount),
+                _buildNavItem(context, 3, Icons.event_available_outlined, "Events"),
+                _buildNavItem(context, 4, Icons.business_center_outlined, "Conference"),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildNavItem(BuildContext context, int index, IconData icon, String label, {int badgeCount = 0}) {
+    const color = LuxuryTheme.textMuted;
+
+    return GestureDetector(
+      onTap: () {
+        HapticFeedback.selectionClick();
+        Navigator.of(context).pushAndRemoveUntil(
+          MaterialPageRoute(builder: (_) => MainNavigation(initialTab: index)),
+          (route) => false,
+        );
+      },
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 8.0, horizontal: 8.0),
+        color: Colors.transparent,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Icon(icon, color: color, size: 22),
+                if (badgeCount > 0)
+                  Positioned(
+                    right: -6,
+                    top: -6,
+                    child: Container(
+                      padding: const EdgeInsets.all(3),
+                      decoration: const BoxDecoration(
+                        color: LuxuryTheme.accentEmerald,
+                        shape: BoxShape.circle,
+                      ),
+                      constraints: const BoxConstraints(
+                        minWidth: 16,
+                        minHeight: 16,
+                      ),
+                      child: Text(
+                        badgeCount > 9 ? '9+' : '$badgeCount',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 8,
+                          fontWeight: FontWeight.bold,
+                        ),
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 3),
+            Text(
+              label,
+              style: const TextStyle(
+                color: color,
+                fontSize: 10,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
           ],
         ),
       ),

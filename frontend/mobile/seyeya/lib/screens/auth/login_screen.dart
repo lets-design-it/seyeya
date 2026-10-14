@@ -201,8 +201,8 @@ class LoginScreen extends StatefulWidget {
 
 class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStateMixin {
   final _formKey = GlobalKey<FormState>();
-  final _emailController = TextEditingController(text: "alexandra.sterling@royalgrand.com");
-  final _passwordController = TextEditingController(text: "password");
+  final _emailController = TextEditingController();
+  final _passwordController = TextEditingController();
   bool _isPasswordVisible = false;
   bool _isLoading = false;
   String _loadingMessage = "Preparing your experience...";
@@ -369,29 +369,29 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
             ),
 
             // 4. Server Settings Floating Button (Top Right)
-            Positioned(
-              top: 8,
-              right: 12,
-              child: SafeArea(
-                child: IconButton(
-                  icon: Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: Colors.black.withOpacity(0.45),
-                      shape: BoxShape.circle,
-                      border: Border.all(color: LuxuryTheme.primaryGold.withOpacity(0.4)),
-                    ),
-                    child: const Icon(
-                      Icons.dns_rounded,
-                      color: LuxuryTheme.primaryGold,
-                      size: 18,
-                    ),
-                  ),
-                  tooltip: "Server Configuration",
-                  onPressed: () => ServerSettingsDialog.show(context),
-                ),
-              ),
-            ),
+            // Positioned(
+            //   top: 8,
+            //   right: 12,
+            //   child: SafeArea(
+            //     child: IconButton(
+            //       icon: Container(
+            //         padding: const EdgeInsets.all(8),
+            //         decoration: BoxDecoration(
+            //           color: Colors.black.withOpacity(0.45),
+            //           shape: BoxShape.circle,
+            //           border: Border.all(color: LuxuryTheme.primaryGold.withOpacity(0.4)),
+            //         ),
+            //         child: const Icon(
+            //           Icons.dns_rounded,
+            //           color: LuxuryTheme.primaryGold,
+            //           size: 18,
+            //         ),
+            //       ),
+            //       tooltip: "Server Configuration",
+            //       onPressed: () => ServerSettingsDialog.show(context),
+            //     ),
+            //   ),
+            // ),
 
             // 5. Loading Overlay
             if (_isLoading) LoadingOverlay(message: _loadingMessage),
@@ -483,25 +483,27 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
                       ),
                     ),
                     const SizedBox(width: 10),
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: const [
-                        Text(
-                          "Guest Portal Sign In",
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 15,
-                            fontWeight: FontWeight.bold,
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: const [
+                          Text(
+                            "Guest Portal Sign In",
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 15,
+                              fontWeight: FontWeight.bold,
+                            ),
                           ),
-                        ),
-                        Text(
-                          "Enter your credentials to access your itinerary",
-                          style: TextStyle(
-                            color: LuxuryTheme.textMuted,
-                            fontSize: 11,
+                          Text(
+                            "Enter your credentials to access your itinerary",
+                            style: TextStyle(
+                              color: LuxuryTheme.textMuted,
+                              fontSize: 11,
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ],
                 ),
@@ -725,8 +727,9 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
   }
 
   Widget _buildFooterLinks() {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.center,
+    return Wrap(
+      alignment: WrapAlignment.center,
+      crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         Text(
           "Don't have an account? ",

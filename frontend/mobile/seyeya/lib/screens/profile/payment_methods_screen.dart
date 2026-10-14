@@ -102,7 +102,7 @@ class _PaymentMethodsScreenState extends State<PaymentMethodsScreen> {
                         _buildInputField(
                           label: "CARDHOLDER FULL NAME",
                           controller: _holderController,
-                          hint: "e.g., Alexandra Sterling",
+                          hint: "Cardholder full name",
                           icon: Icons.person_outline_rounded,
                           validator: (v) => v == null || v.isEmpty ? 'Enter cardholder name' : null,
                         ),

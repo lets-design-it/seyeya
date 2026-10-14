@@ -372,6 +372,7 @@ class FoodOrder {
   final double amountPaid;
   final double balanceDue;
   final String paymentStatus;
+  final int? customerId;
 
   FoodOrder({
     required this.id,
@@ -388,6 +389,7 @@ class FoodOrder {
     this.amountPaid = 0.0,
     this.balanceDue = 0.0,
     this.paymentStatus = "Pending",
+    this.customerId,
   });
 
   factory FoodOrder.fromJson(Map<String, dynamic> json, List<FoodItem> menuItems) {
@@ -472,6 +474,10 @@ class FoodOrder {
     final double finalTax = rawTax > 0 ? rawTax : (finalSubtotal * 0.18);
     final double finalTotal = rawTotal > 0 ? rawTotal : (finalSubtotal + finalDelivery + finalTax);
 
+    final int? ordCustId = json['customer_id'] is int 
+        ? json['customer_id'] as int 
+        : int.tryParse(json['customer_id']?.toString() ?? '');
+
     return FoodOrder(
       id: (json['order_id'] ?? '').toString(),
       items: cartItems,
@@ -487,6 +493,7 @@ class FoodOrder {
       amountPaid: rawPaid,
       balanceDue: rawBalance,
       paymentStatus: json['payment_status'] ?? 'Pending',
+      customerId: ordCustId,
     );
   }
 }

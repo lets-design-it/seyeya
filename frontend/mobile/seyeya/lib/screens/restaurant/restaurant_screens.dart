@@ -1131,35 +1131,69 @@ class _RestaurantMenuScreenState extends State<RestaurantMenuScreen>
     if (!_scrollController.hasClients) return;
 
     final currentOffset = _scrollController.offset;
-    if ((currentOffset - _lastScrollOffset).abs() < 12 && currentOffset > 80) return;
-    _lastScrollOffset = currentOffset;
 
-    if (currentOffset < 80) {
+    // Reset to "All Dishes" (null) when scrolled near the top banner
+    if (currentOffset < 60) {
       if (_selectedCategoryNotifier.value != null) {
         _selectedCategoryNotifier.value = null;
       }
       return;
     }
 
-    final stickyBox = _stickyHeaderKey.currentContext?.findRenderObject() as RenderBox?;
-    if (stickyBox == null || !stickyBox.attached) return;
-
-    final stickyBottom = stickyBox.localToGlobal(Offset.zero).dy + stickyBox.size.height;
     final state = AppStateProvider.of(context);
+    final activeCategories = state.categories.where((cat) {
+      final items = state.menu.where((m) => m.categoryId == cat.id);
+      return items.isNotEmpty;
+    }).toList();
+
+    if (activeCategories.isEmpty) return;
+
+    final stickyBox = _stickyHeaderKey.currentContext?.findRenderObject() as RenderBox?;
+    final double stickyBottom = (stickyBox != null && stickyBox.attached)
+        ? stickyBox.localToGlobal(Offset.zero).dy + stickyBox.size.height
+        : 140.0;
 
     MenuCategory? newlyActiveCategory;
-    for (final cat in state.categories) {
+
+    // Evaluate category position by checking attached header render boxes
+    for (int i = 0; i < activeCategories.length; i++) {
+      final cat = activeCategories[i];
       final key = _categoryKeys[cat.id];
       final box = key?.currentContext?.findRenderObject() as RenderBox?;
+
       if (box != null && box.attached) {
         final catTop = box.localToGlobal(Offset.zero).dy;
-        if (catTop <= stickyBottom + 40) {
+        if (catTop <= stickyBottom + 30) {
+          // This category header has reached or passed above the sticky category bar
           newlyActiveCategory = cat;
+        } else {
+          // This category header is still below the sticky bar.
+          // If no later header was marked active, the active section is the preceding category.
+          if (newlyActiveCategory == null && i > 0) {
+            newlyActiveCategory = activeCategories[i - 1];
+          }
+          break;
         }
       }
     }
 
-    if (newlyActiveCategory != null && _selectedCategoryNotifier.value?.id != newlyActiveCategory.id) {
+    // Fallback if headers are off-screen or unmounted
+    if (newlyActiveCategory == null) {
+      double headerOffset = _showFilters ? 380.0 : 200.0;
+      double accumulated = headerOffset;
+      for (final cat in activeCategories) {
+        final itemsCount = state.menu.where((m) => m.categoryId == cat.id).length;
+        double catHeight = 40.0 + (itemsCount * 125.0);
+        if (currentOffset >= accumulated - 40) {
+          newlyActiveCategory = cat;
+        }
+        accumulated += catHeight;
+      }
+    }
+
+    newlyActiveCategory ??= activeCategories.first;
+
+    if (_selectedCategoryNotifier.value?.id != newlyActiveCategory.id) {
       _selectedCategoryNotifier.value = newlyActiveCategory;
     }
   }
