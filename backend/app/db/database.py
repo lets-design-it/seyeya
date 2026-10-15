@@ -27,7 +27,9 @@ else:
 # Create async engine for database operations
 engine = create_async_engine(
     settings.DATABASE_URL,
-    **engine_kwargs,
+    echo=settings.DEBUG,
+    poolclass=NullPool,
+    connect_args={"statement_cache_size": 0},
 )
 
 # Create async session factory
