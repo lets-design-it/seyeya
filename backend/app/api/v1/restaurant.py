@@ -325,22 +325,6 @@ async def create_order(
             preferred_time=request.preferred_time,
             special_instr=request.special_instr,
             seating_location=request.seating_location,
-<<<<<<< HEAD
-            amount_paid=request.amount_paid,
-            payment_method=request.payment_method,
-            payment_status=request.payment_status
-        )
-        
-        # Set additional fields
-        created_order.seating_location = request.seating_location
-        created_order.allergy_info = request.allergy_info
-        created_order.assigned_waiter = request.assigned_waiter
-        
-        db.add(created_order)
-        await db.commit()
-        
-        return await service.get_order(created_order.order_id)
-=======
             allergy_info=request.allergy_info,
             assigned_waiter=request.assigned_waiter
         )
@@ -358,7 +342,6 @@ async def create_order(
             pass
             
         return await service.get_order(order.order_id)
->>>>>>> main
     except Exception as e:
         log_err = f"❌ [BACKEND ORDER CREATION ERROR] -> {str(e)}\n"
         sys.stderr.write(log_err)

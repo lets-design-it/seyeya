@@ -1150,7 +1150,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                     overflow: TextOverflow.ellipsis,
                   ),
                   const SizedBox(height: 2),
-                  Text("${room.capacity} Guests • ${room.size}", style: LuxuryTheme.bodySmall),
+                  Text("Max Occupancy: ${room.capacity} Persons", style: LuxuryTheme.bodySmall),
                   const SizedBox(height: 6),
                   Text(
                     state.formatPrice(room.pricePerNight),

@@ -462,7 +462,16 @@ class _RegisterScreenState extends State<RegisterScreen> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       // Brand Logo Area
-                      const AuthBrandLogo(),
+                      Image.asset(
+                        'assets/images/logo.png',
+                        height: 120,
+                        fit: BoxFit.contain,
+                        errorBuilder: (context, error, stackTrace) => Icon(
+                          Icons.hotel_rounded,
+                          size: 90,
+                          color: HotelTheme.primaryGold,
+                        ),
+                      ),
                       const SizedBox(height: 16),
                       Text(
                         "Create Your Guest Account",

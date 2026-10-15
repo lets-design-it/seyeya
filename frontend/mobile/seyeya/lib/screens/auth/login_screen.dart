@@ -3,7 +3,6 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../theme/hotel_theme.dart';
-import '../../widgets/glass_widgets.dart';
 import '../../widgets/error_dialog.dart';
 import '../../widgets/server_settings_dialog.dart';
 import '../../state/app_state.dart';
@@ -422,7 +421,6 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
   Widget _buildBrandSection() {
     return Column(
       children: [
-        // Brand Crest with Gold Glow
         TweenAnimationBuilder<double>(
           duration: const Duration(milliseconds: 1000),
           tween: Tween(begin: 0.0, end: 1.0),
@@ -430,7 +428,16 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
           builder: (context, value, child) {
             return Transform.scale(
               scale: value,
-              child: const AuthBrandLogo(),
+              child: Image.asset(
+                'assets/images/logo.png',
+                height: 120,
+                fit: BoxFit.contain,
+                errorBuilder: (context, error, stackTrace) => const Icon(
+                  Icons.hotel_rounded,
+                  size: 90,
+                  color: LuxuryTheme.primaryGold,
+                ),
+              ),
             );
           },
         ),

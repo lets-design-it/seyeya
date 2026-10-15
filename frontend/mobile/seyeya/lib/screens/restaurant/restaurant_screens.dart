@@ -2485,9 +2485,6 @@ class _FoodDetailScreenState extends State<FoodDetailScreen> {
     if (widget.foodItem.choices.isNotEmpty) {
       _selectedChoice = widget.foodItem.choices.first;
     }
-    if (widget.foodItem.accompaniments.isNotEmpty) {
-      _selectedAccompaniment = widget.foodItem.accompaniments.first;
-    }
   }
 
   @override
@@ -2633,90 +2630,252 @@ class _FoodDetailScreenState extends State<FoodDetailScreen> {
                         const SizedBox(height: 16),
                       ],
                       if (widget.foodItem.accompaniments.isNotEmpty) ...[
-                        const Text("Select Side Dish",
-                            style: TextStyle(fontWeight: FontWeight.bold, color: Colors.white)),
+                        const Text(
+                          "Select Side Dish",
+                          style: TextStyle(fontWeight: FontWeight.bold, color: Colors.white),
+                        ),
                         const SizedBox(height: 8),
-                        SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          child: Row(
-                            children: widget.foodItem.accompaniments.map((acc) {
-                              final isSel = _selectedAccompaniment?.id == acc.id;
-                              return GestureDetector(
-                                onTap: () => setState(() => _selectedAccompaniment = acc),
-                                child: Container(
-                                  margin: const EdgeInsets.only(right: 8),
-                                  padding:
-                                      const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                                  decoration: BoxDecoration(
-                                    color: isSel
-                                        ? DiningTheme.primaryGold.withOpacity(0.15)
-                                        : DiningTheme.surface,
-                                    borderRadius: BorderRadius.circular(14),
-                                    border: Border.all(
-                                      color:
-                                          isSel ? DiningTheme.primaryGold : DiningTheme.borderLight,
-                                    ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: DiningTheme.surface,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: DiningTheme.borderLight,
+                              width: 1,
+                            ),
+                          ),
+                          child: DropdownButtonHideUnderline(
+                            child: DropdownButton<MenuAccompaniment?>(
+                              value: widget.foodItem.accompaniments.any((a) => a.id == _selectedAccompaniment?.id)
+                                  ? widget.foodItem.accompaniments.firstWhere((a) => a.id == _selectedAccompaniment?.id)
+                                  : null,
+                              isExpanded: true,
+                              alignment: AlignmentDirectional.centerStart,
+                              dropdownColor: DiningTheme.surface,
+                              borderRadius: BorderRadius.circular(14),
+                              hint: const Align(
+                                alignment: Alignment.centerLeft,
+                                child: Text(
+                                  "Select Side Dish",
+                                  style: TextStyle(
+                                    color: Colors.white70,
+                                    fontSize: 14,
                                   ),
-                                  child: Text(
-                                    acc.name,
-                                    style: TextStyle(
-                                      color: isSel ? DiningTheme.primaryGold : Colors.white70,
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 12,
+                                ),
+                              ),
+                              icon: const Icon(
+                                Icons.keyboard_arrow_down_rounded,
+                                color: DiningTheme.primaryGold,
+                                size: 24,
+                              ),
+                              items: [
+                                const DropdownMenuItem<MenuAccompaniment?>(
+                                  value: null,
+                                  child: Align(
+                                    alignment: Alignment.centerLeft,
+                                    child: Text(
+                                      "Select Side Dish",
+                                      style: TextStyle(
+                                        color: Colors.white70,
+                                        fontSize: 14,
+                                      ),
                                     ),
                                   ),
                                 ),
-                              );
-                            }).toList(),
+                                ...widget.foodItem.accompaniments.map((acc) {
+                                  return DropdownMenuItem<MenuAccompaniment?>(
+                                    value: acc,
+                                    child: Row(
+                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                      crossAxisAlignment: CrossAxisAlignment.center,
+                                      children: [
+                                        Flexible(
+                                          child: Text(
+                                            acc.name,
+                                            style: const TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 14,
+                                              fontWeight: FontWeight.w500,
+                                            ),
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ),
+                                        if (acc.price > 0) ...[
+                                          const SizedBox(width: 8),
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                            decoration: BoxDecoration(
+                                              color: DiningTheme.primaryGold.withOpacity(0.15),
+                                              borderRadius: BorderRadius.circular(8),
+                                              border: Border.all(
+                                                color: DiningTheme.primaryGold.withOpacity(0.4),
+                                                width: 0.8,
+                                              ),
+                                            ),
+                                            child: Text(
+                                              "+${state.formatPrice(acc.price)}",
+                                              style: const TextStyle(
+                                                color: DiningTheme.primaryGold,
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                  );
+                                }),
+                              ],
+                              selectedItemBuilder: (context) {
+                                return [
+                                  const Align(
+                                    alignment: Alignment.centerLeft,
+                                    child: Text(
+                                      "Select Side Dish",
+                                      style: TextStyle(
+                                        color: Colors.white70,
+                                        fontSize: 14,
+                                      ),
+                                    ),
+                                  ),
+                                  ...widget.foodItem.accompaniments.map((acc) {
+                                    return Row(
+                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        Flexible(
+                                          child: Text(
+                                            acc.name,
+                                            style: const TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 14,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ),
+                                        if (acc.price > 0) ...[
+                                          const SizedBox(width: 8),
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                            decoration: BoxDecoration(
+                                              color: DiningTheme.primaryGold.withOpacity(0.15),
+                                              borderRadius: BorderRadius.circular(8),
+                                              border: Border.all(
+                                                color: DiningTheme.primaryGold.withOpacity(0.4),
+                                                width: 0.8,
+                                              ),
+                                            ),
+                                            child: Text(
+                                              "+${state.formatPrice(acc.price)}",
+                                              style: const TextStyle(
+                                                color: DiningTheme.primaryGold,
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ],
+                                    );
+                                  }),
+                                ];
+                              },
+                              onChanged: (newAcc) {
+                                setState(() => _selectedAccompaniment = newAcc);
+                              },
+                            ),
                           ),
                         ),
                         const SizedBox(height: 16),
                       ],
                       if (widget.foodItem.extras.isNotEmpty) ...[
-                        const Text("Add Toppings & Extras",
-                            style: TextStyle(fontWeight: FontWeight.bold, color: Colors.white)),
+                        const Text(
+                          "Additional Items",
+                          style: TextStyle(fontWeight: FontWeight.bold, color: Colors.white),
+                        ),
                         const SizedBox(height: 8),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: widget.foodItem.extras.map((extra) {
-                            final isSel = _selectedExtras.any((e) => e.id == extra.id);
-                            return GestureDetector(
-                              onTap: () {
-                                setState(() {
-                                  if (isSel) {
-                                    _selectedExtras.removeWhere((e) => e.id == extra.id);
-                                  } else {
-                                    _selectedExtras.add(extra);
-                                  }
-                                });
-                              },
-                              child: Container(
-                                padding:
-                                    const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                                decoration: BoxDecoration(
+                        ...widget.foodItem.extras.map((extra) {
+                          final isSel = _selectedExtras.any((e) => e.id == extra.id);
+                          return GestureDetector(
+                            onTap: () {
+                              setState(() {
+                                if (isSel) {
+                                  _selectedExtras.clear();
+                                } else {
+                                  _selectedExtras.clear();
+                                  _selectedExtras.add(extra);
+                                }
+                              });
+                            },
+                            child: Container(
+                              margin: const EdgeInsets.only(bottom: 8),
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                              decoration: BoxDecoration(
+                                color: isSel
+                                    ? DiningTheme.primaryGold.withOpacity(0.12)
+                                    : DiningTheme.surface,
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(
                                   color: isSel
-                                      ? DiningTheme.primaryGold.withOpacity(0.15)
-                                      : DiningTheme.surface,
-                                  borderRadius: BorderRadius.circular(20),
-                                  border: Border.all(
-                                    color: isSel
-                                        ? DiningTheme.primaryGold
-                                        : DiningTheme.borderLight,
-                                  ),
-                                ),
-                                child: Text(
-                                  "${extra.name} (+${state.formatPrice(extra.price)})",
-                                  style: TextStyle(
-                                    color: isSel ? DiningTheme.primaryGold : Colors.white70,
-                                    fontSize: 11,
-                                    fontWeight: isSel ? FontWeight.bold : FontWeight.w500,
-                                  ),
+                                      ? DiningTheme.primaryGold
+                                      : DiningTheme.borderLight,
+                                  width: 1,
                                 ),
                               ),
-                            );
-                          }).toList(),
-                        ),
+                              child: Row(
+                                children: [
+                                  Container(
+                                    width: 20,
+                                    height: 20,
+                                    decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      border: Border.all(
+                                        color: isSel
+                                            ? DiningTheme.primaryGold
+                                            : Colors.white38,
+                                        width: 2,
+                                      ),
+                                    ),
+                                    child: isSel
+                                        ? Center(
+                                            child: Container(
+                                              width: 10,
+                                              height: 10,
+                                              decoration: const BoxDecoration(
+                                                shape: BoxShape.circle,
+                                                color: DiningTheme.primaryGold,
+                                              ),
+                                            ),
+                                          )
+                                        : null,
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Text(
+                                      extra.name,
+                                      style: TextStyle(
+                                        color: isSel ? Colors.white : Colors.white70,
+                                        fontWeight: isSel ? FontWeight.w600 : FontWeight.w400,
+                                        fontSize: 14,
+                                      ),
+                                    ),
+                                  ),
+                                  if (extra.price > 0)
+                                    Text(
+                                      "+${state.formatPrice(extra.price)}",
+                                      style: const TextStyle(
+                                        color: DiningTheme.primaryGold,
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 13,
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          );
+                        }),
                         const SizedBox(height: 16),
                       ],
                       const Text("Special Requests / Allergy Info",
