@@ -13,6 +13,8 @@ import 'profile/profile_screen.dart';
 
 
 
+import '../widgets/notification_center_sheet.dart';
+
 // ============================================================================
 // MAIN NAVIGATION SHELL
 // ============================================================================
@@ -44,158 +46,7 @@ class _MainNavigationState extends State<MainNavigation> {
   }
 
   void _showNotificationsBottomSheet(BuildContext context) {
-    HapticFeedback.lightImpact();
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      builder: (context) {
-        return Container(
-          decoration: const BoxDecoration(
-            color: LuxuryTheme.surface,
-            borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-          ),
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-          child: SingleChildScrollView(
-            physics: const BouncingScrollPhysics(),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Center(
-                  child: Container(
-                    width: 44,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: Colors.white24,
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 18),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Row(
-                      children: const [
-                        Icon(Icons.notifications_active_rounded, color: LuxuryTheme.primaryGold, size: 22),
-                        SizedBox(width: 10),
-                        Text(
-                          "Resort Notifications",
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontWeight: FontWeight.bold,
-                            fontSize: 18,
-                          ),
-                        ),
-                      ],
-                    ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                      decoration: BoxDecoration(
-                        color: LuxuryTheme.primaryGold.withOpacity(0.15),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: const Text(
-                        "3 UNREAD",
-                        style: TextStyle(
-                          color: LuxuryTheme.primaryGold,
-                          fontWeight: FontWeight.bold,
-                          fontSize: 9,
-                          letterSpacing: 0.5,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                const Divider(color: Colors.white10, height: 1),
-                const SizedBox(height: 12),
-                _buildNotificationItem(
-                  "Exclusive Member Privilege",
-                  "Enjoy 15% off at the Royal Wellness Spa today with your current suite reservation.",
-                  "Today • 10:40 AM",
-                  true,
-                  Icons.spa_rounded,
-                ),
-                const SizedBox(height: 10),
-                _buildNotificationItem(
-                  "Kitchen Order In Progress",
-                  "Your gourmet room service selection is being prepared by our executive chef.",
-                  "Today • 09:15 AM",
-                  false,
-                  Icons.restaurant_rounded,
-                ),
-                const SizedBox(height: 10),
-                _buildNotificationItem(
-                  "Welcome to Seyeya",
-                  "We are delighted to host your stay. Reach out to the concierge desk anytime.",
-                  "Yesterday • 14:20 PM",
-                  false,
-                  Icons.hotel_class_rounded,
-                ),
-                const SizedBox(height: 24),
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
-
-  Widget _buildNotificationItem(String title, String desc, String time, bool isUnread, IconData icon) {
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: LuxuryTheme.background,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: isUnread ? LuxuryTheme.primaryGold.withOpacity(0.35) : LuxuryTheme.borderLight,
-        ),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            padding: const EdgeInsets.all(8),
-            decoration: BoxDecoration(
-              color: isUnread ? LuxuryTheme.primaryGold.withOpacity(0.15) : Colors.white.withOpacity(0.04),
-              shape: BoxShape.circle,
-            ),
-            child: Icon(icon, color: isUnread ? LuxuryTheme.primaryGold : LuxuryTheme.textMuted, size: 18),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Expanded(
-                      child: Text(
-                        title,
-                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    Text(
-                      time,
-                      style: const TextStyle(color: LuxuryTheme.textMuted, fontSize: 10),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  desc,
-                  style: const TextStyle(color: LuxuryTheme.textMuted, fontSize: 11, height: 1.4),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
+    NotificationCenterSheet.show(context, onNavigateToTab: setTab);
   }
 
   @override

@@ -4,6 +4,7 @@ import '../../widgets/glass_widgets.dart';
 import '../../widgets/error_dialog.dart';
 import '../../state/app_state.dart';
 import '../main_navigation.dart';
+import 'email_verification_screen.dart';
 
 // ============== CUSTOM LUXURY TEXT FIELD ==============
 class LuxuryTextField extends StatelessWidget {
@@ -348,23 +349,26 @@ class _RegisterScreenState extends State<RegisterScreen> {
     }
 
     setState(() {
-      _loadingMessage = "Creating your guest profile...";
+      _loadingMessage = "Sending verification code...";
       _isLoading = true;
     });
 
     try {
       final state = AppStateProvider.of(context);
-      await state.register(
-        _nameController.text,
-        _emailController.text,
-        _phoneController.text,
-        _passwordController.text,
-      );
+      final email = _emailController.text.trim();
+      await state.requestEmailVerification(email);
+
       if (mounted) {
         setState(() => _isLoading = false);
-        await Navigator.of(context).pushAndRemoveUntil(
-          MaterialPageRoute(builder: (context) => const MainNavigation()),
-          (route) => false,
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (context) => EmailVerificationScreen(
+              fullName: _nameController.text.trim(),
+              email: email,
+              phoneNumber: _phoneController.text.trim(),
+              password: _passwordController.text,
+            ),
+          ),
         );
       }
     } catch (e) {
@@ -373,7 +377,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
         ErrorDialog.show(
           context,
           e.toString().replaceAll('Exception: ', ''),
-          title: "Registration Failed",
+          title: "Verification Request Failed",
         );
       }
     }
@@ -658,11 +662,33 @@ class _RegisterScreenState extends State<RegisterScreen> {
                                       const SizedBox(width: 12),
                                       Expanded(
                                         child: _buildActionButton(
-                                          text: "Sign Up",
+                                          text: "Register",
                                           onTap: _handleRegister,
                                         ),
                                       ),
                                     ],
+                                  ),
+                                  const SizedBox(height: 12),
+                                  Center(
+                                    child: Row(
+                                      mainAxisAlignment: MainAxisAlignment.center,
+                                      children: [
+                                        Icon(
+                                          Icons.mark_email_unread_outlined,
+                                          color: HotelTheme.primaryGold.withOpacity(0.8),
+                                          size: 13,
+                                        ),
+                                        const SizedBox(width: 6),
+                                        Text(
+                                          "A 4-digit code will be sent to verify your email",
+                                          style: TextStyle(
+                                            color: Colors.white.withOpacity(0.55),
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w400,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
                                   ),
                                 ],
                                 

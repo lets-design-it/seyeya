@@ -368,11 +368,12 @@ class FoodOrder {
   final double taxAmount;
   final double totalPrice;
   final String orderReference;
-  String status; // "Preparing", "Out for Delivery", "Delivered"
+  String status; // "Order Placed", "Confirmed", "Preparing", "Ready", "Out for Delivery", "Delivered", "Cancelled"
   final double amountPaid;
   final double balanceDue;
   final String paymentStatus;
   final int? customerId;
+  final String rawStatus;
 
   FoodOrder({
     required this.id,
@@ -390,7 +391,46 @@ class FoodOrder {
     this.balanceDue = 0.0,
     this.paymentStatus = "Pending",
     this.customerId,
+    this.rawStatus = "Pending",
   });
+
+  FoodOrder copyWith({
+    String? id,
+    List<CartItem>? items,
+    DateTime? orderTime,
+    String? deliveryMethod,
+    String? destinationDetail,
+    double? subtotal,
+    double? deliveryFee,
+    double? taxAmount,
+    double? totalPrice,
+    String? orderReference,
+    String? status,
+    double? amountPaid,
+    double? balanceDue,
+    String? paymentStatus,
+    int? customerId,
+    String? rawStatus,
+  }) {
+    return FoodOrder(
+      id: id ?? this.id,
+      items: items ?? this.items,
+      orderTime: orderTime ?? this.orderTime,
+      deliveryMethod: deliveryMethod ?? this.deliveryMethod,
+      destinationDetail: destinationDetail ?? this.destinationDetail,
+      subtotal: subtotal ?? this.subtotal,
+      deliveryFee: deliveryFee ?? this.deliveryFee,
+      taxAmount: taxAmount ?? this.taxAmount,
+      totalPrice: totalPrice ?? this.totalPrice,
+      orderReference: orderReference ?? this.orderReference,
+      status: status ?? this.status,
+      amountPaid: amountPaid ?? this.amountPaid,
+      balanceDue: balanceDue ?? this.balanceDue,
+      paymentStatus: paymentStatus ?? this.paymentStatus,
+      customerId: customerId ?? this.customerId,
+      rawStatus: rawStatus ?? this.rawStatus,
+    );
+  }
 
   factory FoodOrder.fromJson(Map<String, dynamic> json, List<FoodItem> menuItems) {
     final List<dynamic> itemsJson = json['items'] ?? [];
@@ -451,14 +491,25 @@ class FoodOrder {
       ));
     }
     
+    final String backendStatus = (json['order_status'] ?? json['status'] ?? 'Pending').toString();
+    final String normalized = backendStatus.trim().toLowerCase();
     String status = "Preparing";
-    final backendStatus = json['order_status'] ?? 'Pending';
-    if (backendStatus == 'Ready') {
+    if (normalized == 'pending' || normalized == 'order placed') {
+      status = "Order Placed";
+    } else if (normalized == 'confirmed' || normalized == 'accepted') {
+      status = "Confirmed";
+    } else if (normalized == 'preparing' || normalized == 'in prep' || normalized == 'cooking') {
+      status = "Preparing";
+    } else if (normalized == 'ready' || normalized == 'ready for delivery' || normalized == 'ready for pickup') {
+      status = "Ready";
+    } else if (normalized == 'out for delivery' || normalized == 'dispatched' || normalized == 'on the way') {
       status = "Out for Delivery";
-    } else if (backendStatus == 'Delivered') {
+    } else if (normalized == 'delivered' || normalized == 'completed' || normalized == 'served') {
       status = "Delivered";
-    } else if (backendStatus == 'Cancelled') {
+    } else if (normalized == 'cancelled' || normalized == 'rejected') {
       status = "Cancelled";
+    } else {
+      status = backendStatus;
     }
     
     final double rawSubtotal = double.tryParse(json['sub_total']?.toString() ?? '0') ?? 0.0;
@@ -494,6 +545,7 @@ class FoodOrder {
       balanceDue: rawBalance,
       paymentStatus: json['payment_status'] ?? 'Pending',
       customerId: ordCustId,
+      rawStatus: backendStatus,
     );
   }
 }

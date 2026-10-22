@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../theme/hotel_theme.dart';
 import '../../widgets/glass_widgets.dart';
 
+@Deprecated('Use SignInSheet.show(context, mode: AuthMode.forgot)')
 class ForgotPasswordScreen extends StatefulWidget {
   const ForgotPasswordScreen({super.key});
 

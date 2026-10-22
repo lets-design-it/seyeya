@@ -38,16 +38,17 @@ class _OrderTrackerSheetState extends State<OrderTrackerSheet> {
   }
 
   int _getStepIndex(String status) {
-    switch (status) {
-      case "Preparing":
-        return 1;
-      case "Out for Delivery":
-        return 2;
-      case "Delivered":
-        return 3;
-      default:
-        return 1;
+    final s = status.toLowerCase();
+    if (s.contains('placed') || s.contains('pending')) {
+      return 0;
+    } else if (s.contains('prep') || s.contains('confirm')) {
+      return 1;
+    } else if (s.contains('ready') || s.contains('delivery') || s.contains('way') || s.contains('out')) {
+      return 2;
+    } else if (s.contains('deliver') || s.contains('complete') || s.contains('served')) {
+      return 3;
     }
+    return 1;
   }
 
   String _formatDateTime(DateTime dt) {

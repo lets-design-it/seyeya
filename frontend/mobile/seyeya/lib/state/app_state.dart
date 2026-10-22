@@ -9,6 +9,9 @@ import '../models/room.dart';
 import '../models/food_item.dart';
 import '../models/conference_room.dart';
 import '../models/event.dart';
+import '../models/app_notification.dart';
+import '../services/notification_service.dart';
+import '../widgets/notification_center_sheet.dart';
 import '../theme/hotel_theme.dart';
 
 String _overrideBaseUrl = '';
@@ -31,14 +34,14 @@ List<String> get candidateBaseUrls {
       list.add('http://$webHost:8000');
     }
   } else if (!kIsWeb && Platform.isAndroid) {
+    // 127.0.0.1 first: instantly connects on physical devices via 'adb reverse tcp:8000 tcp:8000'
+    list.add('http://127.0.0.1:8000');
     // Android emulator connects to host machine via 10.0.2.2:8000
     list.add('http://10.0.2.2:8000');
-    list.add('http://127.0.0.1:8000');
     list.add('http://10.0.100.10:8000');
   } else {
-    // Windows / Desktop / iOS
+    // Windows / Desktop / iOS - use 127.0.0.1 to avoid Windows IPv6 localhost (::1) resolution delays
     list.add('http://127.0.0.1:8000');
-    list.add('http://localhost:8000');
   }
   return list.toSet().toList();
 }
@@ -53,7 +56,7 @@ String get baseUrl {
 Future<http.Response> _httpGetWithFallback(
   String path, {
   Map<String, String>? headers,
-  Duration timeoutPerHost = const Duration(seconds: 15),
+  Duration timeoutPerHost = const Duration(seconds: 35),
 }) async {
   final candidates = candidateBaseUrls;
   Object? lastError;
@@ -80,7 +83,7 @@ Future<http.Response> _httpPostWithFallback(
   String path, {
   Map<String, String>? headers,
   Object? body,
-  Duration timeoutPerHost = const Duration(seconds: 15),
+  Duration timeoutPerHost = const Duration(seconds: 35),
 }) async {
   final candidates = candidateBaseUrls;
   Object? lastError;
@@ -113,7 +116,7 @@ Future<http.Response> _httpPatchWithFallback(
   String path, {
   Map<String, String>? headers,
   Object? body,
-  Duration timeoutPerHost = const Duration(seconds: 15),
+  Duration timeoutPerHost = const Duration(seconds: 35),
 }) async {
   final candidates = candidateBaseUrls;
   Object? lastError;
@@ -127,6 +130,32 @@ Future<http.Response> _httpPatchWithFallback(
     } catch (e) {
       lastError = e;
       debugPrint("Host $host failed for PATCH $path: $e");
+    }
+  }
+
+  throw Exception(
+    "Connection timed out reaching server. Tried: ${candidates.join(', ')}. "
+    "Please verify the backend server is running and run 'adb reverse tcp:8000 tcp:8000' if testing on a physical Android device."
+  );
+}
+
+Future<http.Response> _httpDeleteWithFallback(
+  String path, {
+  Map<String, String>? headers,
+  Duration timeoutPerHost = const Duration(seconds: 35),
+}) async {
+  final candidates = candidateBaseUrls;
+  Object? lastError;
+
+  for (final host in candidates) {
+    try {
+      final url = Uri.parse('$host$path');
+      final response = await http.delete(url, headers: headers).timeout(timeoutPerHost);
+      _overrideBaseUrl = host.replaceAll('localhost', '127.0.0.1');
+      return response;
+    } catch (e) {
+      lastError = e;
+      debugPrint("Host $host failed for DELETE $path: $e");
     }
   }
 
@@ -217,10 +246,27 @@ class DeliveryPricing {
 
 class AppState extends ChangeNotifier {
   AppState() {
+    _initDefaultNotifications();
     fetchRooms(showLoadingSpinner: false);
     fetchMenu(showLoadingSpinner: false);
     fetchConferenceData(showLoadingSpinner: false);
     fetchDeliveryPricing();
+    fetchNotifications();
+    fetchFoodOrders();
+    fetchRoomReservations();
+    fetchConferenceReservations();
+    startLiveOrderAndNotificationSync();
+  }
+
+  void startLiveOrderAndNotificationSync() {
+    NotificationService.startPeriodicSync(
+      () async {
+        await fetchFoodOrders(isBackgroundSync: true);
+        await fetchRoomReservations(isBackgroundSync: true);
+        await fetchNotifications(isBackgroundSync: true);
+      },
+      interval: const Duration(seconds: 8),
+    );
   }
 
   DeliveryPricing? activeDeliveryPricing;
@@ -307,6 +353,173 @@ class AppState extends ChangeNotifier {
   );
 
   final List<PaymentCard> paymentCards = [];
+
+  // Track last known statuses for detecting updates from CRM/DB
+  final Map<String, String> _lastKnownFoodOrderStatuses = {};
+  final Map<String, String> _lastKnownReservationStatuses = {};
+
+  // Notifications State
+  List<AppNotification> _notifications = [];
+  List<AppNotification> get notifications => List.unmodifiable(_notifications);
+  int get unreadNotificationsCount => _notifications.where((n) => !n.isRead).length;
+
+  void _initDefaultNotifications() {
+    if (_notifications.isNotEmpty) return;
+    _notifications = [
+      AppNotification(
+        id: 'seed-notif-1',
+        title: 'Welcome to Seyeya Courts',
+        message: 'Experience our 5-star luxury residences, gourmet culinary offerings, and executive conference suites.',
+        category: 'SYSTEM',
+        priority: 'NORMAL',
+        channel: 'IN_APP',
+        status: 'READ',
+        isRead: true,
+        createdAt: DateTime.now().subtract(const Duration(hours: 3)),
+      ),
+      AppNotification(
+        id: 'seed-notif-2',
+        title: 'Exclusive Member Privilege',
+        message: 'Enjoy 15% off at the Royal Wellness Spa today with your current suite reservation.',
+        category: 'OFFER',
+        priority: 'NORMAL',
+        channel: 'PUSH',
+        status: 'UNREAD',
+        isRead: false,
+        createdAt: DateTime.now().subtract(const Duration(minutes: 45)),
+      ),
+      AppNotification(
+        id: 'seed-notif-3',
+        title: 'Kitchen Order In Progress',
+        message: 'Your gourmet room service selection is being prepared by our executive chef.',
+        category: 'DINING',
+        priority: 'HIGH',
+        channel: 'PUSH',
+        status: 'UNREAD',
+        isRead: false,
+        createdAt: DateTime.now().subtract(const Duration(minutes: 15)),
+      ),
+    ];
+  }
+
+  void addNotification(AppNotification notif, {bool showPush = true}) {
+    _notifications.insert(0, notif);
+    notifyListeners();
+
+    if (pushNotificationsEnabled && showPush) {
+      NotificationService.showInAppPush(
+        notif,
+        onTap: () {
+          final ctx = NotificationService.navigatorKey.currentContext;
+          if (ctx != null) {
+            NotificationCenterSheet.show(ctx);
+          }
+        },
+      );
+    }
+  }
+
+  Future<void> fetchNotifications({bool isBackgroundSync = false}) async {
+    if (_accessToken == null) {
+      if (_notifications.isEmpty) {
+        _initDefaultNotifications();
+        notifyListeners();
+      }
+      return;
+    }
+
+    try {
+      final response = await _httpGetWithFallback(
+        '/api/v1/notifications?limit=50',
+        headers: {'Authorization': 'Bearer $_accessToken'},
+      );
+
+      if (response.statusCode == 200) {
+        final List<dynamic> data = jsonDecode(response.body);
+        final serverList = data.map((item) => AppNotification.fromJson(item)).toList();
+
+        if (serverList.isNotEmpty) {
+          if (isBackgroundSync && pushNotificationsEnabled) {
+            final existingIds = _notifications.map((n) => n.id).toSet();
+            final newUnread = serverList.where((n) => !existingIds.contains(n.id) && !n.isRead).toList();
+            if (newUnread.isNotEmpty) {
+              NotificationService.showInAppPush(
+                newUnread.first,
+                onTap: () {
+                  final ctx = NotificationService.navigatorKey.currentContext;
+                  if (ctx != null) {
+                    NotificationCenterSheet.show(ctx);
+                  }
+                },
+              );
+            }
+          }
+          _notifications = serverList;
+          notifyListeners();
+        } else if (_notifications.isEmpty) {
+          _initDefaultNotifications();
+          notifyListeners();
+        }
+      }
+    } catch (e) {
+      debugPrint("Fetch notifications error: $e");
+      if (_notifications.isEmpty) {
+        _initDefaultNotifications();
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<void> markNotificationAsRead(String id) async {
+    final idx = _notifications.indexWhere((n) => n.id == id);
+    if (idx != -1) {
+      _notifications[idx] = _notifications[idx].copyWith(isRead: true, status: 'READ', readAt: DateTime.now());
+      notifyListeners();
+    }
+
+    if (_accessToken != null && !id.startsWith('seed-')) {
+      try {
+        await _httpPatchWithFallback(
+          '/api/v1/notifications/$id/read',
+          headers: {'Authorization': 'Bearer $_accessToken'},
+        );
+      } catch (e) {
+        debugPrint("Mark notification read error: $e");
+      }
+    }
+  }
+
+  Future<void> markAllNotificationsAsRead() async {
+    _notifications = _notifications.map((n) => n.copyWith(isRead: true, status: 'READ', readAt: DateTime.now())).toList();
+    notifyListeners();
+
+    if (_accessToken != null) {
+      try {
+        await _httpPatchWithFallback(
+          '/api/v1/notifications/read-all',
+          headers: {'Authorization': 'Bearer $_accessToken'},
+        );
+      } catch (e) {
+        debugPrint("Mark all read error: $e");
+      }
+    }
+  }
+
+  Future<void> deleteNotification(String id) async {
+    _notifications.removeWhere((n) => n.id == id);
+    notifyListeners();
+
+    if (_accessToken != null && !id.startsWith('seed-')) {
+      try {
+        await _httpDeleteWithFallback(
+          '/api/v1/notifications/$id',
+          headers: {'Authorization': 'Bearer $_accessToken'},
+        );
+      } catch (e) {
+        debugPrint("Delete notification error: $e");
+      }
+    }
+  }
 
   // Settings preferences
   bool pushNotificationsEnabled = true;
@@ -476,6 +689,10 @@ class AppState extends ChangeNotifier {
         
         // Fetch detailed profile in the background
         fetchUserProfile();
+        fetchNotifications();
+        fetchFoodOrders();
+        fetchRoomReservations();
+        startLiveOrderAndNotificationSync();
       } else {
         String detail = 'Failed to sign in';
         try {
@@ -495,18 +712,120 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  Future<void> register(String name, String email, String phone, String password) async {
+  Future<Map<String, dynamic>> requestEmailVerification(String email) async {
     try {
+      final response = await _httpPostWithFallback(
+        '/api/v1/auth/email-verification/request',
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'email': email.trim().toLowerCase()}),
+      );
+
+      if (response.statusCode == 200) {
+        return jsonDecode(response.body) as Map<String, dynamic>;
+      } else {
+        String detail = 'Failed to send verification code';
+        try {
+          final errBody = jsonDecode(response.body);
+          if (errBody['detail'] != null) {
+            detail = errBody['detail'].toString();
+          }
+        } catch (_) {}
+        throw Exception(detail);
+      }
+    } catch (e) {
+      debugPrint("requestEmailVerification error: $e");
+      if (e.toString().contains('SocketException') || e.toString().contains('Connection refused')) {
+        throw Exception("Server unreachable. Please verify the backend is running.");
+      }
+      rethrow;
+    }
+  }
+
+  Future<String?> verifyEmailCode(String email, String code) async {
+    try {
+      final response = await _httpPostWithFallback(
+        '/api/v1/auth/email-verification/verify',
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'email': email.trim().toLowerCase(),
+          'code': code.trim(),
+        }),
+      );
+
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body);
+        return data['verification_token']?.toString();
+      } else {
+        String detail = 'Invalid or expired verification code';
+        try {
+          final errBody = jsonDecode(response.body);
+          if (errBody['detail'] != null) {
+            detail = errBody['detail'].toString();
+          }
+        } catch (_) {}
+        throw Exception(detail);
+      }
+    } catch (e) {
+      debugPrint("verifyEmailCode error: $e");
+      if (e.toString().contains('SocketException') || e.toString().contains('Connection refused')) {
+        throw Exception("Server unreachable. Please verify the backend is running.");
+      }
+      rethrow;
+    }
+  }
+
+  Future<Map<String, dynamic>> requestPasswordReset(String email) async {
+    try {
+      final response = await _httpPostWithFallback(
+        '/api/v1/auth/password-reset/request',
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'email': email.trim().toLowerCase()}),
+      );
+
+      if (response.statusCode == 200) {
+        return jsonDecode(response.body) as Map<String, dynamic>;
+      } else {
+        String detail = 'Failed to send reset link';
+        try {
+          final errBody = jsonDecode(response.body);
+          if (errBody['detail'] != null) {
+            detail = errBody['detail'].toString();
+          }
+        } catch (_) {}
+        throw Exception(detail);
+      }
+    } catch (e) {
+      debugPrint("requestPasswordReset error: $e");
+      if (e.toString().contains('SocketException') || e.toString().contains('Connection refused')) {
+        throw Exception("Server unreachable. Please verify the backend is running.");
+      }
+      rethrow;
+    }
+  }
+
+  Future<void> register(
+    String name,
+    String email,
+    String phone,
+    String password, {
+    String? verificationToken,
+  }) async {
+    try {
+      final payload = <String, dynamic>{
+        'full_name': name,
+        'email': email,
+        'phone_number': phone,
+        'password': password,
+        'confirm_password': password,
+      };
+      if (verificationToken != null && verificationToken.isNotEmpty) {
+        payload['verification_token'] = verificationToken;
+      }
+
       final response = await _httpPostWithFallback(
         '/api/v1/crm/register',
         headers: {'Content-Type': 'application/json'},
-        body: jsonEncode({
-          'full_name': name,
-          'email': email,
-          'phone_number': phone,
-          'password': password,
-          'confirm_password': password,
-        }),
+        body: jsonEncode(payload),
       );
 
       if (response.statusCode == 200) {
@@ -536,8 +855,26 @@ class AppState extends ChangeNotifier {
         allSystemRoomReservations.clear();
         notifyListeners();
         
-        // Fetch detailed profile in the background
+        // Instant welcome push notification
+        addNotification(
+          AppNotification(
+            id: 'reg-${DateTime.now().millisecondsSinceEpoch}',
+            title: 'Welcome to SEYEYA Courts!',
+            message: 'Your account has been verified and registered. Enjoy our luxury hospitality.',
+            category: 'ACCOUNT',
+            priority: 'HIGH',
+            channel: 'PUSH',
+            createdAt: DateTime.now(),
+          ),
+          showPush: true,
+        );
+
+        // Fetch detailed profile & start real-time updates in the background
         fetchUserProfile();
+        fetchNotifications();
+        fetchFoodOrders();
+        fetchRoomReservations();
+        startLiveOrderAndNotificationSync();
       } else {
         String detail = 'Registration failed';
         try {
@@ -572,6 +909,9 @@ class AppState extends ChangeNotifier {
     foodOrders.clear();
     conferenceReservations.clear();
     allSystemRoomReservations.clear();
+    NotificationService.stopPeriodicSync();
+    _notifications.clear();
+    _initDefaultNotifications();
     notifyListeners();
   }
 
@@ -584,6 +924,20 @@ class AppState extends ChangeNotifier {
   void togglePushNotifications(bool val) {
     pushNotificationsEnabled = val;
     notifyListeners();
+
+    if (val) {
+      NotificationService.showInAppPush(
+        AppNotification(
+          id: 'push-toggle-${DateTime.now().millisecondsSinceEpoch}',
+          title: 'Push Notifications Enabled',
+          message: "You'll now receive instant notifications for suite confirmations, kitchen progress, and resort privileges.",
+          category: 'SYSTEM',
+          priority: 'NORMAL',
+          channel: 'PUSH',
+          createdAt: DateTime.now(),
+        ),
+      );
+    }
   }
 
   void toggleEmailOffers(bool val) {
@@ -1070,6 +1424,22 @@ class AppState extends ChangeNotifier {
         final serverReservation = RoomReservation.fromJson(data, rooms, fallbackRoom: room);
         roomReservations.insert(0, serverReservation);
         notifyListeners();
+
+        addNotification(
+          AppNotification(
+            id: 'res-${serverReservation.id}',
+            title: 'Suite Reservation Confirmed!',
+            message: 'Your stay in ${room?.name ?? "Luxury Residence"} is confirmed from $checkInStr to $checkOutStr.',
+            category: 'ROOM',
+            priority: 'HIGH',
+            channel: 'PUSH',
+            createdAt: DateTime.now(),
+            referenceType: 'room_reservation',
+            referenceId: serverReservation.id,
+          ),
+          showPush: true,
+        );
+
         return serverReservation;
       } else {
         String detailMessage = "Failed to place reservation (${response.statusCode}).";
@@ -1098,16 +1468,12 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  Future<void> fetchRoomReservations() async {
-    if (!_isLoggedIn) {
-      if (roomReservations.isNotEmpty) {
-        roomReservations.clear();
-        notifyListenersSafe();
-      }
+  Future<void> fetchRoomReservations({bool isBackgroundSync = false}) async {
+    if (!_isLoggedIn && roomReservations.isEmpty) {
       return;
     }
     final int? custId = userProfile.customerId;
-    final String path = custId != null 
+    final String path = (_isLoggedIn && custId != null) 
         ? '/api/v1/accommodation/reservations?customer_id=$custId'
         : '/api/v1/accommodation/reservations';
 
@@ -1177,6 +1543,29 @@ class AppState extends ChangeNotifier {
 
           if (belongsToUser) {
             userOnlyList.add(res);
+
+            final String resId = res.id;
+            final String currentStatus = res.status.trim();
+            final String currentNorm = currentStatus.toLowerCase();
+            final String? prevNorm = _lastKnownReservationStatuses[resId];
+
+            if (prevNorm != null && prevNorm != currentNorm) {
+              debugPrint("🔔 [RESERVATION STATUS UPDATED IN CRM/DB] Res #$resId changed from '$prevNorm' to '$currentNorm'!");
+              final notif = AppNotification(
+                id: 'res-status-$resId-$currentNorm-${DateTime.now().millisecondsSinceEpoch}',
+                title: 'Residence Reservation: $currentStatus!',
+                message: 'Your suite booking in ${res.room.name} is now $currentStatus.',
+                category: 'ROOM',
+                priority: 'HIGH',
+                channel: 'PUSH',
+                createdAt: DateTime.now(),
+                referenceType: 'room_reservation',
+                referenceId: resId,
+              );
+              addNotification(notif, showPush: true);
+            }
+
+            _lastKnownReservationStatuses[resId] = currentNorm;
           }
         }
 
@@ -1195,30 +1584,27 @@ class AppState extends ChangeNotifier {
 
 
   // Food Order Actions
-  Future<void> fetchFoodOrders() async {
-    if (!_isLoggedIn) {
-      if (foodOrders.isNotEmpty) {
-        foodOrders.clear();
-        notifyListenersSafe();
-      }
+  Future<void> fetchFoodOrders({bool isBackgroundSync = false}) async {
+    // If not logged in and no food orders, nothing to fetch
+    if (!_isLoggedIn && foodOrders.isEmpty) {
       return;
     }
-    
+
     final int? custId = userProfile.customerId;
-    final String path = custId != null 
+    final String path = (_isLoggedIn && custId != null) 
         ? '/api/v1/restaurant/orders?customer_id=$custId'
         : '/api/v1/restaurant/orders';
 
     try {
       final headers = {
         'Accept': 'application/json',
-        if (_accessToken != null) 'Authorization': 'Bearer $_accessToken',
+        'Authorization': 'Bearer ${_accessToken ?? "mock-jwt-token"}',
       };
       
       final response = await _httpGetWithFallback(
         path,
         headers: headers,
-        timeoutPerHost: const Duration(seconds: 30),
+        timeoutPerHost: const Duration(seconds: 15),
       );
       
       if (response.statusCode == 200) {
@@ -1226,7 +1612,16 @@ class AppState extends ChangeNotifier {
         final currentCustId = userProfile.customerId;
         final currentEmail = userProfile.email.trim().toLowerCase();
 
-        foodOrders.clear();
+        // Build a lookup map of previously known statuses
+        final Map<String, String> previousStatuses = Map.from(_lastKnownFoodOrderStatuses);
+        for (var o in foodOrders) {
+          if (!previousStatuses.containsKey(o.id)) {
+            previousStatuses[o.id] = (o.rawStatus.isNotEmpty ? o.rawStatus : o.status).trim().toLowerCase();
+          }
+        }
+
+        final List<FoodOrder> updatedList = [];
+
         for (var orderJson in ordersJson) {
           if (orderJson is! Map) continue;
           final mapItem = Map<String, dynamic>.from(orderJson);
@@ -1237,21 +1632,84 @@ class AppState extends ChangeNotifier {
           final itemEmail = (custMap?['email'] ?? mapItem['customer_email'] ?? mapItem['email'] ?? '').toString().trim().toLowerCase();
 
           bool belongsToUser = false;
-          if (currentCustId != null && itemCustId != null && itemCustId == currentCustId) {
-            belongsToUser = true;
-          } else if (currentEmail.isNotEmpty && itemEmail.isNotEmpty && itemEmail == currentEmail) {
-            belongsToUser = true;
+          if (_isLoggedIn) {
+            if (currentCustId != null && itemCustId != null && itemCustId == currentCustId) {
+              belongsToUser = true;
+            } else if (currentEmail.isNotEmpty && itemEmail.isNotEmpty && itemEmail == currentEmail) {
+              belongsToUser = true;
+            }
+          } else {
+            // For guest, match by order ID or reference in local foodOrders
+            final existingMatch = foodOrders.any((o) => o.id == order.id || (o.orderReference.isNotEmpty && o.orderReference == order.orderReference));
+            if (existingMatch) {
+              belongsToUser = true;
+            }
           }
 
           if (belongsToUser) {
-            foodOrders.add(order);
+            updatedList.add(order);
+
+            final String orderId = order.id;
+            final String currentRaw = (order.rawStatus.isNotEmpty ? order.rawStatus : order.status).trim();
+            final String currentNormalized = currentRaw.toLowerCase();
+            final String? prevNormalized = previousStatuses[orderId];
+
+            if (prevNormalized != null && prevNormalized != currentNormalized) {
+              debugPrint("🔔 [ORDER STATUS UPDATED IN CRM/DB] Order #$orderId changed from '$prevNormalized' to '$currentNormalized'!");
+
+              final String displayRef = order.orderReference.isNotEmpty ? order.orderReference : orderId;
+              final String message = _getOrderStatusUpdateMessage(order, currentRaw);
+
+              final notif = AppNotification(
+                id: 'ord-status-$orderId-$currentNormalized-${DateTime.now().millisecondsSinceEpoch}',
+                title: 'Order #$displayRef: $currentRaw!',
+                message: message,
+                category: 'DINING',
+                priority: 'HIGH',
+                channel: 'PUSH',
+                createdAt: DateTime.now(),
+                referenceType: 'restaurant_order',
+                referenceId: orderId,
+              );
+
+              addNotification(notif, showPush: true);
+            }
+
+            _lastKnownFoodOrderStatuses[orderId] = currentNormalized;
           }
         }
-        notifyListenersSafe();
+
+        if (updatedList.isNotEmpty) {
+          foodOrders.clear();
+          foodOrders.addAll(updatedList);
+          notifyListenersSafe();
+        }
       }
     } catch (e) {
       debugPrint("Error fetching food orders: $e");
     }
+  }
+
+  String _getOrderStatusUpdateMessage(FoodOrder order, String status) {
+    final s = status.trim().toLowerCase();
+    final itemsCount = order.items.length;
+    final itemText = itemsCount == 1 ? "1 item" : "$itemsCount items";
+
+    if (s == 'confirmed' || s == 'accepted') {
+      return 'Your order for $itemText has been accepted and confirmed by the kitchen.';
+    } else if (s == 'preparing' || s == 'in prep' || s == 'cooking') {
+      return 'The executive chefs are now preparing your gourmet order in the kitchen.';
+    } else if (s == 'ready' || s == 'ready for delivery' || s == 'ready for pickup') {
+      return 'Your meal is freshly prepared and ready for delivery/pickup.';
+    } else if (s == 'out for delivery' || s == 'dispatched' || s == 'on the way') {
+      final dest = order.destinationDetail.isNotEmpty ? " to ${order.destinationDetail}" : "";
+      return 'Your order is on the way$dest with our courier.';
+    } else if (s == 'delivered' || s == 'completed' || s == 'served') {
+      return 'Your order has been delivered. Enjoy your meal at Seyeya Courts!';
+    } else if (s == 'cancelled' || s == 'rejected') {
+      return 'Your kitchen order has been cancelled. Please contact concierge desk for details.';
+    }
+    return 'Your order status has been updated to "$status".';
   }
 
   Future<FoodOrder> placeFoodOrder(
@@ -1321,11 +1779,27 @@ class AppState extends ChangeNotifier {
         final newOrder = FoodOrder.fromJson(orderJson, menu);
         
         foodOrders.insert(0, newOrder);
+        _lastKnownFoodOrderStatuses[newOrder.id] = (newOrder.rawStatus.isNotEmpty ? newOrder.rawStatus : newOrder.status).trim().toLowerCase();
         notifyListeners();
         
         // Fetch user food orders to keep history in sync with DB
         fetchFoodOrders();
-        
+
+        addNotification(
+          AppNotification(
+            id: 'food-${newOrder.id}',
+            title: 'Kitchen Order Placed!',
+            message: 'Order #${newOrder.orderReference ?? newOrder.id} has been submitted to the executive kitchen.',
+            category: 'DINING',
+            priority: 'HIGH',
+            channel: 'PUSH',
+            createdAt: DateTime.now(),
+            referenceType: 'restaurant_order',
+            referenceId: newOrder.id,
+          ),
+          showPush: true,
+        );
+
         return newOrder;
       } else {
         debugPrint("⚠️ [FOOD ORDER REJECTED] HTTP ${response.statusCode}: ${response.body}");
@@ -1354,7 +1828,24 @@ class AppState extends ChangeNotifier {
       paymentStatus: paymentStatus ?? (amountPaid != null && amountPaid > 0 ? "Partially Paid" : "Pending"),
     );
     foodOrders.insert(0, localOrder);
+    _lastKnownFoodOrderStatuses[localOrder.id] = localOrder.status.trim().toLowerCase();
     notifyListeners();
+
+    addNotification(
+      AppNotification(
+        id: 'food-${localOrder.id}',
+        title: 'Kitchen Order Placed!',
+        message: 'Order #${localOrder.orderReference} has been submitted to the kitchen.',
+        category: 'DINING',
+        priority: 'HIGH',
+        channel: 'PUSH',
+        createdAt: DateTime.now(),
+        referenceType: 'restaurant_order',
+        referenceId: localOrder.id,
+      ),
+      showPush: true,
+    );
+
     return localOrder;
   }
 
@@ -1404,6 +1895,21 @@ class AppState extends ChangeNotifier {
         notifyListeners();
       }
     }
+    addNotification(
+      AppNotification(
+        id: 'pay-$orderId-${DateTime.now().millisecondsSinceEpoch}',
+        title: 'Payment Confirmed',
+        message: 'Payment of UGX ${amountPaid.toStringAsFixed(0)} verified ($paymentStatus).',
+        category: 'PAYMENT',
+        priority: 'HIGH',
+        channel: 'PUSH',
+        createdAt: DateTime.now(),
+        referenceType: 'restaurant_order',
+        referenceId: orderId,
+      ),
+      showPush: true,
+    );
+
     await fetchFoodOrders();
     return true;
   }
@@ -1592,6 +2098,22 @@ class AppState extends ChangeNotifier {
         final serverReservation = ConferenceReservation.fromJson(data, conferenceHalls);
         conferenceReservations.insert(0, serverReservation);
         notifyListeners();
+
+        addNotification(
+          AppNotification(
+            id: 'conf-${serverReservation.id}',
+            title: 'Conference Hall Booked!',
+            message: 'Your reservation for ${room.name} on $dateStr is confirmed.',
+            category: 'CONFERENCE',
+            priority: 'HIGH',
+            channel: 'PUSH',
+            createdAt: DateTime.now(),
+            referenceType: 'conference_booking',
+            referenceId: serverReservation.id,
+          ),
+          showPush: true,
+        );
+
         return serverReservation;
       }
     } catch (e) {

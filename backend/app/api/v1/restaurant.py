@@ -1,14 +1,7 @@
 """
 Restaurant module routes
 """
-<<<<<<< HEAD
-from app.services.notifications import logger
-import logging
-import sys
-from fastapi import APIRouter, Depends, HTTPException, status
-=======
 from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File
->>>>>>> main
 from sqlalchemy.ext.asyncio import AsyncSession
 from typing import List, Optional
 from app.db.database import get_db

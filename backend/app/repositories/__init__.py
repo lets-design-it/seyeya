@@ -31,7 +31,10 @@ class UserRepository:
         result = await self.db.execute(
             select(User)
             .where(User.email == email)
-            .options(selectinload(User.roles).selectinload(UserRole.role))
+            .options(
+                selectinload(User.customer),
+                selectinload(User.roles).selectinload(UserRole.role)
+            )
         )
         return result.scalar_one_or_none()
     

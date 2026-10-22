@@ -15,6 +15,7 @@ import '../../widgets/error_dialog.dart';
 import '../main_navigation.dart';
 import '../profile/profile_screen.dart';
 import '../bookings/bookings_history_screen.dart';
+import '../../widgets/luxury_notification_button.dart';
 
 // ============================================================================
 // LUXURY DINING DESIGN SYSTEM TOKENS
@@ -1492,44 +1493,13 @@ class _RestaurantMenuScreenState extends State<RestaurantMenuScreen>
             child: const Icon(Icons.person_outline_rounded, color: Colors.white, size: 20),
           ),
         ),
-        GestureDetector(
-          onTap: () {
-            HapticFeedback.lightImpact();
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text('No new dining notifications'),
-                duration: Duration(seconds: 2),
-                backgroundColor: DiningTheme.surface,
-              ),
-            );
-          },
-          child: Container(
-            margin: const EdgeInsets.only(right: 8),
-            width: 42,
-            height: 42,
-            decoration: BoxDecoration(
-              color: DiningTheme.surface,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: DiningTheme.borderLight),
-            ),
-            child: Stack(
-              alignment: Alignment.center,
-              children: [
-                const Icon(Icons.notifications_none_rounded, color: Colors.white, size: 20),
-                Positioned(
-                  top: 8,
-                  right: 8,
-                  child: Container(
-                    width: 8,
-                    height: 8,
-                    decoration: const BoxDecoration(
-                      color: DiningTheme.primaryGold,
-                      shape: BoxShape.circle,
-                    ),
-                  ),
-                ),
-              ],
-            ),
+        Padding(
+          padding: const EdgeInsets.only(right: 8.0),
+          child: LuxuryNotificationButton(
+            size: 42,
+            iconSize: 20,
+            backgroundColor: DiningTheme.surface,
+            border: Border.all(color: DiningTheme.borderLight),
           ),
         ),
         GestureDetector(

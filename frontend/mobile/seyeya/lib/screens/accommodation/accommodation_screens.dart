@@ -10,6 +10,7 @@ import '../../models/room.dart';
 import '../main_navigation.dart';
 import '../profile/profile_screen.dart';
 import '../bookings/bookings_history_screen.dart';
+import '../../widgets/luxury_notification_button.dart';
 
 
 
@@ -227,12 +228,9 @@ class _RoomsListScreenState extends State<RoomsListScreen> with SingleTickerProv
         ),
         Padding(
           padding: const EdgeInsets.only(right: 12),
-          child: CircleAvatar(
-            backgroundColor: Colors.black.withOpacity(0.4),
-            child: IconButton(
-              icon: const Icon(Icons.notifications_none_rounded, color: Colors.white, size: 20),
-              onPressed: () {},
-            ),
+          child: LuxuryNotificationButton(
+            size: 40,
+            iconSize: 20,
           ),
         ),
       ],

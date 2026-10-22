@@ -3,6 +3,8 @@ import 'theme/hotel_theme.dart';
 import 'state/app_state.dart';
 import 'screens/splash_screen.dart';
 
+import 'services/notification_service.dart';
+
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   runApp(
@@ -22,6 +24,7 @@ class MyApp extends StatelessWidget {
     HotelTheme.isDarkMode = state.isDarkMode;
     
     return MaterialApp(
+      navigatorKey: NotificationService.navigatorKey,
       title: 'Seyeya Courts',
       debugShowCheckedModeBanner: false,
       theme: HotelTheme.themeData,

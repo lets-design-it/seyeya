@@ -47,17 +47,23 @@ async def get_user_permissions(user: User, db: AsyncSession, roles: List[str]) -
 
 async def build_token_response(user: User, access_token: str, refresh_token: str, db: AsyncSession) -> TokenResponse:
     """Helper to populate TokenResponse with metadata"""
-    # Fetch relations (roles and customer profile)
-    result = await db.execute(
-        select(User)
-        .where(User.user_id == user.user_id)
-        .options(
-            selectinload(User.customer),
-            selectinload(User.roles).selectinload(UserRole.role)
+    # Use existing relations if already loaded, otherwise fetch
+    user_with_relations = user
+    try:
+        # Check if relations are already accessible
+        _ = user.customer
+        _ = user.roles
+    except Exception:
+        result = await db.execute(
+            select(User)
+            .where(User.user_id == user.user_id)
+            .options(
+                selectinload(User.customer),
+                selectinload(User.roles).selectinload(UserRole.role)
+            )
+            .execution_options(populate_existing=True)
         )
-        .execution_options(populate_existing=True)
-    )
-    user_with_relations = result.scalar_one()
+        user_with_relations = result.scalar_one()
     
     customer_id = user_with_relations.customer.customer_id if user_with_relations.customer else None
     roles = [ur.role.role_name for ur in user_with_relations.roles if ur.role]

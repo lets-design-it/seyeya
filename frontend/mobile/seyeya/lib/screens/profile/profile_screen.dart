@@ -10,6 +10,7 @@ import 'payment_methods_screen.dart';
 import 'terms_conditions_screen.dart';
 import '../auth/login_screen.dart';
 import '../main_navigation.dart';
+import '../../widgets/notification_center_sheet.dart';
 
 
 
@@ -536,6 +537,27 @@ class ProfileScreen extends StatelessWidget {
             child: Column(
               children: [
                 _buildActionTile(
+                  icon: Icons.notifications_active_outlined,
+                  title: "Resort Notification Center",
+                  subtitle: "Suite alerts, kitchen progress & privileges",
+                  trailing: state.unreadNotificationsCount > 0
+                      ? Container(
+                          margin: const EdgeInsets.only(right: 8),
+                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFEF4444),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            "${state.unreadNotificationsCount} NEW",
+                            style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold),
+                          ),
+                        )
+                      : null,
+                  onTap: () => NotificationCenterSheet.show(context),
+                ),
+                const Divider(color: Colors.white10, height: 1),
+                _buildActionTile(
                   icon: Icons.tune_rounded,
                   title: "App Settings & Notifications",
                   subtitle: "Language, currency, and push alerts",
@@ -596,6 +618,7 @@ class ProfileScreen extends StatelessWidget {
     required String subtitle,
     required VoidCallback onTap,
     bool isDestructive = false,
+    Widget? trailing,
   }) {
     return InkWell(
       onTap: () {
@@ -639,6 +662,7 @@ class ProfileScreen extends StatelessWidget {
                 ],
               ),
             ),
+            if (trailing != null) trailing,
             const Icon(Icons.arrow_forward_ios_rounded, color: Colors.white24, size: 14),
           ],
         ),

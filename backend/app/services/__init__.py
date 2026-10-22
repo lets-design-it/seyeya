@@ -216,22 +216,27 @@ class AuthService:
         if user and user.password_hash:
             is_valid_pwd = await asyncio.to_thread(verify_password, password, user.password_hash)
             
-        login_log = LoginLog(
-            email=email,
-            user_id=user.user_id if user else None,
-            ip_address=ip_address,
-            user_agent=user_agent,
-            login_status="Success" if (user and is_valid_pwd) else "Failed"
-        )
-        self.db.add(login_log)
-        await self.db.commit()
-        
         if not user or not is_valid_pwd:
+            login_log = LoginLog(
+                email=email,
+                user_id=user.user_id if user else None,
+                ip_address=ip_address,
+                user_agent=user_agent,
+                login_status="Failed"
+            )
+            self.db.add(login_log)
+            await self.db.commit()
             raise ValueError("Invalid email or password")
         
-        # Update login log
-        login_log.user_id = user.user_id
-        login_log.login_status = "Success"
+        # Success path - record login log and session in a single commit
+        login_log = LoginLog(
+            email=email,
+            user_id=user.user_id,
+            ip_address=ip_address,
+            user_agent=user_agent,
+            login_status="Success"
+        )
+        self.db.add(login_log)
         
         # Update last login
         user.last_login_at = datetime.utcnow()
@@ -257,8 +262,6 @@ class AuthService:
             ip_address=ip_address,
             user_agent=user_agent
         )
-        
-        self.db.add(login_log)
         self.db.add(session)
         await self.db.commit()
         

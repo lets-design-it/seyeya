@@ -7,12 +7,15 @@ from app.core.config import settings
 from app.models import Base
 
 # Prepare engine configuration parameters
+engine_connect_args = {
+    "timeout": settings.DB_CONNECT_TIMEOUT,
+    "command_timeout": settings.DB_COMMAND_TIMEOUT,
+    "statement_cache_size": 0,
+}
+
 engine_kwargs = {
     "echo": settings.DEBUG,
-    "connect_args": {
-        "timeout": settings.DB_CONNECT_TIMEOUT,
-        "command_timeout": settings.DB_COMMAND_TIMEOUT,
-    },
+    "connect_args": engine_connect_args,
 }
 
 if settings.DB_USE_NULL_POOL:
@@ -27,9 +30,7 @@ else:
 # Create async engine for database operations
 engine = create_async_engine(
     settings.DATABASE_URL,
-    echo=settings.DEBUG,
-    poolclass=NullPool,
-    connect_args={"statement_cache_size": 0},
+    **engine_kwargs,
 )
 
 # Create async session factory

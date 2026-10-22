@@ -11,6 +11,7 @@ import '../restaurant/restaurant_screens.dart';
 import '../conference/conference_screens.dart';
 import '../bookings/bookings_history_screen.dart';
 import '../profile/profile_screen.dart';
+import '../../widgets/luxury_notification_button.dart';
 
 
 
@@ -597,38 +598,11 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                     ),
                     const SizedBox(width: 8),
                     // Notification Button
-                    GestureDetector(
-                      onTap: () {
-                        HapticFeedback.lightImpact();
-                        if (widget.onNotificationsTap != null) widget.onNotificationsTap!();
-                      },
-                      child: Container(
-                        width: 34,
-                        height: 34,
-                        decoration: BoxDecoration(
-                          color: Colors.black.withOpacity(0.4),
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: LuxuryTheme.borderLight),
-                        ),
-                        child: Stack(
-                          alignment: Alignment.center,
-                          children: [
-                            const Icon(Icons.notifications_none_rounded, color: Colors.white, size: 18),
-                            Positioned(
-                              top: 6,
-                              right: 6,
-                              child: Container(
-                                width: 6,
-                                height: 6,
-                                decoration: const BoxDecoration(
-                                  color: Color(0xFFEF4444), 
-                                  shape: BoxShape.circle
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
+                    LuxuryNotificationButton(
+                      size: 34,
+                      iconSize: 18,
+                      onTap: widget.onNotificationsTap,
+                      onNavigateToTab: widget.onNavigateToTab,
                     ),
                   ],
                 ),
