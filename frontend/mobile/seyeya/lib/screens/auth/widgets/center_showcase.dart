@@ -7,7 +7,7 @@ class CenterShowcase extends StatelessWidget {
   const CenterShowcase({
     super.key,
     this.tagline =
-        'ALPINE SUITES  •  RWENZORI VISTAS  •  RESTAURANT',
+        'A PLACE TO CALL HOME.',
   });
 
   @override

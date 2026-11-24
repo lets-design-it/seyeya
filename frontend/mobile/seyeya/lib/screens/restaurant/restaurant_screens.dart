@@ -8,6 +8,7 @@ import '../../theme/hotel_theme.dart';
 import '../../widgets/glass_widgets.dart';
 import '../../widgets/booking_success_dialog.dart';
 import '../../widgets/checkout_payment_sheet.dart';
+import '../../widgets/guest_auth_sheet.dart';
 import '../../widgets/location_picker_sheet.dart';
 import '../../state/app_state.dart';
 import '../../models/food_item.dart';
@@ -3608,7 +3609,17 @@ class _FoodCartScreenState extends State<FoodCartScreen> {
                         child: ElevatedButton(
                           onPressed: (_deliveryMethod == "For Delivery" && !isDeliverable)
                               ? null
-                              : () {
+                              : () async {
+                                  final state = AppStateProvider.of(context);
+                                  if (!state.isLoggedIn) {
+                                    final authed = await GuestAuthSheet.show(
+                                      context,
+                                      title: "Sign In to Place Order",
+                                      message: "Please log in or create an account to place your dining order and track kitchen preparation.",
+                                    );
+                                    if (!authed && !state.isLoggedIn) return;
+                                  }
+                                  if (!mounted) return;
                                   final dest = _destinationController.text.trim();
                                   final finalDest = dest.isEmpty ? "402" : dest;
 

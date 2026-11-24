@@ -18,42 +18,116 @@ class HeaderCapsule extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
-    const capsuleRadius = BorderRadius.all(Radius.circular(36));
+  // Widget build(BuildContext context) {
+  //   const capsuleRadius = BorderRadius.all(Radius.circular(36));
 
-    // Outer container provides the drop shadow so ClipRRect doesn't clip it
-    return Container(
-      decoration: BoxDecoration(
-        borderRadius: capsuleRadius,
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.25),
-            blurRadius: 18,
-            offset: const Offset(0, 4),
+  //   // Outer container provides the drop shadow so ClipRRect doesn't clip it
+  //   return Container(
+  //     decoration: BoxDecoration(
+  //       borderRadius: capsuleRadius,
+  //       boxShadow: [
+  //         BoxShadow(
+  //           color: Colors.black.withValues(alpha: 0.25),
+  //           blurRadius: 18,
+  //           offset: const Offset(0, 4),
+  //         ),
+  //       ],
+  //     ),
+  //     child: ClipRRect(
+  //       borderRadius: capsuleRadius,
+  //       child: BackdropFilter(
+  //         filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+  //         child: Container(
+  //           padding: const EdgeInsets.only(
+  //             left: 6,
+  //             right: 12,
+  //             top: 6,
+  //             bottom: 6,
+  //           ),
+  //           decoration: BoxDecoration(
+  //             color: Colors.black.withValues(alpha: 0.28),
+  //             borderRadius: capsuleRadius,
+  //             border: Border.all(
+  //               color: Colors.white.withValues(alpha: 0.22),
+  //               width: 1,
+  //             ),
+  //           ),
+  //           child: Row(
+  //             children: [
+  //               _buildLogo(),
+  //               const Spacer(),
+  //               _buildWeatherChip(),
+  //               const SizedBox(width: 8),
+  //               _buildConciergeButton(),
+  //             ],
+  //           ),
+  //         ),
+  //       ),
+  //     ),
+  //   );
+  // }
+  Widget build(BuildContext context) {
+  const capsuleRadius = BorderRadius.all(Radius.circular(36));
+
+  return ClipRRect(
+      borderRadius: capsuleRadius,
+      child: Row(
+            children: [
+              _buildLogo(),
+              const Spacer(),
+              _buildWeatherChip(),
+              const SizedBox(width: 8),
+              _buildConciergeButton(),
+            ],
           ),
-        ],
-      ),
-      child: ClipRRect(
-        borderRadius: capsuleRadius,
-        child: BackdropFilter(
-          filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-            decoration: BoxDecoration(
-              color: Colors.black.withValues(alpha: 0.28),
-              borderRadius: capsuleRadius,
-              border: Border.all(
-                color: Colors.white.withValues(alpha: 0.22),
-                width: 1,
-              ),
-            ),
-            child: Row(
+    );
+  }
+
+  Widget _buildLogo() {
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      // decoration: BoxDecoration(
+      //   borderRadius: BorderRadius.circular(16),
+      //   gradient: RadialGradient(
+      //     center: Alignment.centerLeft,
+      //     radius: 1.2,
+      //     colors: [
+      //       Colors.white.withValues(alpha: 0.18),
+      //       Colors.transparent,
+      //     ],
+      //   ),
+      // ),
+      child: SizedBox(
+        height: 65,
+        child: Image.asset(
+          logoAsset,
+          fit: BoxFit.contain,
+          alignment: Alignment.centerLeft,
+          filterQuality: FilterQuality.high,
+          semanticLabel: 'Seyeya Courts Logo',
+          errorBuilder: (context, error, stackTrace) => Image.network(
+            logoUrl,
+            fit: BoxFit.contain,
+            alignment: Alignment.centerLeft,
+            filterQuality: FilterQuality.high,
+            semanticLabel: 'Seyeya Courts Logo',
+            errorBuilder: (context, error, stackTrace) => Row(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                _buildLogo(),
-                const Spacer(),
-                _buildWeatherChip(),
-                const SizedBox(width: 8),
-                _buildConciergeButton(),
+                const Icon(
+                  Icons.hotel_rounded,
+                  size: 18,
+                  color: AuthPalette.gold,
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  'SEYEYA COURTS',
+                  style: AuthType.capsuleTagline.copyWith(
+                    fontSize: 12,
+                    letterSpacing: 1.2,
+                    color: AuthPalette.ivory,
+                  ),
+                ),
               ],
             ),
           ),
@@ -61,59 +135,26 @@ class HeaderCapsule extends StatelessWidget {
       ),
     );
   }
-
-  Widget _buildLogo() {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(20),
-        gradient: RadialGradient(
-          center: Alignment.center,
-          radius: 1.1,
-          colors: [
-            Colors.white.withValues(alpha: 0.22),
-            Colors.transparent,
-          ],
-        ),
-      ),
-      child: SizedBox(
-        width: 135,
-        height: 40,
-        child: FittedBox(
-          fit: BoxFit.contain,
-          child: Image.asset(
-            logoAsset,
-            filterQuality: FilterQuality.high,
-            semanticLabel: 'Seyeya Courts Logo',
-            errorBuilder: (context, error, stackTrace) => Image.network(
-              logoUrl,
-              filterQuality: FilterQuality.high,
-              semanticLabel: 'Seyeya Courts Logo',
-              errorBuilder: (context, error, stackTrace) => Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(
-                    Icons.hotel_rounded,
-                    size: 18,
-                    color: AuthPalette.gold,
-                  ),
-                  const SizedBox(width: 6),
-                  Text(
-                    'SEYEYA COURTS',
-                    style: AuthType.capsuleTagline.copyWith(
-                      fontSize: 12,
-                      letterSpacing: 1.2,
-                      color: AuthPalette.ivory,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
+//   Widget _buildLogo() {
+//   return Container(
+//     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+//     decoration: BoxDecoration(
+//       color: Colors.white.withValues(alpha: 0.88),
+//       borderRadius: BorderRadius.circular(14),
+//     ),
+//     child: SizedBox(
+//       height: 54,
+//       child: Image.network( // or Image.asset
+//         logoUrl,
+//         fit: BoxFit.contain,
+//         filterQuality: FilterQuality.high,
+//         errorBuilder: (c, e, s) => const Icon(
+//           Icons.hotel_rounded, color: AuthPalette.gold, size: 22,
+//         ),
+//       ),
+//     ),
+//   );
+// }
 
   Widget _buildWeatherChip() {
     return Semantics(

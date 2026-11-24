@@ -115,21 +115,27 @@ class _ServerSettingsDialogState extends State<ServerSettingsDialog> {
                 runSpacing: 8,
                 children: [
                   ActionChip(
+                    label: const Text("DigitalOcean Live (139.59.134.181)"),
+                    onPressed: () => _applyUrl("http://139.59.134.181"),
+                    backgroundColor: const Color(0xFFC8A95B).withValues(alpha: 0.25),
+                    labelStyle: const TextStyle(color: Color(0xFFC8A95B), fontSize: 11, fontWeight: FontWeight.bold),
+                  ),
+                  ActionChip(
                     label: const Text("ADB Reverse (127.0.0.1:8000)"),
                     onPressed: () => _applyUrl("http://127.0.0.1:8000"),
-                    backgroundColor: Colors.white.withOpacity(0.1),
+                    backgroundColor: Colors.white.withValues(alpha: 0.1),
                     labelStyle: const TextStyle(color: Colors.white, fontSize: 11),
                   ),
                   ActionChip(
                     label: const Text("Emulator (10.0.2.2:8000)"),
                     onPressed: () => _applyUrl("http://10.0.2.2:8000"),
-                    backgroundColor: Colors.white.withOpacity(0.1),
+                    backgroundColor: Colors.white.withValues(alpha: 0.1),
                     labelStyle: const TextStyle(color: Colors.white, fontSize: 11),
                   ),
                   ActionChip(
                     label: const Text("Wi-Fi IP (10.0.100.10:8000)"),
                     onPressed: () => _applyUrl("http://10.0.100.10:8000"),
-                    backgroundColor: Colors.white.withOpacity(0.1),
+                    backgroundColor: Colors.white.withValues(alpha: 0.1),
                     labelStyle: const TextStyle(color: Colors.white, fontSize: 11),
                   ),
                 ],

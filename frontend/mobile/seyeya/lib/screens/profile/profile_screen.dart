@@ -9,6 +9,8 @@ import 'settings_screen.dart';
 import 'payment_methods_screen.dart';
 import 'terms_conditions_screen.dart';
 import '../auth/login_screen.dart';
+import '../auth/widgets/sign_in_sheet.dart';
+import '../../widgets/guest_auth_sheet.dart';
 import '../main_navigation.dart';
 import '../../widgets/notification_center_sheet.dart';
 
@@ -388,86 +390,11 @@ class ProfileScreen extends StatelessWidget {
         physics: const BouncingScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(20, 8, 20, 110),
         children: [
-          // 1. VIP MEMBERSHIP CARD
-          Container(
-            padding: const EdgeInsets.all(20),
-            decoration: BoxDecoration(
-              color: LuxuryTheme.surface,
-              borderRadius: BorderRadius.circular(24),
-              border: Border.all(color: LuxuryTheme.primaryGold.withOpacity(0.35)),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withOpacity(0.3),
-                  blurRadius: 15,
-                  offset: const Offset(0, 6),
-                ),
-              ],
-            ),
-            child: Column(
-              children: [
-                Row(
-                  children: [
-                    // Avatar with gold border
-                    Container(
-                      width: 68,
-                      height: 68,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        border: Border.all(color: LuxuryTheme.primaryGold, width: 2),
-                      ),
-                      child: ClipOval(
-                        child: (user.profilePicUrl.isNotEmpty && user.profilePicUrl.startsWith('http'))
-                            ? Image.network(
-                                user.profilePicUrl,
-                                fit: BoxFit.cover,
-                                errorBuilder: (_, __, ___) => _buildAvatarFallback(user.name),
-                              )
-                            : _buildAvatarFallback(user.name),
-                      ),
-                    ),
-                    const SizedBox(width: 16),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            user.name.isNotEmpty ? user.name : "Valued Guest",
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 18,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                          const SizedBox(height: 3),
-                          Text(
-                            user.email.isNotEmpty ? user.email : (state.isLoggedIn ? "No email linked" : "Sign in to view account"),
-                            style: LuxuryTheme.bodySmall,
-                          ),
-                          if (user.phone.isNotEmpty)
-                            Text(user.phone, style: LuxuryTheme.bodySmall),
-                        ],
-                      ),
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.edit_note_rounded, color: LuxuryTheme.primaryGold, size: 26),
-                      onPressed: () => _showUpdateProfileBottomSheet(context, state),
-                    ),
-                  ],
-                ),
-                const Divider(color: Colors.white10, height: 28),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceAround,
-                  children: [
-                    _buildStatusMetric("MEMBERSHIP", membershipTier),
-                    Container(width: 1, height: 24, color: Colors.white10),
-                    _buildStatusMetric("REWARD POINTS", "$loyaltyPoints pts"),
-                    Container(width: 1, height: 24, color: Colors.white10),
-                    _buildStatusMetric("STAYS COMPLETED", "$staysCount ${staysCount == 1 ? 'Stay' : 'Stays'}"),
-                  ],
-                ),
-              ],
-            ),
-          ),
+          // 1. VIP MEMBERSHIP OR GUEST AUTH CARD
+          if (!state.isLoggedIn)
+            _buildGuestProfileCard(context)
+          else
+            _buildMemberProfileCard(context, state, user, membershipTier, loyaltyPoints, staysCount),
           const SizedBox(height: 24),
 
           // 2. ACCOUNT & RESERVATIONS GROUP
@@ -492,8 +419,18 @@ class ProfileScreen extends StatelessWidget {
                 _buildActionTile(
                   icon: Icons.event_note_rounded,
                   title: "My Bookings & Orders",
-                  subtitle: "View room, gastronomy & conference reservations",
+                  subtitle: state.isLoggedIn 
+                      ? "View room, gastronomy & conference reservations"
+                      : "Sign in to view your reservations & order history",
                   onTap: () {
+                    if (!state.isLoggedIn) {
+                      GuestAuthSheet.show(
+                        context,
+                        title: "Sign In to View Bookings",
+                        message: "Please log in or create an account to view and manage your reservation history.",
+                      );
+                      return;
+                    }
                     Navigator.push(
                       context,
                       MaterialPageRoute(builder: (_) => const BookingsHistoryScreen()),
@@ -504,8 +441,18 @@ class ProfileScreen extends StatelessWidget {
                 _buildActionTile(
                   icon: Icons.payment_rounded,
                   title: "Saved Payment Methods",
-                  subtitle: "Manage credit cards & mobile money handles",
+                  subtitle: state.isLoggedIn
+                      ? "Manage credit cards & mobile money handles"
+                      : "Sign in to save cards for instant booking",
                   onTap: () {
+                    if (!state.isLoggedIn) {
+                      GuestAuthSheet.show(
+                        context,
+                        title: "Sign In to Manage Cards",
+                        message: "Please log in or create an account to save and manage payment methods.",
+                      );
+                      return;
+                    }
                     Navigator.push(
                       context,
                       MaterialPageRoute(builder: (_) => const PaymentMethodsScreen()),
@@ -581,15 +528,265 @@ class ProfileScreen extends StatelessWidget {
                   },
                 ),
                 const Divider(color: Colors.white10, height: 1),
-                _buildActionTile(
-                  icon: Icons.logout_rounded,
-                  title: "Log Out",
-                  subtitle: "Disconnect from this active session",
-                  isDestructive: true,
-                  onTap: () => _showLogoutDialog(context, state),
-                ),
+                if (!state.isLoggedIn)
+                  _buildActionTile(
+                    icon: Icons.login_rounded,
+                    title: "Sign In / Register",
+                    subtitle: "Connect your Seyeya Courts guest account",
+                    onTap: () => SignInSheet.show(context, navigateHomeOnSuccess: false),
+                  )
+                else
+                  _buildActionTile(
+                    icon: Icons.logout_rounded,
+                    title: "Log Out",
+                    subtitle: "Disconnect from this active session",
+                    isDestructive: true,
+                    onTap: () => _showLogoutDialog(context, state),
+                  ),
               ],
             ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildGuestProfileCard(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(22),
+      decoration: BoxDecoration(
+        color: LuxuryTheme.surface,
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: LuxuryTheme.primaryGold.withOpacity(0.4), width: 1.2),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.35),
+            blurRadius: 18,
+            offset: const Offset(0, 8),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 60,
+                height: 60,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: RadialGradient(
+                    colors: [
+                      LuxuryTheme.primaryGold.withOpacity(0.25),
+                      Colors.transparent,
+                    ],
+                  ),
+                  border: Border.all(color: LuxuryTheme.primaryGold, width: 2),
+                ),
+                child: const Center(
+                  child: Icon(
+                    Icons.person_outline_rounded,
+                    color: LuxuryTheme.primaryGold,
+                    size: 30,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: const [
+                    Text(
+                      "Welcome, Guest",
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 19,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    SizedBox(height: 4),
+                    Text(
+                      "Sign in or register to manage stays & earn VIP perks",
+                      style: TextStyle(color: LuxuryTheme.textMuted, fontSize: 12),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 18),
+          // Action Buttons: Login and Register
+          Row(
+            children: [
+              Expanded(
+                child: Container(
+                  height: 44,
+                  decoration: BoxDecoration(
+                    gradient: HotelTheme.goldGradient,
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: ElevatedButton(
+                    onPressed: () {
+                      SignInSheet.show(
+                        context,
+                        mode: AuthMode.signIn,
+                        navigateHomeOnSuccess: false,
+                      );
+                    },
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Colors.transparent,
+                      foregroundColor: const Color(0xFF070E0A),
+                      shadowColor: Colors.transparent,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                      padding: EdgeInsets.zero,
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: const [
+                        Icon(Icons.login_rounded, size: 16),
+                        SizedBox(width: 6),
+                        Text(
+                          "Log In",
+                          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: SizedBox(
+                  height: 44,
+                  child: OutlinedButton(
+                    onPressed: () {
+                      SignInSheet.show(
+                        context,
+                        mode: AuthMode.register,
+                        navigateHomeOnSuccess: false,
+                      );
+                    },
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: LuxuryTheme.primaryGold,
+                      side: BorderSide(color: LuxuryTheme.primaryGold.withOpacity(0.85), width: 1.2),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                      padding: EdgeInsets.zero,
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: const [
+                        Icon(Icons.person_add_alt_1_outlined, size: 16),
+                        SizedBox(width: 6),
+                        Text(
+                          "Register",
+                          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const Divider(color: Colors.white10, height: 28),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceAround,
+            children: [
+              _buildStatusMetric("MEMBERSHIP", "Guest"),
+              Container(width: 1, height: 24, color: Colors.white10),
+              _buildStatusMetric("LOYALTY STATUS", "Register to Earn"),
+              Container(width: 1, height: 24, color: Colors.white10),
+              _buildStatusMetric("PRIVILEGES", "Browse Mode"),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMemberProfileCard(
+    BuildContext context,
+    AppState state,
+    UserProfile user,
+    String membershipTier,
+    int loyaltyPoints,
+    int staysCount,
+  ) {
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: LuxuryTheme.surface,
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: LuxuryTheme.primaryGold.withOpacity(0.35)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.3),
+            blurRadius: 15,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 68,
+                height: 68,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(color: LuxuryTheme.primaryGold, width: 2),
+                ),
+                child: ClipOval(
+                  child: (user.profilePicUrl.isNotEmpty && user.profilePicUrl.startsWith('http'))
+                      ? Image.network(
+                          user.profilePicUrl,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, __, ___) => _buildAvatarFallback(user.name),
+                        )
+                      : _buildAvatarFallback(user.name),
+                ),
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      user.name.isNotEmpty ? user.name : "Valued Guest",
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      user.email.isNotEmpty ? user.email : "No email linked",
+                      style: LuxuryTheme.bodySmall,
+                    ),
+                    if (user.phone.isNotEmpty)
+                      Text(user.phone, style: LuxuryTheme.bodySmall),
+                  ],
+                ),
+              ),
+              IconButton(
+                icon: const Icon(Icons.edit_note_rounded, color: LuxuryTheme.primaryGold, size: 26),
+                onPressed: () => _showUpdateProfileBottomSheet(context, state),
+              ),
+            ],
+          ),
+          const Divider(color: Colors.white10, height: 28),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceAround,
+            children: [
+              _buildStatusMetric("MEMBERSHIP", membershipTier),
+              Container(width: 1, height: 24, color: Colors.white10),
+              _buildStatusMetric("REWARD POINTS", "$loyaltyPoints pts"),
+              Container(width: 1, height: 24, color: Colors.white10),
+              _buildStatusMetric("STAYS COMPLETED", "$staysCount ${staysCount == 1 ? 'Stay' : 'Stays'}"),
+            ],
           ),
         ],
       ),

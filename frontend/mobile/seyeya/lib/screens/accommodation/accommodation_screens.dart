@@ -5,6 +5,7 @@ import '../../theme/hotel_theme.dart';
 import '../../widgets/glass_widgets.dart';
 import '../../widgets/booking_success_dialog.dart';
 import '../../widgets/checkout_payment_sheet.dart';
+import '../../widgets/guest_auth_sheet.dart';
 import '../../state/app_state.dart';
 import '../../models/room.dart';
 import '../main_navigation.dart';
@@ -2686,7 +2687,7 @@ class _RoomDetailScreenState extends State<RoomDetailScreen> {
               ),
               const SizedBox(width: 14),
               ElevatedButton(
-                onPressed: () {
+                onPressed: () async {
                   HapticFeedback.mediumImpact();
                   if (!widget.room.isAvailable) {
                     showDialog(
@@ -2718,6 +2719,15 @@ class _RoomDetailScreenState extends State<RoomDetailScreen> {
                     );
                     return;
                   }
+                  if (!state.isLoggedIn) {
+                    final authed = await GuestAuthSheet.show(
+                      context,
+                      title: "Sign In to Reserve Suite",
+                      message: "Please log in or create an account to reserve ${widget.room.name}.",
+                    );
+                    if (!authed && !state.isLoggedIn) return;
+                  }
+                  if (!mounted) return;
                   Navigator.push(
                     context,
                     MaterialPageRoute(
@@ -4454,6 +4464,15 @@ class _RoomPaymentScreenState extends State<RoomPaymentScreen> {
         );
         return;
       }
+    }
+
+    if (!state.isLoggedIn) {
+      final authed = await GuestAuthSheet.show(
+        context,
+        title: "Sign In to Confirm Reservation",
+        message: "Please log in or create an account to finalize your booking.",
+      );
+      if (!authed && !state.isLoggedIn) return;
     }
 
     setState(() => _isProcessing = true);

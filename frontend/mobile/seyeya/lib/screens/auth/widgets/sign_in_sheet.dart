@@ -16,21 +16,34 @@ enum ForgotStep { form, sent }
 
 class SignInSheet extends StatefulWidget {
   final AuthMode initialMode;
+  final bool navigateHomeOnSuccess;
+  final VoidCallback? onSuccess;
 
-  const SignInSheet({super.key, this.initialMode = AuthMode.signIn});
+  const SignInSheet({
+    super.key,
+    this.initialMode = AuthMode.signIn,
+    this.navigateHomeOnSuccess = true,
+    this.onSuccess,
+  });
 
-  static Future<void> show(
+  static Future<bool?> show(
     BuildContext context, {
     AuthMode mode = AuthMode.signIn,
+    bool navigateHomeOnSuccess = true,
+    VoidCallback? onSuccess,
   }) {
     HapticFeedback.lightImpact();
-    return showModalBottomSheet(
+    return showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       barrierColor: Colors.black.withValues(alpha: 0.72),
       useSafeArea: true,
-      builder: (_) => SignInSheet(initialMode: mode),
+      builder: (_) => SignInSheet(
+        initialMode: mode,
+        navigateHomeOnSuccess: navigateHomeOnSuccess,
+        onSuccess: onSuccess,
+      ),
     );
   }
 
@@ -112,8 +125,13 @@ class _SignInSheetState extends State<SignInSheet> {
   }
 
   void _closeAndGoHome() {
+    widget.onSuccess?.call();
+    if (!widget.navigateHomeOnSuccess) {
+      Navigator.of(context).pop(true);
+      return;
+    }
     final root = Navigator.of(context, rootNavigator: true);
-    Navigator.of(context).pop();
+    Navigator.of(context).pop(true);
     root.pushAndRemoveUntil(
       MaterialPageRoute(builder: (_) => const MainNavigation()),
       (_) => false,

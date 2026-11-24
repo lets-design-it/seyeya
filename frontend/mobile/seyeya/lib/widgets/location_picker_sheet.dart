@@ -125,6 +125,7 @@ class _LocationPickerSheetState extends State<LocationPickerSheet> {
 
   void _selectSuggestion(Map<String, dynamic> item) {
     HapticFeedback.selectionClick();
+    FocusScope.of(context).unfocus();
     final name = item['name'] ?? item['display_name'] ?? _selectedAddress;
     final lat = double.tryParse(item['lat'].toString()) ?? 0.940076;
     final lng = double.tryParse(item['lng'].toString()) ?? 30.812564;
@@ -158,300 +159,375 @@ class _LocationPickerSheetState extends State<LocationPickerSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+    final mediaQuery = MediaQuery.of(context);
+    final bottomInset = mediaQuery.viewInsets.bottom;
+    final topPadding = mediaQuery.padding.top;
+    final screenHeight = mediaQuery.size.height;
 
-    return Container(
-      height: MediaQuery.of(context).size.height * 0.82,
+    final maxHeightAboveKeyboard = screenHeight - topPadding - bottomInset - 16;
+    final sheetHeight = bottomInset > 0
+        ? maxHeightAboveKeyboard.clamp(320.0, screenHeight * 0.92)
+        : (screenHeight * 0.85);
+
+    return Padding(
       padding: EdgeInsets.only(bottom: bottomInset),
-      decoration: const BoxDecoration(
-        color: Color(0xFF0F172A),
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-      ),
-      child: Column(
-        children: [
-          // Drag handle
-          const SizedBox(height: 12),
-          Center(
-            child: Container(
-              width: 40,
-              height: 4,
-              decoration: BoxDecoration(
-                color: Colors.white24,
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
-          ),
-          const SizedBox(height: 14),
-
-          // Header
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Expanded(
-                  child: Row(
-                    children: [
-                      Icon(Icons.map_rounded, color: HotelTheme.primaryGold, size: 24),
-                      const SizedBox(width: 10),
-                      const Expanded(
-                        child: Text(
-                          "Outside Delivery Map",
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 18,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ),
-                    ],
+      child: Container(
+        height: sheetHeight,
+        decoration: const BoxDecoration(
+          color: Color(0xFF0F172A),
+          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+        ),
+        child: SafeArea(
+          top: false,
+          bottom: bottomInset == 0,
+          child: Column(
+            children: [
+              // Drag handle
+              const SizedBox(height: 10),
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: Colors.white24,
+                    borderRadius: BorderRadius.circular(2),
                   ),
                 ),
-                IconButton(
-                  icon: const Icon(Icons.close_rounded, color: Colors.white70),
-                  onPressed: () => Navigator.pop(context),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 10),
+              ),
+              const SizedBox(height: 10),
 
-          // Search Field
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20),
-            child: TextField(
-              controller: _searchController,
-              style: const TextStyle(color: Colors.white, fontSize: 14),
-              onChanged: _onSearchChanged,
-              decoration: InputDecoration(
-                hintText: "Search street address or delivery landmark...",
-                hintStyle: TextStyle(color: Colors.white.withOpacity(0.4), fontSize: 13),
-                prefixIcon: Icon(Icons.search_rounded, color: HotelTheme.primaryGold),
-                suffixIcon: IconButton(
-                  icon: const Icon(Icons.my_location_rounded, color: Colors.white70, size: 20),
-                  onPressed: () => _updatePin(const Offset(180, 160)),
-                ),
-                filled: true,
-                fillColor: Colors.white.withOpacity(0.08),
-                contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(16),
-                  borderSide: BorderSide(color: Colors.white.withOpacity(0.15)),
-                ),
-                focusedBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(16),
-                  borderSide: BorderSide(color: HotelTheme.primaryGold),
-                ),
-              ),
-            ),
-          ),
-          if (_isSearchingApi || _suggestions.isNotEmpty)
-            Container(
-              margin: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
-              constraints: const BoxConstraints(maxHeight: 180),
-              decoration: BoxDecoration(
-                color: const Color(0xFF1E293B),
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: HotelTheme.primaryGold.withOpacity(0.4)),
-                boxShadow: const [BoxShadow(color: Colors.black45, blurRadius: 10, offset: Offset(0, 4))],
-              ),
-              child: _isSearchingApi
-                  ? Padding(
-                      padding: const EdgeInsets.all(12.0),
+              // Header
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Expanded(
                       child: Row(
                         children: [
-                          SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: HotelTheme.primaryGold)),
-                          const SizedBox(width: 12),
-                          const Text("Searching real-world locations...", style: TextStyle(color: Colors.white70, fontSize: 12)),
+                          Icon(Icons.map_rounded, color: HotelTheme.primaryGold, size: 22),
+                          const SizedBox(width: 10),
+                          const Expanded(
+                            child: Text(
+                              "Outside Delivery Map",
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 17,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
                         ],
                       ),
-                    )
-                  : ListView.separated(
-                      shrinkWrap: true,
-                      padding: const EdgeInsets.symmetric(vertical: 6),
-                      itemCount: _suggestions.length,
-                      separatorBuilder: (_, __) => const Divider(color: Colors.white10, height: 1),
-                      itemBuilder: (context, index) {
-                        final item = _suggestions[index];
-                        return ListTile(
-                          dense: true,
-                          leading: Icon(Icons.location_on_rounded, color: HotelTheme.primaryGold, size: 18),
-                          title: Text(
-                            item['name'] ?? '',
-                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          subtitle: Text(
-                            item['display_name'] ?? item['coords'] ?? '',
-                            style: const TextStyle(color: Colors.white54, fontSize: 10),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          onTap: () => _selectSuggestion(item),
-                        );
-                      },
                     ),
-            ),
-          const SizedBox(height: 10),
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                      icon: const Icon(Icons.close_rounded, color: Colors.white70, size: 22),
+                      onPressed: () => Navigator.pop(context),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 8),
 
-          // Interactive Map Box
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(20),
-                child: GestureDetector(
-                  onPanUpdate: (details) {
-                    _updatePin(_pinPosition + details.delta);
-                  },
-                  onTapDown: (details) {
-                    HapticFeedback.selectionClick();
-                    _updatePin(details.localPosition);
-                  },
-                  child: Stack(
-                    children: [
-                      // Simulated Dark Satellite / Roads Map Canvas
-                      Container(
-                        color: const Color(0xFF0F172A),
-                        child: CustomPaint(
-                          size: Size.infinite,
-                          painter: MapPainter(),
+              // Search Field
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                child: TextField(
+                  controller: _searchController,
+                  style: const TextStyle(color: Colors.white, fontSize: 13),
+                  textInputAction: TextInputAction.search,
+                  onSubmitted: (_) => FocusScope.of(context).unfocus(),
+                  onChanged: _onSearchChanged,
+                  decoration: InputDecoration(
+                    hintText: "Search street address or delivery landmark...",
+                    hintStyle: TextStyle(color: Colors.white.withOpacity(0.4), fontSize: 12),
+                    prefixIcon: Icon(Icons.search_rounded, color: HotelTheme.primaryGold, size: 20),
+                    suffixIcon: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (_searchController.text.isNotEmpty)
+                          IconButton(
+                            visualDensity: VisualDensity.compact,
+                            icon: const Icon(Icons.clear_rounded, color: Colors.white54, size: 18),
+                            onPressed: () {
+                              _searchController.clear();
+                              setState(() {
+                                _suggestions = [];
+                                _isSearchingApi = false;
+                              });
+                            },
+                          ),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          icon: const Icon(Icons.my_location_rounded, color: Colors.white70, size: 20),
+                          onPressed: () {
+                            FocusScope.of(context).unfocus();
+                            _updatePin(const Offset(180, 160));
+                          },
                         ),
-                      ),
+                      ],
+                    ),
+                    filled: true,
+                    fillColor: Colors.white.withOpacity(0.08),
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: BorderSide(color: Colors.white.withOpacity(0.15)),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: BorderSide(color: HotelTheme.primaryGold),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
 
-                      // Location Drop Pin
-                      Positioned(
-                        left: _pinPosition.dx - 20,
-                        top: _pinPosition.dy - 40,
-                        child: Column(
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              // Interactive Map Box with Suggestions Overlay
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(20),
+                    child: Stack(
+                      children: [
+                        // Map Canvas
+                        Positioned.fill(
+                          child: GestureDetector(
+                            onPanUpdate: (details) {
+                              FocusScope.of(context).unfocus();
+                              _updatePin(_pinPosition + details.delta);
+                            },
+                            onTapDown: (details) {
+                              FocusScope.of(context).unfocus();
+                              HapticFeedback.selectionClick();
+                              _updatePin(details.localPosition);
+                            },
+                            child: Stack(
+                              children: [
+                                // Simulated Dark Satellite / Roads Map Canvas
+                                Container(
+                                  color: const Color(0xFF0F172A),
+                                  child: CustomPaint(
+                                    size: Size.infinite,
+                                    painter: MapPainter(),
+                                  ),
+                                ),
+
+                                // Location Drop Pin
+                                Positioned(
+                                  left: _pinPosition.dx - 20,
+                                  top: _pinPosition.dy - 40,
+                                  child: Column(
+                                    children: [
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                        decoration: BoxDecoration(
+                                          color: Colors.black.withOpacity(0.85),
+                                          borderRadius: BorderRadius.circular(8),
+                                          border: Border.all(color: HotelTheme.primaryGold),
+                                        ),
+                                        child: Text(
+                                          _selectedAddress,
+                                          style: const TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
+                                      ),
+                                      Icon(
+                                        Icons.location_on_rounded,
+                                        color: HotelTheme.accentOrange,
+                                        size: 38,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+
+                                // Map controls overlay
+                                Positioned(
+                                  bottom: 12,
+                                  right: 12,
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                    decoration: BoxDecoration(
+                                      color: Colors.black.withOpacity(0.7),
+                                      borderRadius: BorderRadius.circular(12),
+                                      border: Border.all(color: Colors.white12),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(Icons.gps_fixed_rounded, color: HotelTheme.primaryGold, size: 14),
+                                        const SizedBox(width: 6),
+                                        Text(
+                                          "Tap anywhere to drop pin",
+                                          style: TextStyle(color: Colors.white.withOpacity(0.8), fontSize: 10),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+
+                        // Suggestions Overlay
+                        if (_isSearchingApi || _suggestions.isNotEmpty)
+                          Positioned.fill(
+                            child: Container(
                               decoration: BoxDecoration(
-                                color: Colors.black.withOpacity(0.85),
-                                borderRadius: BorderRadius.circular(8),
-                                border: Border.all(color: HotelTheme.primaryGold),
+                                color: const Color(0xFF1E293B).withOpacity(0.97),
+                                borderRadius: BorderRadius.circular(20),
+                                border: Border.all(color: HotelTheme.primaryGold.withOpacity(0.5), width: 1.5),
+                                boxShadow: const [
+                                  BoxShadow(color: Colors.black54, blurRadius: 12, offset: Offset(0, 4)),
+                                ],
                               ),
-                              child: Text(
+                              child: _isSearchingApi
+                                  ? Padding(
+                                      padding: const EdgeInsets.all(16.0),
+                                      child: Row(
+                                        children: [
+                                          SizedBox(
+                                            width: 18,
+                                            height: 18,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2,
+                                              color: HotelTheme.primaryGold,
+                                            ),
+                                          ),
+                                          const SizedBox(width: 12),
+                                          const Text(
+                                            "Searching real-world locations...",
+                                            style: TextStyle(color: Colors.white70, fontSize: 12),
+                                          ),
+                                        ],
+                                      ),
+                                    )
+                                  : ListView.separated(
+                                      padding: const EdgeInsets.symmetric(vertical: 6),
+                                      itemCount: _suggestions.length,
+                                      separatorBuilder: (context, index) => const Divider(color: Colors.white10, height: 1),
+                                      itemBuilder: (context, index) {
+                                        final item = _suggestions[index];
+                                        return ListTile(
+                                          dense: true,
+                                          leading: Icon(Icons.location_on_rounded, color: HotelTheme.primaryGold, size: 18),
+                                          title: Text(
+                                            item['name'] ?? '',
+                                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                          subtitle: Text(
+                                            item['display_name'] ?? item['coords'] ?? '',
+                                            style: const TextStyle(color: Colors.white54, fontSize: 10),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                          onTap: () => _selectSuggestion(item),
+                                        );
+                                      },
+                                    ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+
+              // Selected Info Card & Confirm Button
+              Container(
+                padding: EdgeInsets.symmetric(
+                  horizontal: 18,
+                  vertical: bottomInset > 0 ? 10 : 16,
+                ),
+                decoration: BoxDecoration(
+                  color: Colors.white.withOpacity(0.05),
+                  borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(Icons.near_me_rounded, color: HotelTheme.primaryGold, size: 18),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
                                 _selectedAddress,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(
                                   color: Colors.white,
-                                  fontSize: 10,
                                   fontWeight: FontWeight.bold,
+                                  fontSize: 13,
                                 ),
                               ),
-                            ),
-                            Icon(
-                              Icons.location_on_rounded,
-                              color: HotelTheme.accentOrange,
-                              size: 38,
-                            ),
-                          ],
-                        ),
-                      ),
-
-                      // Map controls overlay
-                      Positioned(
-                        bottom: 12,
-                        right: 12,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                          decoration: BoxDecoration(
-                            color: Colors.black.withOpacity(0.7),
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: Colors.white12),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(Icons.gps_fixed_rounded, color: HotelTheme.primaryGold, size: 14),
-                              const SizedBox(width: 6),
-                              Text(
-                                "Tap anywhere to drop pin",
-                                style: TextStyle(color: Colors.white.withOpacity(0.8), fontSize: 10),
-                              ),
+                              if (bottomInset == 0) ...[
+                                const SizedBox(height: 2),
+                                Text(
+                                  "GPS: $_selectedCoordinates",
+                                  style: TextStyle(color: Colors.white.withOpacity(0.5), fontSize: 11),
+                                ),
+                              ],
                             ],
                           ),
                         ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(height: 12),
-
-          // Selected Info Card & Confirm Button
-          Container(
-            padding: const EdgeInsets.all(18),
-            decoration: BoxDecoration(
-              color: Colors.white.withOpacity(0.05),
-              borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
-            ),
-            child: Column(
-              children: [
-                Row(
-                  children: [
-                    Icon(Icons.near_me_rounded, color: HotelTheme.primaryGold, size: 20),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            _selectedAddress,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontWeight: FontWeight.bold,
-                              fontSize: 13,
-                            ),
-                          ),
-                          Text(
-                            "GPS: $_selectedCoordinates",
-                            style: TextStyle(color: Colors.white.withOpacity(0.5), fontSize: 11),
-                          ),
-                        ],
+                      ],
+                    ),
+                    SizedBox(height: bottomInset > 0 ? 8 : 12),
+                    GoldButton(
+                      height: bottomInset > 0 ? 40 : 46,
+                      width: double.infinity,
+                      onTap: () {
+                        final reg = RegExp(r'([\d\.]+)\s*°?\s*([NSEW])?\s*,\s*([\d\.]+)\s*°?\s*([NSEW])?');
+                        final match = reg.firstMatch(_selectedCoordinates);
+                        double lat = 0.0;
+                        double lng = 0.0;
+                        if (match != null) {
+                          double val1 = double.tryParse(match.group(1) ?? '') ?? 0.0;
+                          String dir1 = (match.group(2) ?? '').toUpperCase();
+                          double val2 = double.tryParse(match.group(3) ?? '') ?? 0.0;
+                          String dir2 = (match.group(4) ?? '').toUpperCase();
+                          if (dir1 == 'E' || dir1 == 'W' || dir2 == 'N' || dir2 == 'S') {
+                            lng = dir1 == 'W' ? -val1 : val1;
+                            lat = dir2 == 'S' ? -val2 : val2;
+                          } else {
+                            lat = dir1 == 'S' ? -val1 : val1;
+                            lng = dir2 == 'W' ? -val2 : val2;
+                          }
+                        }
+                        widget.onLocationSelected(_selectedAddress, {'lat': lat, 'lng': lng});
+                        Navigator.pop(context);
+                      },
+                      child: Text(
+                        "CONFIRM THIS LOCATION",
+                        style: TextStyle(
+                          fontSize: bottomInset > 0 ? 12 : 13,
+                          fontWeight: FontWeight.bold,
+                        ),
                       ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 14),
-                GoldButton(
-                  height: 46,
-                  width: double.infinity,
-                  onTap: () {
-                    final reg = RegExp(r'([\d\.]+)\s*°?\s*([NSEW])?\s*,\s*([\d\.]+)\s*°?\s*([NSEW])?');
-                    final match = reg.firstMatch(_selectedCoordinates);
-                    double lat = 0.0;
-                    double lng = 0.0;
-                    if (match != null) {
-                      double val1 = double.tryParse(match.group(1) ?? '') ?? 0.0;
-                      String dir1 = (match.group(2) ?? '').toUpperCase();
-                      double val2 = double.tryParse(match.group(3) ?? '') ?? 0.0;
-                      String dir2 = (match.group(4) ?? '').toUpperCase();
-                      if (dir1 == 'E' || dir1 == 'W' || dir2 == 'N' || dir2 == 'S') {
-                        lng = dir1 == 'W' ? -val1 : val1;
-                        lat = dir2 == 'S' ? -val2 : val2;
-                      } else {
-                        lat = dir1 == 'S' ? -val1 : val1;
-                        lng = dir2 == 'W' ? -val2 : val2;
-                      }
-                    }
-                    widget.onLocationSelected(_selectedAddress, {'lat': lat, 'lng': lng});
-                    Navigator.pop(context);
-                  },
-                  child: const Text("CONFIRM THIS LOCATION"),
-                ),
-              ],
-            ),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }

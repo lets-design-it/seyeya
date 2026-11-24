@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import '../../theme/hotel_theme.dart';
 import '../../widgets/booking_success_dialog.dart';
 import '../../widgets/checkout_payment_sheet.dart';
+import '../../widgets/guest_auth_sheet.dart';
 import '../../state/app_state.dart';
 import '../../models/conference_room.dart';
 import '../main_navigation.dart';
@@ -1001,7 +1002,17 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
                     SizedBox(
                       height: 50,
                       child: ElevatedButton(
-                        onPressed: () {
+                        onPressed: () async {
+                          final state = AppStateProvider.of(context);
+                          if (!state.isLoggedIn) {
+                            final authed = await GuestAuthSheet.show(
+                              context,
+                              title: "Sign In to Book Conference",
+                              message: "Please log in or create an account to reserve ${widget.room.name}.",
+                            );
+                            if (!authed && !state.isLoggedIn) return;
+                          }
+                          if (!mounted) return;
                           showModalBottomSheet(
                             context: context,
                             isScrollControlled: true,

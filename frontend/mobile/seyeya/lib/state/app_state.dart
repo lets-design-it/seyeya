@@ -14,6 +14,7 @@ import '../services/notification_service.dart';
 import '../widgets/notification_center_sheet.dart';
 import '../theme/hotel_theme.dart';
 
+const String defaultLiveBackendUrl = 'http://139.59.134.181';
 String _overrideBaseUrl = '';
 
 void setCustomBaseUrl(String url) {
@@ -26,21 +27,22 @@ List<String> get candidateBaseUrls {
   if (cleanedOverride.isNotEmpty) {
     list.add(cleanedOverride.replaceAll('localhost', '127.0.0.1'));
   }
+
+  // Primary hosted live backend on DigitalOcean
+  list.add(defaultLiveBackendUrl);
+
+  // Fallbacks for local testing
   if (kIsWeb) {
-    // 127.0.0.1 first to avoid Windows IPv6 (::1) localhost resolution timeouts in Chrome
     list.add('http://127.0.0.1:8000');
     final webHost = Uri.base.host.isNotEmpty ? Uri.base.host.replaceAll('localhost', '127.0.0.1') : '127.0.0.1';
     if (webHost != '127.0.0.1') {
       list.add('http://$webHost:8000');
     }
   } else if (!kIsWeb && Platform.isAndroid) {
-    // 127.0.0.1 first: instantly connects on physical devices via 'adb reverse tcp:8000 tcp:8000'
-    list.add('http://127.0.0.1:8000');
-    // Android emulator connects to host machine via 10.0.2.2:8000
     list.add('http://10.0.2.2:8000');
+    list.add('http://127.0.0.1:8000');
     list.add('http://10.0.100.10:8000');
   } else {
-    // Windows / Desktop / iOS - use 127.0.0.1 to avoid Windows IPv6 localhost (::1) resolution delays
     list.add('http://127.0.0.1:8000');
   }
   return list.toSet().toList();
@@ -823,7 +825,7 @@ class AppState extends ChangeNotifier {
       }
 
       final response = await _httpPostWithFallback(
-        '/api/v1/crm/register',
+        '/api/v1/auth/register',
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode(payload),
       );

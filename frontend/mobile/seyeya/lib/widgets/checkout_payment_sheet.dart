@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../theme/hotel_theme.dart';
 import '../state/app_state.dart';
+import 'guest_auth_sheet.dart';
 
 class CheckoutPaymentSheet extends StatefulWidget {
   final double totalAmount;
@@ -921,7 +922,17 @@ class _CheckoutPaymentSheetState extends State<CheckoutPaymentSheet> {
 
                 // Checkout button
                 InkWell(
-                  onTap: () {
+                  onTap: () async {
+                    final state = AppStateProvider.of(context);
+                    if (!state.isLoggedIn) {
+                      final authed = await GuestAuthSheet.show(
+                        context,
+                        title: "Sign In to Confirm Payment",
+                        message: "Please log in or create an account to finalize your reservation payment.",
+                      );
+                      if (!authed && !state.isLoggedIn) return;
+                    }
+                    if (!mounted) return;
                     if (_formKey.currentState!.validate()) {
                       final Map<String, dynamic> pDetails = {};
                       if (_isCompanyBooking || _paymentMethod == 'invoice') {

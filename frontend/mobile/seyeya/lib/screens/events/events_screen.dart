@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../theme/hotel_theme.dart';
 import '../../widgets/glass_widgets.dart';
+import '../../widgets/guest_auth_sheet.dart';
 import '../../state/app_state.dart';
 import '../../models/event.dart';
 import '../profile/profile_screen.dart';
@@ -311,7 +312,16 @@ class _EventsScreenState extends State<EventsScreen> {
                           const SizedBox(width: 20),
                           Expanded(
                             child: ElevatedButton(
-                              onPressed: () {
+                              onPressed: () async {
+                                if (!state.isLoggedIn) {
+                                  final authed = await GuestAuthSheet.show(
+                                    context,
+                                    title: "Sign In to Reserve Tickets",
+                                    message: "Please log in or create an account to reserve tickets for ${event.eventName}.",
+                                  );
+                                  if (!authed && !state.isLoggedIn) return;
+                                }
+                                if (!context.mounted) return;
                                 Navigator.pop(context);
                                 HapticFeedback.mediumImpact();
                                 ScaffoldMessenger.of(context).showSnackBar(

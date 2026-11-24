@@ -136,7 +136,7 @@ class _LoginScreenState extends State<LoginScreen>
                               onConciergeTap: () =>
                                   ConciergeSheet.show(context),
                             ),
-                            if (!compact) const CenterShowcase(),
+                            //if (!compact) const CenterShowcase(),
                             _buildHeroBlock(),
                           ],
                         ),
@@ -157,7 +157,7 @@ class _LoginScreenState extends State<LoginScreen>
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
         Text(
-          'Seyeya Courts',
+          'Welcome to\nSeyeya Courts',
           textAlign: TextAlign.center,
           style: AuthType.heroTitle,
         ),
