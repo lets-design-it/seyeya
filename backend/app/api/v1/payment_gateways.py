@@ -636,9 +636,14 @@ async def verify_gateway_webhook(
     raw_body = await request.body()
 
     if not signature:
+        logger.warning("TricsoftPay webhook rejected: missing x-webhook-signature header")
         raise HTTPException(status_code=http_status.HTTP_401_UNAUTHORIZED, detail="Missing webhook signature")
 
     if not verify_seyeya_pay_webhook_signature(raw_body, signature):
+        logger.warning(
+            "TricsoftPay webhook rejected: invalid or unsupported x-webhook-signature encoding (length=%s)",
+            len(signature),
+        )
         raise HTTPException(status_code=http_status.HTTP_401_UNAUTHORIZED, detail="Invalid webhook signature")
 
     try:
@@ -673,8 +678,13 @@ async def handle_gateway_webhook(
     raw_body = await request.body()
 
     if not signature:
+        logger.warning("TricsoftPay webhook rejected: missing x-webhook-signature header")
         raise HTTPException(status_code=http_status.HTTP_401_UNAUTHORIZED, detail="Missing webhook signature")
     if not verify_seyeya_pay_webhook_signature(raw_body, signature):
+        logger.warning(
+            "TricsoftPay webhook rejected: invalid or unsupported x-webhook-signature encoding (length=%s)",
+            len(signature),
+        )
         raise HTTPException(status_code=http_status.HTTP_401_UNAUTHORIZED, detail="Invalid webhook signature")
 
     try:
