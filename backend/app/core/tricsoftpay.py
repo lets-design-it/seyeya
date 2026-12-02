@@ -47,6 +47,7 @@ SEYEYA_PAY_API_SECRET = (
 SEYEYA_PAY_WEBHOOK_KEY = (
     os.getenv("TRICSOFTPAY_WEBHOOK_SECRET")
     or os.getenv("SEYEYA_PAY_WEBHOOK_KEY")
+    or os.getenv("WEBHOOK_SECRET")
 )
 
 # Compatibility exports used by existing modules.
@@ -100,29 +101,17 @@ def get_seyeya_pay_auth_header(
     return f"ApiKey {key_id}:{secret}"
 
 
-def verify_seyeya_pay_webhook_signature(raw_body: bytes, signature: Optional[str]) -> bool:
-    """Verify the documented raw-body HMAC-SHA256 signature.
-
-    Provider signature encoding/prefix is awaiting final confirmation. The
-    implementation accepts only lowercase/uppercase hexadecimal HMAC values,
-    with the commonly documented sha256/v1 prefixes, rather than guessing an
-    incompatible encoding.
-    """
-    if not signature or not SEYEYA_PAY_WEBHOOK_KEY:
-        return False
-
+def decode_webhook_signature(signature: str) -> Optional[bytes]:
+    """Decode the provider signature header; isolated until the exact format is confirmed."""
     normalized = signature.strip()
     lowered = normalized.lower()
-    for prefix in ("sha256=", "sha256:", "v1=", "v1:", "v0=", "v0:"):
+    for prefix in ("sha256=", "sha256:", "v1=", "v1:", "v0=", "v0:", "t=", "timestamp="):
         if lowered.startswith(prefix):
             normalized = normalized[len(prefix):].strip()
             break
 
-    expected = hmac.new(
-        SEYEYA_PAY_WEBHOOK_KEY.encode("utf-8"),
-        raw_body,
-        hashlib.sha256,
-    ).digest()
+    if "," in normalized:
+        normalized = normalized.split(",", 1)[0].strip()
 
     try:
         if len(normalized) == 64:
@@ -130,8 +119,48 @@ def verify_seyeya_pay_webhook_signature(raw_body: bytes, signature: Optional[str
         else:
             received = base64.b64decode(normalized, validate=True)
     except (ValueError, base64.binascii.Error):
-        return False
+        return None
 
     if len(received) != hashlib.sha256().digest_size:
+        return None
+    return received
+
+
+def verify_seyeya_pay_webhook_signature(raw_body: bytes, signature: Optional[str]) -> bool:
+    """Verify the exact raw-body HMAC-SHA256 webhook signature."""
+    if not signature or not SEYEYA_PAY_WEBHOOK_KEY:
         return False
+
+    received = decode_webhook_signature(signature)
+    if received is None:
+        return False
+
+    expected = hmac.new(
+        SEYEYA_PAY_WEBHOOK_KEY.encode("utf-8"),
+        raw_body,
+        hashlib.sha256,
+    ).digest()
+
     return hmac.compare_digest(expected, received)
+
+
+def extract_payload_and_signature(
+    provider: str, request_body: str, request_signature: str
+) -> tuple[str, str]:
+    """Extract the payload and signature from the request.
+
+    For providers with nested payloads or prefixed signatures, this helper
+    function normalizes the extraction process.
+    """
+    if provider in ("mtn_ug", "airtel_ug"):
+        # For MTN and Airtel, the payload is the request body and the signature
+        # is prefixed with "v1:" or "sha256:". Adjust as necessary for each provider.
+        signature = request_signature
+        for prefix in ("v1:", "sha256:"):
+            if signature.startswith(prefix):
+                signature = signature[len(prefix) :]
+                break
+        return request_body, signature
+
+    # Default fallback, no extraction or modification.
+    return request_body, request_signature
