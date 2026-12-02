@@ -1,12 +1,16 @@
 """Gateway-facing Seyeya Pay endpoints."""
 
 import json
+import re
+import uuid
+from datetime import datetime
 from decimal import Decimal
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Body, Depends, Header, HTTPException, Request, status as http_status
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import get_current_user
@@ -17,12 +21,46 @@ from app.core.tricsoftpay import (
     verify_seyeya_pay_webhook_signature,
 )
 from app.db.database import get_db
-from app.models import Payment, PaymentTransaction, PaymentWebhookEvent
+from app.models import Customer, Payment, PaymentRefund, PaymentTransaction, PaymentWebhookEvent
 from app.services.tricsoftpay import SeyeyaPayGateway
 
 import logging
 
 logger = logging.getLogger(__name__)
+
+SECRET_KEYS = re.compile(r"(?i)(authorization|cookie|signature|secret|token|password|api[_-]?key)")
+
+
+def redact_webhook_json(raw_body: bytes) -> tuple[dict, str]:
+    """Parse and redact known secret fields while retaining an auditable sanitized payload."""
+    text = raw_body.decode("utf-8", errors="replace")
+    try:
+        payload = json.loads(text)
+    except json.JSONDecodeError:
+        return {}, text[:10000]
+
+    def redact(value: Any) -> Any:
+        if isinstance(value, dict):
+            return {
+                key: "[REDACTED]" if SECRET_KEYS.search(str(key)) else redact(child)
+                for key, child in value.items()
+            }
+        if isinstance(value, list):
+            return [redact(child) for child in value]
+        return value
+
+    sanitized = redact(payload) if isinstance(payload, dict) else {}
+    raw_payload = json.dumps(sanitized, ensure_ascii=False)[:10000]
+    return sanitized if isinstance(sanitized, dict) else {}, raw_payload
+
+
+def redact_webhook_headers(request: Request) -> dict:
+    """Return request headers with authorization and signature values redacted."""
+    return {
+        str(key).lower(): "[REDACTED]" if SECRET_KEYS.search(str(key)) else value
+        for key, value in request.headers.items()
+    }
+
 
 router = APIRouter(prefix="/api/v1/payment-gateways", tags=["payment-gateways"])
 
@@ -61,6 +99,11 @@ class GatewayCollectRequest(BaseModel):
             if value is not None:
                 normalized = str(value).strip()
                 setattr(self, field_name, None if not normalized or normalized.lower() == "string" else normalized)
+
+        for field_name in ("customer_id", "payment_id"):
+            value = getattr(self, field_name, None)
+            if value is not None and (value <= 0 or str(value).strip().lower() in {"", "string"}):
+                setattr(self, field_name, None)
         return self
 
 
@@ -194,15 +237,46 @@ async def list_payment_methods(credentials: tuple[str, str] = Depends(get_tricso
 async def collect_with_gateway(
     payload: GatewayCollectRequest = Body(...),
     credentials: tuple[str, str] = Depends(get_tricsoftpay_credentials),
+    db: AsyncSession = Depends(get_db),
 ) -> Dict[str, Any]:
-    """Create a collection using direct TricsoftPay ApiKey credentials."""
+    """Create and persist a pending collection transaction."""
+
+    external_id = (payload.external_id or f"collect-{uuid.uuid4().hex}").strip()
+    existing = await db.execute(
+        select(PaymentTransaction).where(PaymentTransaction.external_id == external_id)
+    )
+    if existing.scalar_one_or_none() is not None:
+        raise HTTPException(status_code=http_status.HTTP_409_CONFLICT, detail="A collection with this external_id already exists")
+
+    if payload.customer_id is not None:
+        customer = await db.get(Customer, payload.customer_id)
+        if customer is None:
+            raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail="customer_id does not exist")
+
+    if payload.payment_id is not None:
+        payment = await db.get(Payment, payload.payment_id)
+        if payment is None:
+            raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail="payment_id does not exist")
+
+    transaction = PaymentTransaction(
+        external_id=external_id,
+        provider="tricsoftpay",
+        customer_id=payload.customer_id,
+        payment_id=payload.payment_id,
+        payment_method="mobile_money" if payload.provider_code != "card_collections" else "card",
+        amount=Decimal(str(payload.amount)),
+        currency=payload.currency or "UGX",
+        status="pending",
+        provider_response={},
+    )
+    db.add(transaction)
 
     try:
         gateway = create_gateway_client(credentials)
-        return await gateway.create_collection(
+        response = await gateway.create_collection(
             provider_code=payload.provider_code,
             amount=payload.amount,
-            external_id=payload.external_id,
+            external_id=external_id,
             customer_phone=payload.customer_phone,
             customer_email=payload.customer_email,
             customer_first_name=payload.customer_first_name,
@@ -213,13 +287,45 @@ async def collect_with_gateway(
             currency=payload.currency,
             description=payload.description,
         )
+        payment_id = gateway._extract_payment_id(response) if isinstance(response, dict) else None
+        transaction.provider_payment_id = str(payment_id) if payment_id else None
+        transaction.status = "pending"
+        transaction.provider_response = response
+        await db.commit()
+        await db.refresh(transaction)
+        if isinstance(response, dict):
+            response.setdefault("external_id", external_id)
+            response["backend_status"] = "pending"
+            response["confirmed_by_backend"] = False
+            response["allow_frontend_success"] = False
+        return response
     except TimeoutError as exc:
+        await db.rollback()
+        transaction.status = "failed"
+        transaction.failure_reason = str(exc)
+        db.add(transaction)
+        await db.commit()
         raise HTTPException(status_code=http_status.HTTP_504_GATEWAY_TIMEOUT, detail=str(exc)) from exc
     except ConnectionError as exc:
+        await db.rollback()
+        transaction.status = "failed"
+        transaction.failure_reason = str(exc)
+        db.add(transaction)
+        await db.commit()
         raise HTTPException(status_code=http_status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
     except ValueError as exc:
+        await db.rollback()
+        transaction.status = "failed"
+        transaction.failure_reason = str(exc)
+        db.add(transaction)
+        await db.commit()
         raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     except Exception as exc:
+        await db.rollback()
+        transaction.status = "failed"
+        transaction.failure_reason = "Unexpected gateway initiation failure"
+        db.add(transaction)
+        await db.commit()
         raise HTTPException(status_code=http_status.HTTP_502_BAD_GATEWAY, detail="Seyeya Pay gateway error") from exc
 
 
@@ -284,11 +390,39 @@ async def get_gateway_transaction(
 async def get_gateway_transaction_status(
     payload: GatewayStatusRequest = Body(...),
     credentials: tuple[str, str] = Depends(get_tricsoftpay_credentials),
+    db: AsyncSession = Depends(get_db),
 ) -> Dict[str, Any]:
-    """Check the latest provider status for a TricsoftPay payment_id."""
+    """Return a frontend-safe status and reconcile a terminal provider result."""
     try:
         gateway = create_gateway_client(credentials)
-        return await gateway.check_transaction_status(payload.payment_id)
+        response = await gateway.check_transaction_status(payload.payment_id)
+
+        result = await db.execute(
+            select(PaymentTransaction).where(PaymentTransaction.provider_payment_id == str(payload.payment_id))
+        )
+        transaction = result.scalar_one_or_none()
+
+        if transaction is not None:
+            provider_status = str(response.get("status", "pending")).strip().lower()
+            if provider_status not in {"pending", "success", "failed"}:
+                provider_status = "pending"
+
+            event_type = "collection"
+            if transaction.external_id.lower().startswith("refund-"):
+                event_type = "refund"
+            elif transaction.external_id.lower().startswith("disburse-"):
+                event_type = "disbursement"
+
+            if provider_status in {"success", "failed"}:
+                await apply_terminal_payment_state(db, transaction, event_type, provider_status, response)
+            await db.commit()
+
+        return {
+            **response,
+            "backend_status": transaction.status if transaction is not None else str(response.get("status", "pending")),
+            "confirmed_by_backend": bool(transaction is not None and transaction.status in {"success", "failed"}),
+            "allow_frontend_success": bool(transaction is not None and transaction.status == "success"),
+        }
     except ValueError as exc:
         raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
@@ -318,6 +452,7 @@ async def create_gateway_disbursement(
         status="pending",
         provider_response={},
     )
+    db.add(transaction)
 
     try:
         gateway = create_gateway_client(credentials)
@@ -332,8 +467,7 @@ async def create_gateway_disbursement(
         )
         payment_id = gateway._extract_payment_id(provider_response) if isinstance(provider_response, dict) else None
         transaction.provider_response = provider_response
-        normalized_status = str(provider_response.get("status", "pending")) if isinstance(provider_response, dict) else "pending"
-        transaction.status = normalized_status
+        transaction.status = "pending"
         transaction.provider_payment_id = str(payment_id) if payment_id else None
         await db.commit()
         await db.refresh(transaction)
@@ -381,18 +515,77 @@ async def calculate_gateway_fee(
 async def refund_gateway_payment(
     payload: GatewayRefundRequest = Body(...),
     credentials: tuple[str, str] = Depends(get_tricsoftpay_credentials),
+    db: AsyncSession = Depends(get_db),
 ) -> Dict[str, Any]:
     """Return an eligible payment using the Seyeya Pay refund API."""
+
+    external_id = (payload.external_id or f"refund-{payload.payment_id}-{uuid.uuid4().hex}").strip()
+    existing = await db.execute(
+        select(PaymentTransaction).where(PaymentTransaction.external_id == external_id)
+    )
+    if existing.scalar_one_or_none() is not None:
+        raise HTTPException(status_code=http_status.HTTP_409_CONFLICT, detail="A refund with this external_id already exists")
+
+    original = await db.execute(select(Payment).where(Payment.payment_reference == payload.payment_id))
+    original_payment = original.scalar_one_or_none()
+
+    transaction = PaymentTransaction(
+        external_id=external_id,
+        provider="tricsoftpay",
+        payment_id=original_payment.payment_id if original_payment is not None else None,
+        payment_method="mobile_money",
+        amount=Decimal(str(payload.amount or (original_payment.amount_paid if original_payment is not None else 0))),
+        currency=original_payment.currency if original_payment is not None else "UGX",
+        status="pending",
+        provider_response={},
+    )
+    db.add(transaction)
+
+    refund_record = None
+    if original_payment is not None:
+        refund_record = PaymentRefund(
+            payment_id=original_payment.payment_id,
+            refund_amount=Decimal(str(payload.amount or original_payment.amount_paid)),
+            reason=payload.reason,
+            status="Pending",
+        )
+        db.add(refund_record)
+
     try:
         gateway = create_gateway_client(credentials)
-        return await gateway.refund_payment(
+        response = await gateway.refund_payment(
             payment_id=payload.payment_id,
             amount=payload.amount,
             reason=payload.reason,
-            external_id=payload.external_id,
+            external_id=external_id,
         )
+        provider_payment_id = gateway._extract_payment_id(response) if isinstance(response, dict) else None
+        transaction.provider_payment_id = str(provider_payment_id) if provider_payment_id else None
+        transaction.status = "pending"
+        transaction.provider_response = response
+        await db.commit()
+        await db.refresh(transaction)
+        return response
+    except TimeoutError as exc:
+        transaction.status = "failed"
+        transaction.failure_reason = str(exc)
+        await db.commit()
+        raise HTTPException(status_code=http_status.HTTP_504_GATEWAY_TIMEOUT, detail=str(exc)) from exc
+    except ConnectionError as exc:
+        transaction.status = "failed"
+        transaction.failure_reason = str(exc)
+        await db.commit()
+        raise HTTPException(status_code=http_status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
     except ValueError as exc:
+        transaction.status = "failed"
+        transaction.failure_reason = str(exc)
+        await db.commit()
         raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except Exception as exc:
+        transaction.status = "failed"
+        transaction.failure_reason = "Unexpected gateway initiation failure"
+        await db.commit()
+        raise HTTPException(status_code=http_status.HTTP_502_BAD_GATEWAY, detail="Seyeya Pay gateway error") from exc
 
 
 @router.post("/payment-links")
@@ -448,14 +641,25 @@ async def verify_gateway_webhook(
     if not verify_seyeya_pay_webhook_signature(raw_body, signature):
         raise HTTPException(status_code=http_status.HTTP_401_UNAUTHORIZED, detail="Invalid webhook signature")
 
-    payload = json.loads(raw_body.decode("utf-8") or "{}")
-    data = payload.get("data", {})
-    external_id = data.get("external_id")
-    status_value = data.get("status")
-
-    if not external_id or status_value not in {"success", "failed"}:
+    try:
+        payload = json.loads(raw_body.decode("utf-8") or "{}")
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail="Invalid JSON webhook payload") from exc
+    if not isinstance(payload, dict):
         raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail="Invalid payload")
 
+    data = payload.get("data")
+    if not isinstance(data, dict):
+        raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail="Invalid payload")
+
+    external_id = data.get("external_id")
+    status_value = data.get("status")
+    if not isinstance(external_id, str) or not external_id.strip():
+        raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail="Invalid payload")
+    if not isinstance(status_value, str) or status_value not in {"success", "failed"}:
+        raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail="Invalid payload")
+
+    external_id = external_id.strip()
     return {"received": True, "verified": True, "external_id": external_id, "status": status_value}
 
 
@@ -480,93 +684,95 @@ async def handle_gateway_webhook(
     if not isinstance(payload, dict):
         raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail="Invalid payload")
 
-    data = payload.get("data", {})
+    data = payload.get("data")
     if not isinstance(data, dict):
         raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail="Invalid payload")
 
     external_id = data.get("external_id")
     status_value = data.get("status")
+
+    external_id, status_value, event_type = extract_webhook_fields(payload)
     if not external_id or status_value not in {"success", "failed"}:
         raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail="Invalid payload")
 
+    external_id = str(external_id).strip()
+
     event_reference = f"{external_id}:{status_value}"
-    event_result = await db.execute(
-        select(PaymentWebhookEvent).where(
-            PaymentWebhookEvent.provider == "tricsoftpay",
-            PaymentWebhookEvent.event_reference == event_reference,
-        )
+    logger.info(
+        "TricsoftPay webhook received: external_id=%s status=%s event_type=%s",
+        external_id,
+        status_value,
+        event_type,
     )
-    existing_event = event_result.scalar_one_or_none()
-    if existing_event is not None:
-        return {"received": True, "verified": True, "external_id": external_id, "status": status_value, "duplicate": True}
 
     transaction_result = await db.execute(
         select(PaymentTransaction).where(PaymentTransaction.external_id == external_id)
     )
     transaction = transaction_result.scalar_one_or_none()
+    if transaction is None:
+        provider_result = await db.execute(
+            select(PaymentTransaction).where(PaymentTransaction.provider_payment_id == external_id)
+        )
+        transaction = provider_result.scalar_one_or_none()
 
-    event_type = str(data.get("transaction_type") or data.get("event_type") or "collection")
+    event_type = str(data.get("transaction_type") or data.get("event_type") or "collection").strip().lower()
+    if event_type == "collection":
+        if external_id.lower().startswith("refund-"):
+            event_type = "refund"
+        elif external_id.lower().startswith("disburse-"):
+            event_type = "disbursement"
+
+    sanitized_payload, raw_payload = redact_webhook_json(raw_body)
     event = PaymentWebhookEvent(
         provider="tricsoftpay",
         event_reference=event_reference,
         event_type=event_type,
-        payload=payload,
+        payload=sanitized_payload,
+        raw_payload=raw_payload,
+        headers=redact_webhook_headers(request),
+        external_id=external_id,
+        status=status_value,
         signature_verified=True,
+        signature_valid=True,
+        http_response_code=200,
         processing_status="processing",
     )
-    db.add(event)
 
-    if transaction is not None:
-        transaction.status = status_value
-        transaction.provider_response = payload
-        if status_value == "success":
-            transaction.confirmed_at = __import__("datetime").datetime.utcnow()
-            transaction.failure_reason = None
-        else:
-            transaction.failure_reason = str(data.get("failure_reason") or data.get("message") or "Payment failed")
+    try:
+        db.add(event)
+        await db.flush()
+    except IntegrityError:
+        await db.rollback()
+        return {
+            "received": True,
+            "verified": True,
+            "external_id": external_id,
+            "status": status_value,
+            "duplicate": True,
+        }
 
-        if status_value == "success" and transaction.payment_id:
-            payment_result = await db.execute(select(Payment).where(Payment.payment_id == transaction.payment_id))
-            payment = payment_result.scalar_one_or_none()
-            if payment is not None and payment.payment_status != "Paid":
-                payment.payment_status = "Paid"
-                payment.verified_at = __import__("datetime").datetime.utcnow()
-                payment.gateway_response = json.dumps(payload)
-                db.add(payment)
+    try:
+        if transaction is not None:
+            await apply_terminal_payment_state(db, transaction, event_type, status_value, payload)
 
-                if payment.reference_type == "RestaurantOrder":
-                    from app.models import RestaurantOrder
-                    result = await db.execute(select(RestaurantOrder).where(RestaurantOrder.order_id == payment.reference_id))
-                    business_record = result.scalar_one_or_none()
-                    if business_record:
-                        business_record.amount_paid += payment.amount_paid
-                        business_record.balance_due = business_record.total_amount - business_record.amount_paid
-                        business_record.payment_status = "Paid" if business_record.balance_due <= 0 else "PartiallyPaid"
-                        db.add(business_record)
-                elif payment.reference_type == "AccommodationReservation":
-                    from app.models import AccommodationReservation
-                    result = await db.execute(select(AccommodationReservation).where(AccommodationReservation.reservation_id == payment.reference_id))
-                    business_record = result.scalar_one_or_none()
-                    if business_record:
-                        business_record.amount_paid += payment.amount_paid
-                        business_record.balance_due = business_record.total_amount - business_record.amount_paid
-                        business_record.payment_status = "Paid" if business_record.balance_due <= 0 else "PartiallyPaid"
-                        db.add(business_record)
-                elif payment.reference_type == "ConferenceReservation":
-                    from app.models import ConferenceReservation
-                    result = await db.execute(select(ConferenceReservation).where(ConferenceReservation.conference_res_id == payment.reference_id))
-                    business_record = result.scalar_one_or_none()
-                    if business_record:
-                        business_record.amount_paid += payment.amount_paid
-                        business_record.balance_due = business_record.total_amount - business_record.amount_paid
-                        business_record.payment_status = "Paid" if business_record.balance_due <= 0 else "PartiallyPaid"
-                        db.add(business_record)
+        event.processing_status = "processed"
+        event.processed_at = datetime.utcnow()
+        await db.commit()
+        logger.info(
+            "TricsoftPay webhook processed: external_id=%s status=%s event_type=%s local_transaction_updated=%s",
+            external_id,
+            status_value,
+            event_type,
+            transaction is not None,
+        )
+    except Exception:
+        await db.rollback()
+        logger.exception("Failed to process TricsoftPay webhook: event_reference=%s", event_reference)
+        raise HTTPException(
+            status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Temporary webhook processing failure",
+        )
 
-    event.processing_status = "processed"
-    event.processed_at = __import__("datetime").datetime.utcnow()
-    await db.commit()
-    if transaction is not None:
-        await db.refresh(transaction)
     return {
         "received": True,
         "verified": True,
@@ -574,3 +780,152 @@ async def handle_gateway_webhook(
         "status": status_value,
         "local_transaction_updated": transaction is not None,
     }
+
+
+@router.get("/webhooks/events")
+async def list_gateway_webhook_events(
+    external_id: Optional[str] = None,
+    limit: int = 50,
+    db: AsyncSession = Depends(get_db),
+) -> Dict[str, Any]:
+    """List redacted webhook audit records for operators and diagnostics."""
+    limit = min(max(limit, 1), 200)
+    statement = select(PaymentWebhookEvent).order_by(PaymentWebhookEvent.received_at.desc()).limit(limit)
+    if external_id:
+        statement = select(PaymentWebhookEvent).where(
+            PaymentWebhookEvent.external_id == external_id.strip()
+        ).order_by(PaymentWebhookEvent.received_at.desc()).limit(limit)
+
+    result = await db.execute(statement)
+    events = result.scalars().all()
+    return {
+        "count": len(events),
+        "events": [
+            {
+                "event_reference": event.event_reference,
+                "event_type": event.event_type,
+                "external_id": event.external_id,
+                "status": event.status,
+                "signature_valid": event.signature_valid,
+                "processing_status": event.processing_status,
+                "processing_error": event.processing_error,
+                "received_at": event.received_at.isoformat() if event.received_at else None,
+                "processed_at": event.processed_at.isoformat() if event.processed_at else None,
+            }
+            for event in events
+        ],
+    }
+
+
+def extract_webhook_fields(payload: Dict[str, Any]) -> tuple[Optional[str], Optional[str], str]:
+    """Extract external_id/status/event_type from documented and nested envelopes."""
+    data = payload.get("data")
+    candidates: list[Dict[str, Any]] = []
+    if isinstance(data, dict):
+        candidates.append(data)
+    for key in ("payment", "transaction", "refund", "disbursement", "result"):
+        value = payload.get(key)
+        if isinstance(value, dict):
+            candidates.append(value)
+    candidates.append(payload)
+
+    external_id: Optional[str] = None
+    status_value: Optional[str] = None
+    event_type = "collection"
+
+    for candidate in candidates:
+        if external_id is None:
+            for key in ("external_id", "externalId", "reference", "external_reference"):
+                value = candidate.get(key)
+                if value not in (None, "", " "):
+                    external_id = str(value).strip()
+                    break
+        if status_value is None:
+            for key in ("status", "state"):
+                value = candidate.get(key)
+                if value not in (None, "", " "):
+                    status_value = str(value).strip().lower()
+                    break
+
+        for key in ("transaction_type", "event_type", "type"):
+            value = candidate.get(key)
+            if isinstance(value, str) and value.strip():
+                event_type = value.strip().lower()
+                break
+
+    if event_type in {"collection", "payment", "transaction"}:
+        if external_id and external_id.lower().startswith("refund-"):
+            event_type = "refund"
+        elif external_id and external_id.lower().startswith("disburse-"):
+            event_type = "disbursement"
+
+    return external_id, status_value, event_type
+
+
+async def apply_terminal_payment_state(
+    db: AsyncSession,
+    transaction: PaymentTransaction,
+    event_type: str,
+    status_value: str,
+    payload: Dict[str, Any],
+) -> bool:
+    """Apply a verified terminal status exactly once to local payment records."""
+    if status_value not in {"success", "failed"}:
+        return False
+
+    changed = transaction.status != status_value
+    transaction.status = status_value
+    transaction.provider_response = payload
+
+    if status_value == "success":
+        transaction.confirmed_at = datetime.utcnow()
+        transaction.failure_reason = None
+    else:
+        transaction.failure_reason = str(payload.get("failure_reason") or payload.get("message") or "Payment failed")
+
+    if event_type == "refund" and transaction.payment_id:
+        refunds_result = await db.execute(select(PaymentRefund).where(PaymentRefund.payment_id == transaction.payment_id))
+        for refund_record in refunds_result.scalars().all():
+            if refund_record.status.lower() == "pending":
+                refund_record.status = "Processed" if status_value == "success" else "Failed"
+                refund_record.processed_at = datetime.utcnow()
+                db.add(refund_record)
+
+        payment_result = await db.execute(select(Payment).where(Payment.payment_id == transaction.payment_id))
+        payment = payment_result.scalar_one_or_none()
+        if payment is not None:
+            payment.payment_status = "Refunded" if status_value == "success" else payment.payment_status
+            payment.gateway_response = json.dumps(payload)
+            db.add(payment)
+
+    elif event_type == "collection" and status_value == "success" and transaction.payment_id:
+        payment_result = await db.execute(select(Payment).where(Payment.payment_id == transaction.payment_id))
+        payment = payment_result.scalar_one_or_none()
+        if payment is not None and payment.payment_status != "Paid":
+            payment.payment_status = "Paid"
+            payment.verified_at = datetime.utcnow()
+            payment.gateway_response = json.dumps(payload)
+            db.add(payment)
+
+            if payment.reference_type == "RestaurantOrder":
+                from app.models import RestaurantOrder
+                result = await db.execute(select(RestaurantOrder).where(RestaurantOrder.order_id == payment.reference_id))
+                business_record = result.scalar_one_or_none()
+            elif payment.reference_type == "AccommodationReservation":
+                from app.models import AccommodationReservation
+                result = await db.execute(select(AccommodationReservation).where(AccommodationReservation.reservation_id == payment.reference_id))
+                business_record = result.scalar_one_or_none()
+            elif payment.reference_type == "ConferenceReservation":
+                from app.models import ConferenceReservation
+                result = await db.execute(select(ConferenceReservation).where(ConferenceReservation.conference_res_id == payment.reference_id))
+                business_record = result.scalar_one_or_none()
+            else:
+                business_record = None
+
+            if business_record is not None:
+                business_record.amount_paid += payment.amount_paid
+                business_record.balance_due = business_record.total_amount - business_record.amount_paid
+                business_record.payment_status = "Paid" if business_record.balance_due <= 0 else "PartiallyPaid"
+                db.add(business_record)
+
+    return changed
