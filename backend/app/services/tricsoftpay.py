@@ -248,6 +248,11 @@ class SeyeyaPayGateway:
 
         payload: Dict[str, Any] = {"provider_code": provider_code, "amount": normalized_amount}
 
+        if external_id:
+            normalized_external_id = external_id.strip()
+            if normalized_external_id:
+                payload["external_id"] = normalized_external_id
+
         if provider_code in {"mtn_ug", "airtel_ug"}:
             if not customer_phone:
                 raise ValueError("customer_phone is required for mobile money collections")
@@ -305,7 +310,10 @@ class SeyeyaPayGateway:
         phone_number = phone_number.strip().replace(" ", "")
         if not phone_number.isdigit() or not phone_number.startswith("256"):
             raise ValueError("customer_phone must contain digits and start with country code 256")
-        payload = {"provider_code": provider_code, "amount": int(amount), "customer_phone": phone_number, "external_id": external_id}
+        normalized_external_id = str(external_id).strip()
+        if not normalized_external_id:
+            raise ValueError("external_id is required for disbursements")
+        payload = {"provider_code": provider_code, "amount": int(amount), "customer_phone": phone_number, "external_id": normalized_external_id}
         if recipient_name:
             payload["recipient_name"] = recipient_name
         if description:
@@ -346,7 +354,9 @@ class SeyeyaPayGateway:
         if reason:
             payload["reason"] = reason
         if external_id:
-            payload["external_id"] = external_id
+            normalized_external_id = str(external_id).strip()
+            if normalized_external_id:
+                payload["external_id"] = normalized_external_id
         return await self._request("POST", "/payments/refund/", json_body=payload)
 
     async def create_payment_link(self, amount: int, currency: str, description: str, external_id: str, customer_email: Optional[str] = None, redirect_url: Optional[str] = None) -> Dict[str, Any]:

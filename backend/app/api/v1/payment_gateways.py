@@ -111,7 +111,7 @@ class GatewayDisbursementRequest(BaseModel):
     provider_code: str = Field(..., description="Recipient provider code, for example mtn_ug or airtel_ug")
     amount: int = Field(..., gt=0)
     customer_phone: Optional[str] = Field(default=None, description="Recipient phone number in digits, e.g. 256700000000")
-    external_id: str = Field(..., min_length=1)
+    external_id: Optional[str] = Field(default=None, min_length=1)
     description: Optional[str] = None
     recipient_name: Optional[str] = Field(default=None, min_length=1)
     recipient_phone: Optional[str] = Field(default=None, min_length=1)
@@ -436,14 +436,16 @@ async def create_gateway_disbursement(
 ) -> Dict[str, Any]:
     """Send funds to a recipient using the Seyeya Pay disbursement API."""
 
+    external_id = (payload.external_id or f"disburse-{uuid.uuid4().hex}").strip()
+
     existing = await db.execute(
-        select(PaymentTransaction).where(PaymentTransaction.external_id == payload.external_id)
+        select(PaymentTransaction).where(PaymentTransaction.external_id == external_id)
     )
     if existing.scalar_one_or_none() is not None:
         raise HTTPException(status_code=http_status.HTTP_409_CONFLICT, detail="A disbursement with this external_id already exists")
 
     transaction = PaymentTransaction(
-        external_id=payload.external_id,
+        external_id=external_id,
         provider="tricsoftpay",
         user_id=None,
         payment_method="mobile_money",
@@ -459,7 +461,7 @@ async def create_gateway_disbursement(
         provider_response = await gateway.create_disbursement(
             provider_code=payload.provider_code,
             amount=payload.amount,
-            external_id=payload.external_id,
+            external_id=external_id,
             customer_phone=payload.customer_phone,
             recipient_name=payload.recipient_name,
             recipient_phone=payload.recipient_phone,
@@ -634,9 +636,13 @@ async def verify_gateway_webhook(
 ) -> Dict[str, Any]:
     """Validate a Seyeya Pay webhook using the raw request body and HMAC signature."""
     raw_body = await request.body()
+    signature, received_header_names = resolve_webhook_signature(request, signature)
 
     if not signature:
-        logger.warning("TricsoftPay webhook rejected: missing x-webhook-signature header")
+        logger.warning(
+            "TricsoftPay webhook rejected: missing signature header; received_headers=%s",
+            received_header_names,
+        )
         raise HTTPException(status_code=http_status.HTTP_401_UNAUTHORIZED, detail="Missing webhook signature")
 
     if not verify_seyeya_pay_webhook_signature(raw_body, signature):
@@ -653,18 +659,11 @@ async def verify_gateway_webhook(
     if not isinstance(payload, dict):
         raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail="Invalid payload")
 
-    data = payload.get("data")
-    if not isinstance(data, dict):
+    external_id, status_value, event_type = extract_webhook_fields(payload)
+    if not external_id or status_value not in {"success", "failed"}:
         raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail="Invalid payload")
 
-    external_id = data.get("external_id")
-    status_value = data.get("status")
-    if not isinstance(external_id, str) or not external_id.strip():
-        raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail="Invalid payload")
-    if not isinstance(status_value, str) or status_value not in {"success", "failed"}:
-        raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail="Invalid payload")
-
-    external_id = external_id.strip()
+    external_id = str(external_id).strip()
     return {"received": True, "verified": True, "external_id": external_id, "status": status_value}
 
 
@@ -676,9 +675,13 @@ async def handle_gateway_webhook(
 ) -> Dict[str, Any]:
     """Accept a verified TricsoftPay webhook and apply terminal status once."""
     raw_body = await request.body()
+    signature, received_header_names = resolve_webhook_signature(request, signature)
 
     if not signature:
-        logger.warning("TricsoftPay webhook rejected: missing x-webhook-signature header")
+        logger.warning(
+            "TricsoftPay webhook rejected: missing signature header; received_headers=%s",
+            received_header_names,
+        )
         raise HTTPException(status_code=http_status.HTTP_401_UNAUTHORIZED, detail="Missing webhook signature")
     if not verify_seyeya_pay_webhook_signature(raw_body, signature):
         logger.warning(
@@ -693,13 +696,6 @@ async def handle_gateway_webhook(
         raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail="Invalid JSON webhook payload") from exc
     if not isinstance(payload, dict):
         raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail="Invalid payload")
-
-    data = payload.get("data")
-    if not isinstance(data, dict):
-        raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail="Invalid payload")
-
-    external_id = data.get("external_id")
-    status_value = data.get("status")
 
     external_id, status_value, event_type = extract_webhook_fields(payload)
     if not external_id or status_value not in {"success", "failed"}:
@@ -725,8 +721,7 @@ async def handle_gateway_webhook(
         )
         transaction = provider_result.scalar_one_or_none()
 
-    event_type = str(data.get("transaction_type") or data.get("event_type") or "collection").strip().lower()
-    if event_type == "collection":
+    if event_type in {"collection", "payment", "transaction"}:
         if external_id.lower().startswith("refund-"):
             event_type = "refund"
         elif external_id.lower().startswith("disburse-"):
@@ -828,48 +823,28 @@ async def list_gateway_webhook_events(
 
 
 def extract_webhook_fields(payload: Dict[str, Any]) -> tuple[Optional[str], Optional[str], str]:
-    """Extract external_id/status/event_type from documented and nested envelopes."""
+    """Extract the documented TricsoftPay webhook fields exactly."""
     data = payload.get("data")
-    candidates: list[Dict[str, Any]] = []
-    if isinstance(data, dict):
-        candidates.append(data)
-    for key in ("payment", "transaction", "refund", "disbursement", "result"):
-        value = payload.get(key)
-        if isinstance(value, dict):
-            candidates.append(value)
-    candidates.append(payload)
+    if not isinstance(data, dict):
+        return None, None, "collection"
 
-    external_id: Optional[str] = None
-    status_value: Optional[str] = None
+    external_id = data.get("external_id")
+    status_value = data.get("status")
+
+    normalized_external_id = str(external_id).strip() if external_id not in (None, "", " ") else None
+    normalized_status = status_value if isinstance(status_value, str) and status_value in {"success", "failed"} else None
+
+    if normalized_status not in {"success", "failed"}:
+        normalized_status = None
+
     event_type = "collection"
-
-    for candidate in candidates:
-        if external_id is None:
-            for key in ("external_id", "externalId", "reference", "external_reference"):
-                value = candidate.get(key)
-                if value not in (None, "", " "):
-                    external_id = str(value).strip()
-                    break
-        if status_value is None:
-            for key in ("status", "state"):
-                value = candidate.get(key)
-                if value not in (None, "", " "):
-                    status_value = str(value).strip().lower()
-                    break
-
-        for key in ("transaction_type", "event_type", "type"):
-            value = candidate.get(key)
-            if isinstance(value, str) and value.strip():
-                event_type = value.strip().lower()
-                break
-
-    if event_type in {"collection", "payment", "transaction"}:
-        if external_id and external_id.lower().startswith("refund-"):
+    if normalized_external_id:
+        if normalized_external_id.lower().startswith("refund-"):
             event_type = "refund"
-        elif external_id and external_id.lower().startswith("disburse-"):
+        elif normalized_external_id.lower().startswith("disburse-"):
             event_type = "disbursement"
 
-    return external_id, status_value, event_type
+    return normalized_external_id, normalized_status, event_type
 
 
 async def apply_terminal_payment_state(
@@ -939,3 +914,12 @@ async def apply_terminal_payment_state(
                 db.add(business_record)
 
     return changed
+
+
+def resolve_webhook_signature(request: Request, signature: Optional[str] = None) -> tuple[Optional[str], list[str]]:
+    """Resolve only the documented provider signature header; never accept unsigned webhooks."""
+    received_names = sorted(str(name).lower() for name in request.headers.keys())
+    value = signature or request.headers.get("x-webhook-signature")
+    if value is not None and value.strip():
+        return value.strip(), received_names
+    return None, received_names
