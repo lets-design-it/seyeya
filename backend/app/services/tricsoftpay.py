@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from typing import Any, Dict, Optional
+from urllib.parse import quote
 
 import httpx
 import pycountry
@@ -169,7 +170,15 @@ class SeyeyaPayGateway:
         normalized["status"] = cls._normalize_provider_status(provider_status)
         return normalized
 
-    async def _request(self, method: str, path: str, *, json_body: Optional[Dict[str, Any]] = None, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    async def _request(
+        self,
+        method: str,
+        path: str,
+        *,
+        json_body: Optional[Dict[str, Any]] = None,
+        params: Optional[Dict[str, Any]] = None,
+        normalize_response: bool = True,
+    ) -> Dict[str, Any]:
         kwargs: Dict[str, Any] = {
             "headers": {
                 "Authorization": self.get_auth_header(),
@@ -204,11 +213,10 @@ class SeyeyaPayGateway:
             data = None
 
         logger.info(
-            "TricsoftPay outbound response: method=%s url=%s http_status=%s body=%s",
+            "TricsoftPay outbound response: method=%s url=%s http_status=%s",
             method,
             f"{self.base_url}{path}",
             response.status_code,
-            raw_body[:2000],
         )
 
         if response.status_code >= 400:
@@ -221,7 +229,9 @@ class SeyeyaPayGateway:
             raise ValueError(self._safe_provider_error(response.status_code, data))
 
         if isinstance(data, dict):
-            return self._normalize_response_payload(data, http_status=response.status_code)
+            if normalize_response:
+                return self._normalize_response_payload(data, http_status=response.status_code)
+            return data
         return {"status": "pending", "provider_status": None, "http_status": response.status_code, "payment_id": None, "action_url": None}
 
     async def create_collection(
@@ -321,19 +331,87 @@ class SeyeyaPayGateway:
         return await self._request("POST", "/payments/disburse/", json_body=payload)
 
     async def list_transactions(self, page: int = 1, page_size: int = 25, status: Optional[str] = None, external_id: Optional[str] = None, limit: Optional[int] = None, offset: Optional[int] = None) -> Dict[str, Any]:
+        page = int(page)
+        page_size = int(page_size)
+        if page < 1:
+            raise ValueError("page must be greater than or equal to 1")
+        if page_size < 1:
+            raise ValueError("page_size must be greater than or equal to 1")
         if limit is not None:
-            page_size = limit
-        if offset is not None and page_size:
+            page_size = int(limit)
+            if page_size < 1:
+                raise ValueError("limit must be greater than or equal to 1")
+        if offset is not None:
+            if offset < 0:
+                raise ValueError("offset must be greater than or equal to 0")
             page = (offset // page_size) + 1
-        params = {"page": page, "page_size": page_size}
+
+        params: Dict[str, Any] = {"page": page, "page_size": page_size}
+
         if status:
-            params["status"] = status
-        if external_id:
-            params["external_id"] = external_id
-        return await self._request("GET", "/payments/", params=params)
+            normalized_status = str(status).strip().lower()
+            provider_statuses = {
+                "pending": "pending",
+                "success": "success",
+                "successful": "success",
+                "failed": "failure",
+                "failure": "failure",
+            }
+            if normalized_status not in provider_statuses:
+                raise ValueError("status must be pending, successful, or failed")
+            params["status"] = provider_statuses[normalized_status]
+            return await self._request("GET", "/payments/", params=params, normalize_response=False)
+
+        try:
+            return await self._request("GET", "/payments/", params=params, normalize_response=False)
+        except ValueError as unfiltered_error:
+            if "internal error" not in str(unfiltered_error).lower():
+                raise
+
+        combined_payload: Dict[str, Any] = {"count": 0, "next": None, "previous": None, "results": []}
+        combined_results: list[Any] = []
+        any_status_succeeded = False
+
+        for provider_status in ("pending", "success", "failure"):
+            try:
+                response = await self._request(
+                    "GET",
+                    "/payments/",
+                    params={"page": page, "page_size": page_size, "status": provider_status},
+                    normalize_response=False,
+                )
+            except ValueError:
+                continue
+
+            any_status_succeeded = True
+            if isinstance(response, dict):
+                response_results = None
+                for key in ("results", "data", "items", "transactions"):
+                    value = response.get(key)
+                    if isinstance(value, list):
+                        response_results = value
+                        break
+                if response_results:
+                    combined_results.extend(response_results)
+
+                response_count = response.get("count")
+                if isinstance(response_count, int):
+                    combined_payload["count"] += response_count
+
+        if not any_status_succeeded:
+            raise unfiltered_error
+
+        combined_payload["results"] = combined_results[:page_size]
+        return combined_payload
 
     async def get_payment(self, payment_id: int | str) -> Dict[str, Any]:
-        return await self._request("GET", f"/payments/{payment_id}")
+        normalized_payment_id = str(payment_id).strip()
+        if not normalized_payment_id:
+            raise ValueError("payment_id is required")
+        if normalized_payment_id.lower() in {"string", "null", "none", "undefined"}:
+            raise ValueError("payment_id is invalid")
+        encoded_payment_id = quote(normalized_payment_id, safe="")
+        return await self._request("GET", f"/payments/{encoded_payment_id}", normalize_response=False)
 
     async def check_transaction_status(self, payment_id: int | str) -> Dict[str, Any]:
         if payment_id in (None, "", " "):
