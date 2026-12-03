@@ -10,7 +10,6 @@ from app.api.v1.auth import router as auth_router
 from app.api.v1.restaurant import router as restaurant_router
 from app.api.v1.accommodation import router as accommodation_router
 from app.api.v1.conference import router as conference_router
-from app.api.v1.payments import router as payments_router
 from app.api.v1.crm import router as crm_router
 from app.api.v1.roles import router as roles_router
 from fastapi.staticfiles import StaticFiles
@@ -174,7 +173,6 @@ app.include_router(auth_router)
 app.include_router(restaurant_router)
 app.include_router(accommodation_router)
 app.include_router(conference_router)
-app.include_router(payments_router)
 app.include_router(crm_router)
 app.include_router(roles_router)
 app.include_router(payment_methods_router)

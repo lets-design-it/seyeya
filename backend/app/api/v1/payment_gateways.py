@@ -7,9 +7,9 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, Body, Depends, Header, HTTPException, Request, status as http_status
+from fastapi import APIRouter, Body, Depends, Header, HTTPException, Request, Response, status as http_status
 from pydantic import BaseModel, Field, model_validator
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -108,10 +108,10 @@ class GatewayCollectRequest(BaseModel):
 
 
 class GatewayDisbursementRequest(BaseModel):
-    provider_code: str = Field(..., description="Recipient provider code, for example mtn_ug or airtel_ug")
-    amount: int = Field(..., gt=0)
+    provider_code: str = Field(..., description="Recipient provider code: mtn_ug or airtel_ug")
+    amount: int = Field(..., gt=0, description="Disbursement amount in whole UGX")
     customer_phone: Optional[str] = Field(default=None, description="Recipient phone number in digits, e.g. 256700000000")
-    external_id: Optional[str] = Field(default=None, min_length=1)
+    external_id: str = Field(..., min_length=1, description="Unique ID for this disbursement")
     description: Optional[str] = None
     recipient_name: Optional[str] = Field(default=None, min_length=1)
     recipient_phone: Optional[str] = Field(default=None, min_length=1)
@@ -131,12 +131,18 @@ class GatewayDisbursementRequest(BaseModel):
 
     @model_validator(mode="after")
     def validate_disbursement_payload(self):
+        self.provider_code = str(self.provider_code).strip().lower()
         allowed_providers = {"mtn_ug", "airtel_ug"}
         if self.provider_code not in allowed_providers:
             raise ValueError("Disbursements currently support mtn_ug or airtel_ug")
 
+        normalized_external_id = str(self.external_id).strip()
+        if not normalized_external_id or normalized_external_id.lower() in {"string", "null", "none", "undefined"}:
+            raise ValueError("external_id is required")
+        self.external_id = normalized_external_id
+
         if not self.customer_phone and not self.recipient_phone:
-            raise ValueError("Either customer_phone or recipient_phone is required")
+            raise ValueError("customer_phone is required")
 
         self.customer_phone = self._normalize_phone(self.customer_phone or self.recipient_phone)
         if self.recipient_phone:
@@ -241,7 +247,7 @@ async def collect_with_gateway(
 ) -> Dict[str, Any]:
     """Create and persist a pending collection transaction."""
 
-    external_id = (payload.external_id or f"collect-{uuid.uuid4().hex}").strip()
+    external_id = payload.external_id.strip()
     existing = await db.execute(
         select(PaymentTransaction).where(PaymentTransaction.external_id == external_id)
     )
@@ -271,6 +277,7 @@ async def collect_with_gateway(
     )
     db.add(transaction)
 
+    gateway = None
     try:
         gateway = create_gateway_client(credentials)
         response = await gateway.create_collection(
@@ -340,20 +347,25 @@ async def list_gateway_transactions(
     external_id: Optional[str] = None,
     credentials: tuple[str, str] = Depends(get_tricsoftpay_credentials),
 ) -> Dict[str, Any]:
-    """List recent transactions directly from the TricsoftPay API."""
+    """List transactions directly from TricsoftPay with paginated provider data."""
+    if page < 1:
+        raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail="page must be greater than or equal to 1")
+    if page_size < 1:
+        raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail="page_size must be greater than or equal to 1")
+    if offset < 0:
+        raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail="offset must be greater than or equal to 0")
+
     gateway = create_gateway_client(credentials)
-    if limit is not None:
-        page_size = limit
-    if offset and page_size:
-        page = (offset // page_size) + 1
-
-    effective_status = status or transaction_status
-    if effective_status:
-        effective_status = effective_status.strip().lower()
-        if effective_status == "success":
-            effective_status = "successful"
-
     try:
+        if limit is not None:
+            page_size = limit
+        if offset:
+            page = (offset // page_size) + 1
+
+        effective_status = status or transaction_status
+        if effective_status:
+            effective_status = effective_status.strip().lower()
+
         return await gateway.list_transactions(
             page=page,
             page_size=page_size,
@@ -365,24 +377,63 @@ async def list_gateway_transactions(
     except ConnectionError as exc:
         raise HTTPException(status_code=http_status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
     except ValueError as exc:
-        if "internal error" in str(exc).lower():
-            raise HTTPException(status_code=http_status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
-        raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        message = str(exc)
+        if "internal error" in message.lower() or "transaction service" in message.lower():
+            raise HTTPException(status_code=http_status.HTTP_502_BAD_GATEWAY, detail=message) from exc
+        if "authentication failed" in message.lower():
+            raise HTTPException(status_code=http_status.HTTP_401_UNAUTHORIZED, detail=message) from exc
+        raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail=message) from exc
+    finally:
+        await gateway.close()
 
 
 @router.get("/transactions/{payment_id}")
 async def get_gateway_transaction(
     payment_id: str,
     credentials: tuple[str, str] = Depends(get_tricsoftpay_credentials),
+    db: AsyncSession = Depends(get_db),
 ) -> Dict[str, Any]:
-    """Retrieve a payment using the provider payment details API."""
-    if not payment_id or payment_id.strip() == "":
+    """Retrieve read-only provider details for a provider or local payment identifier."""
+    normalized_payment_id = (payment_id or "").strip()
+    if not normalized_payment_id or normalized_payment_id.lower() in {"string", "null", "none", "undefined"}:
         raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail="payment_id is required")
+
+    resolved_payment_id = normalized_payment_id
+    local_transaction = await db.execute(
+        select(PaymentTransaction).where(
+            (PaymentTransaction.provider_payment_id == normalized_payment_id)
+            | (PaymentTransaction.external_id == normalized_payment_id)
+        )
+    )
+    transaction = local_transaction.scalar_one_or_none()
+
+    if transaction is None and normalized_payment_id.isdigit():
+        local_transaction = await db.execute(
+            select(PaymentTransaction).where(PaymentTransaction.id == int(normalized_payment_id))
+        )
+        transaction = local_transaction.scalar_one_or_none()
+
+    if transaction is not None and transaction.provider_payment_id:
+        resolved_payment_id = str(transaction.provider_payment_id)
+
+    gateway = create_gateway_client(credentials)
     try:
-        gateway = create_gateway_client(credentials)
-        return await gateway.get_payment(payment_id)
+        return await gateway.get_payment(resolved_payment_id)
+    except TimeoutError as exc:
+        raise HTTPException(status_code=http_status.HTTP_504_GATEWAY_TIMEOUT, detail=str(exc)) from exc
+    except ConnectionError as exc:
+        raise HTTPException(status_code=http_status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
     except ValueError as exc:
-        raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        message = str(exc)
+        if "authentication failed" in message.lower():
+            raise HTTPException(status_code=http_status.HTTP_401_UNAUTHORIZED, detail=message) from exc
+        if "endpoint not found" in message.lower():
+            raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail=message) from exc
+        if "internal error" in message.lower() or "transaction service" in message.lower():
+            raise HTTPException(status_code=http_status.HTTP_502_BAD_GATEWAY, detail=message) from exc
+        raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail=message) from exc
+    finally:
+        await gateway.close()
 
 
 @router.post("/status")
@@ -427,16 +478,16 @@ async def get_gateway_transaction_status(
         raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
-@router.post("/disburse")
-@router.post("/disbursements")
+@router.post("/disburse", status_code=http_status.HTTP_201_CREATED)
+@router.post("/disbursements", status_code=http_status.HTTP_201_CREATED)
 async def create_gateway_disbursement(
     payload: GatewayDisbursementRequest = Body(...),
     credentials: tuple[str, str] = Depends(get_tricsoftpay_credentials),
     db: AsyncSession = Depends(get_db),
 ) -> Dict[str, Any]:
-    """Send funds to a recipient using the Seyeya Pay disbursement API."""
+    """Send funds to a recipient using the TricsoftPay disbursement API."""
 
-    external_id = (payload.external_id or f"disburse-{uuid.uuid4().hex}").strip()
+    external_id = payload.external_id.strip()
 
     existing = await db.execute(
         select(PaymentTransaction).where(PaymentTransaction.external_id == external_id)
@@ -456,6 +507,7 @@ async def create_gateway_disbursement(
     )
     db.add(transaction)
 
+    gateway = None
     try:
         gateway = create_gateway_client(credentials)
         provider_response = await gateway.create_disbursement(
@@ -473,6 +525,9 @@ async def create_gateway_disbursement(
         transaction.provider_payment_id = str(payment_id) if payment_id else None
         await db.commit()
         await db.refresh(transaction)
+        provider_response.setdefault("backend_status", "pending")
+        provider_response.setdefault("confirmed_by_backend", False)
+        provider_response.setdefault("allow_frontend_success", False)
         return provider_response
     except TimeoutError as exc:
         transaction.status = "failed"
@@ -488,12 +543,20 @@ async def create_gateway_disbursement(
         transaction.status = "failed"
         transaction.failure_reason = str(exc)
         await db.commit()
+        message = str(exc).lower()
+        if "permission" in message or "kyc" in message or "whitelist" in message:
+            raise HTTPException(status_code=http_status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+        if "authentication failed" in message:
+            raise HTTPException(status_code=http_status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
         raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     except Exception as exc:
         transaction.status = "failed"
         transaction.failure_reason = "Unexpected gateway initiation failure"
         await db.commit()
         raise HTTPException(status_code=http_status.HTTP_502_BAD_GATEWAY, detail="Seyeya Pay gateway error") from exc
+    finally:
+        if gateway is not None:
+            await gateway.close()
 
 
 @router.post("/fees/calculate")
@@ -553,6 +616,7 @@ async def refund_gateway_payment(
         )
         db.add(refund_record)
 
+    gateway = None
     try:
         gateway = create_gateway_client(credentials)
         response = await gateway.refund_payment(
@@ -923,3 +987,156 @@ def resolve_webhook_signature(request: Request, signature: Optional[str] = None)
     if value is not None and value.strip():
         return value.strip(), received_names
     return None, received_names
+
+
+@router.get("/local-transactions")
+async def list_local_transactions(
+    page: int = 1,
+    page_size: int = 25,
+    status: Optional[str] = None,
+    customer_id: Optional[int] = None,
+    payment_id: Optional[int] = None,
+    external_id: Optional[str] = None,
+    reconcile_pending: bool = True,
+    credentials: tuple[str, str] = Depends(get_tricsoftpay_credentials),
+    db: AsyncSession = Depends(get_db),
+) -> Dict[str, Any]:
+    """List locally persisted gateway transactions and refresh pending provider statuses."""
+    if page < 1:
+        raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail="page must be greater than or equal to 1")
+    if page_size < 1 or page_size > 100:
+        raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail="page_size must be between 1 and 100")
+
+    normalized_status = status.strip().lower() if status else None
+    if normalized_status:
+        normalized_status = {
+            "successful": "success",
+            "succeeded": "success",
+            "failure": "failed",
+        }.get(normalized_status, normalized_status)
+        if normalized_status not in {"pending", "success", "failed"}:
+            raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail="status must be pending, success, successful, failed, or failure")
+
+    if reconcile_pending:
+        pending_result = await db.execute(
+            select(PaymentTransaction).where(
+                PaymentTransaction.status == "pending",
+                PaymentTransaction.provider_payment_id.isnot(None),
+            ).order_by(PaymentTransaction.created_at.asc()).limit(100)
+        )
+        pending_transactions = pending_result.scalars().all()
+        gateway = create_gateway_client(credentials)
+
+        try:
+            for transaction in pending_transactions:
+                try:
+                    response = await gateway.check_transaction_status(transaction.provider_payment_id)
+                except (TimeoutError, ConnectionError, ValueError):
+                    continue
+
+                provider_status = str(response.get("status", "pending")).strip().lower()
+                provider_status = {
+                    "successful": "success",
+                    "succeeded": "success",
+                    "paid": "success",
+                    "completed": "success",
+                    "failure": "failed",
+                    "rejected": "failed",
+                    "cancelled": "failed",
+                }.get(provider_status, provider_status)
+
+                if provider_status not in {"pending", "success", "failed"}:
+                    provider_status = "pending"
+
+                event_type = "collection"
+                if transaction.external_id.lower().startswith("refund-"):
+                    event_type = "refund"
+                elif transaction.external_id.lower().startswith("disburse-"):
+                    event_type = "disbursement"
+
+                transaction.status = provider_status
+                transaction.provider_response = response
+
+                if provider_status == "success":
+                    transaction.confirmed_at = datetime.utcnow()
+                    transaction.failure_reason = None
+                    await apply_terminal_payment_state(
+                        db,
+                        transaction,
+                        event_type,
+                        "success",
+                        response,
+                    )
+                elif provider_status == "failed":
+                    transaction.failure_reason = str(
+                        response.get("failure_reason")
+                        or response.get("message")
+                        or "Payment failed"
+                    )
+                    await apply_terminal_payment_state(
+                        db,
+                        transaction,
+                        event_type,
+                        "failed",
+                        response,
+                    )
+
+            await db.commit()
+        finally:
+            await gateway.close()
+
+    query = select(PaymentTransaction)
+    if normalized_status:
+        query = query.where(PaymentTransaction.status == normalized_status)
+    if customer_id is not None:
+        query = query.where(PaymentTransaction.customer_id == customer_id)
+    if payment_id is not None:
+        query = query.where(PaymentTransaction.payment_id == payment_id)
+    if external_id:
+        query = query.where(PaymentTransaction.external_id.ilike(f"%{external_id.strip()}%"))
+
+    count_query = select(func.count(PaymentTransaction.id))
+    if normalized_status:
+        count_query = count_query.where(PaymentTransaction.status == normalized_status)
+    if customer_id is not None:
+        count_query = count_query.where(PaymentTransaction.customer_id == customer_id)
+    if payment_id is not None:
+        count_query = count_query.where(PaymentTransaction.payment_id == payment_id)
+    if external_id:
+        count_query = count_query.where(PaymentTransaction.external_id.ilike(f"%{external_id.strip()}%"))
+
+    total = int((await db.execute(count_query)).scalar_one())
+    result = await db.execute(
+        query.order_by(PaymentTransaction.created_at.desc(), PaymentTransaction.id.desc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    )
+    transactions = result.scalars().all()
+
+    def serialize(transaction: PaymentTransaction) -> Dict[str, Any]:
+        return {
+            "id": transaction.id,
+            "external_id": transaction.external_id,
+            "provider": transaction.provider,
+            "provider_payment_id": transaction.provider_payment_id,
+            "user_id": transaction.user_id,
+            "customer_id": transaction.customer_id,
+            "payment_id": transaction.payment_id,
+            "payment_method": transaction.payment_method,
+            "amount": str(transaction.amount),
+            "currency": transaction.currency,
+            "status": transaction.status,
+            "provider_response": transaction.provider_response,
+            "failure_reason": transaction.failure_reason,
+            "created_at": transaction.created_at.isoformat() if transaction.created_at else None,
+            "updated_at": transaction.updated_at.isoformat() if transaction.updated_at else None,
+            "confirmed_at": transaction.confirmed_at.isoformat() if transaction.confirmed_at else None,
+        }
+
+    return {
+        "count": total,
+        "page": page,
+        "page_size": page_size,
+        "total_pages": (total + page_size - 1) // page_size,
+        "results": [serialize(transaction) for transaction in transactions],
+    }
