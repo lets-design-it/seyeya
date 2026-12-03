@@ -519,11 +519,13 @@ class FoodOrder {
     final double rawPaid = double.tryParse(json['amount_paid']?.toString() ?? '0') ?? 0.0;
     final double rawBalance = double.tryParse(json['balance_due']?.toString() ?? '0') ?? 0.0;
 
-    final double itemsSubtotalUSD = cartItems.fold(0.0, (sum, item) => sum + item.totalPrice);
-    final double finalSubtotal = rawSubtotal > 0 ? rawSubtotal : itemsSubtotalUSD;
+    final double itemsInclusiveTotal = cartItems.fold(0.0, (sum, item) => sum + item.totalPrice);
+    final double fallbackTax = double.parse((itemsInclusiveTotal * (18.0 / 118.0)).toStringAsFixed(2));
+    final double fallbackSubtotal = double.parse((itemsInclusiveTotal - fallbackTax).toStringAsFixed(2));
+    final double finalSubtotal = rawSubtotal > 0 ? rawSubtotal : fallbackSubtotal;
     final double finalDelivery = rawDelivery;
-    final double finalTax = rawTax > 0 ? rawTax : (finalSubtotal * 0.18);
-    final double finalTotal = rawTotal > 0 ? rawTotal : (finalSubtotal + finalDelivery + finalTax);
+    final double finalTax = rawTax > 0 ? rawTax : fallbackTax;
+    final double finalTotal = rawTotal > 0 ? rawTotal : double.parse((itemsInclusiveTotal + finalDelivery).toStringAsFixed(2));
 
     final int? ordCustId = json['customer_id'] is int 
         ? json['customer_id'] as int 

@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../../theme/hotel_theme.dart';
 import '../../models/food_item.dart';
 import '../../widgets/glass_widgets.dart';
+import '../../widgets/gateway_payment_dialogs.dart';
 import '../../widgets/order_tracker_sheet.dart';
 import '../../state/app_state.dart';
 import '../main_navigation.dart';
@@ -398,7 +399,7 @@ class _BookingsHistoryScreenState extends State<BookingsHistoryScreen>
                       Column(
                         crossAxisAlignment: CrossAxisAlignment.end,
                         children: [
-                          if (order.amountPaid > 0 || order.balanceDue > 0) ...[
+                          if (order.amountPaid > 0 || order.balanceDue != 0) ...[
                             Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
@@ -413,11 +414,21 @@ class _BookingsHistoryScreenState extends State<BookingsHistoryScreen>
                             Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                Text("Balance: ", style: TextStyle(color: order.balanceDue > 0 ? HotelTheme.accentOrange : LuxuryTheme.textMuted, fontSize: 10)),
                                 Text(
-                                  state.formatPrice(order.balanceDue),
+                                  order.balanceDue < 0 ? "Credit: " : "Balance: ",
                                   style: TextStyle(
-                                    color: order.balanceDue > 0 ? HotelTheme.accentOrange : Colors.white,
+                                    color: order.balanceDue > 0
+                                        ? HotelTheme.accentOrange
+                                        : (order.balanceDue < 0 ? LuxuryTheme.accentEmerald : LuxuryTheme.textMuted),
+                                    fontSize: 10,
+                                  ),
+                                ),
+                                Text(
+                                  state.formatPrice(order.balanceDue < 0 ? order.balanceDue.abs() : order.balanceDue),
+                                  style: TextStyle(
+                                    color: order.balanceDue > 0
+                                        ? HotelTheme.accentOrange
+                                        : (order.balanceDue < 0 ? LuxuryTheme.accentEmerald : Colors.white),
                                     fontWeight: FontWeight.bold,
                                     fontSize: 11,
                                   ),
@@ -430,7 +441,7 @@ class _BookingsHistoryScreenState extends State<BookingsHistoryScreen>
                             state.formatPrice(order.totalPrice),
                             style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 15),
                           ),
-                          const Text("Total Charged", style: TextStyle(color: LuxuryTheme.textMuted, fontSize: 9)),
+                          const Text("Order Total", style: TextStyle(color: LuxuryTheme.textMuted, fontSize: 9)),
                         ],
                       ),
                     ],
@@ -840,167 +851,36 @@ class _BookingsHistoryScreenState extends State<BookingsHistoryScreen>
     );
   }
 
-  void _showPayBalanceSheet(BuildContext context, AppState state, FoodOrder order) {
-    String selectedMethod = 'mobile_money';
-    bool isProcessing = false;
+  Future<void> _showPayBalanceSheet(BuildContext context, AppState state, FoodOrder order) async {
+    final result = await GatewayBalancePaymentSheet.show(context, order);
+    if (result == null || !mounted) return;
 
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (sheetCtx) {
-        return StatefulBuilder(
-          builder: (context, setModalState) {
-            return Container(
-              padding: const EdgeInsets.all(24),
-              decoration: const BoxDecoration(
-                color: LuxuryTheme.surface,
-                borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+    if (result.hasActionUrl) {
+      await GatewayActionUrlDialog.show(context, result);
+      if (!mounted) return;
+    }
+
+    final refNote = result.paymentId != null ? ' (Ref: ${result.paymentId})' : '';
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        backgroundColor: LuxuryTheme.surface,
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        content: Row(
+          children: [
+            Icon(Icons.check_circle_rounded, color: HotelTheme.success, size: 20),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                result.isSuccess
+                    ? "Balance Paid Successfully!$refNote Your order is now fully settled."
+                    : "Payment request initiated$refNote. Complete authorization on your device.",
+                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12),
               ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Center(
-                    child: Container(
-                      width: 40,
-                      height: 4,
-                      decoration: BoxDecoration(
-                        color: Colors.white24,
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  Row(
-                    children: [
-                      const Icon(Icons.account_balance_wallet_rounded, color: LuxuryTheme.primaryGold, size: 22),
-                      const SizedBox(width: 10),
-                      const Text(
-                        "Settle Order Balance",
-                        style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 17),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    "Order Ref: ${order.orderReference}",
-                    style: const TextStyle(color: LuxuryTheme.textMuted, fontSize: 12),
-                  ),
-                  const Divider(color: Colors.white10, height: 24),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      const Text("Total Order Price", style: TextStyle(color: Colors.white70, fontSize: 13)),
-                      Text(state.formatPrice(order.totalPrice), style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600)),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      const Text("Deposit Already Paid", style: TextStyle(color: LuxuryTheme.primaryGold, fontSize: 13)),
-                      Text(state.formatPrice(order.amountPaid), style: const TextStyle(color: LuxuryTheme.primaryGold, fontSize: 13, fontWeight: FontWeight.bold)),
-                    ],
-                  ),
-                  const Divider(color: Colors.white10, height: 20),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text("REMAINING BALANCE DUE", style: TextStyle(color: HotelTheme.accentOrange, fontWeight: FontWeight.bold, fontSize: 13)),
-                      Text(
-                        state.formatPrice(order.balanceDue),
-                        style: TextStyle(color: HotelTheme.accentOrange, fontWeight: FontWeight.w900, fontSize: 18),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 20),
-                  const Text("Payment Method", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13)),
-                  const SizedBox(height: 10),
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.phone_android_rounded, color: LuxuryTheme.primaryGold),
-                    title: const Text("Mobile Money (MTN / Airtel)", style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold)),
-                    subtitle: const Text("Instant USSD Prompt to handset", style: TextStyle(color: Colors.white54, fontSize: 11)),
-                    trailing: Radio<String>(
-                      value: 'mobile_money',
-                      groupValue: selectedMethod,
-                      activeColor: LuxuryTheme.primaryGold,
-                      onChanged: (val) => setModalState(() => selectedMethod = val!),
-                    ),
-                  ),
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.credit_card_rounded, color: LuxuryTheme.primaryGold),
-                    title: const Text("Saved Card / Visa", style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold)),
-                    subtitle: const Text("Charged directly to account", style: TextStyle(color: Colors.white54, fontSize: 11)),
-                    trailing: Radio<String>(
-                      value: 'card',
-                      groupValue: selectedMethod,
-                      activeColor: LuxuryTheme.primaryGold,
-                      onChanged: (val) => setModalState(() => selectedMethod = val!),
-                    ),
-                  ),
-                  const SizedBox(height: 20),
-                  SizedBox(
-                    width: double.infinity,
-                    height: 50,
-                    child: ElevatedButton(
-                      onPressed: isProcessing
-                          ? null
-                          : () async {
-                              setModalState(() => isProcessing = true);
-                              HapticFeedback.mediumImpact();
-                              await state.updateFoodOrderPayment(
-                                order.id,
-                                order.totalPrice,
-                                "Paid",
-                              );
-                              if (mounted) {
-                                Navigator.pop(sheetCtx);
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(
-                                    backgroundColor: LuxuryTheme.surface,
-                                    behavior: SnackBarBehavior.floating,
-                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                                    content: Row(
-                                      children: [
-                                        Icon(Icons.check_circle_rounded, color: HotelTheme.success, size: 20),
-                                        const SizedBox(width: 10),
-                                        const Expanded(
-                                          child: Text(
-                                            "Balance Paid Successfully! Your order is now fully settled.",
-                                            style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                );
-                              }
-                            },
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: LuxuryTheme.primaryGold,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                      ),
-                      child: isProcessing
-                          ? const SizedBox(
-                              width: 20,
-                              height: 20,
-                              child: CircularProgressIndicator(color: Colors.black, strokeWidth: 2),
-                            )
-                          : Text(
-                              "PAY ${state.formatPrice(order.balanceDue)} NOW",
-                              style: const TextStyle(color: Colors.black, fontWeight: FontWeight.bold, fontSize: 13),
-                            ),
-                    ),
-                  ),
-                ],
-              ),
-            );
-          },
-        );
-      },
+            ),
+          ],
+        ),
+      ),
     );
   }
 

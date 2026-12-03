@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../models/payment_gateway.dart';
 import '../theme/hotel_theme.dart';
 import '../state/app_state.dart';
 import 'guest_auth_sheet.dart';
@@ -61,18 +62,22 @@ class _CheckoutPaymentSheetState extends State<CheckoutPaymentSheet> {
   // Saved card selection
   PaymentCard? _selectedSavedCard;
   
-  // New Card controllers
-  final _holderController = TextEditingController();
-  final _numberController = TextEditingController();
-  final _expiryController = TextEditingController();
-  final _cvvController = TextEditingController();
-  
   // Room charge controller
   final _roomNumberController = TextEditingController(text: "402"); // default dummy room
 
   // Mobile Money state & controller
-  String _mobileMoneyProvider = 'MTN Mobile Money';
+  String _selectedGatewayMobileCode = 'mtn_ug';
   final _mmPhoneController = TextEditingController();
+
+  // Gateway Card billing controllers (for card_collections)
+  final _billingCityController = TextEditingController(text: 'Kampala');
+  final _billingStateController = TextEditingController(text: 'Central');
+  final _billingCountryController = TextEditingController(text: 'UG');
+
+  // Gateway fetch/collection UI state
+  bool _hasRequestedGatewayMethods = false;
+  bool _isCollectingGateway = false;
+  String? _gatewayError;
 
   @override
   void initState() {
@@ -103,6 +108,8 @@ class _CheckoutPaymentSheetState extends State<CheckoutPaymentSheet> {
     // Set default payment method based on booking type
     if (widget.bookingType == 'conference' || _isCompanyBooking) {
       _paymentMethod = 'invoice'; // Default for corporate / conference hall is Corporate Invoice (Net 30)
+    } else if (widget.isOutsideDelivery) {
+      _paymentMethod = 'mobile_money'; // Online deposit via payment gateway for outside deliveries
     } else if (widget.bookingType == 'food') {
       _paymentMethod = 'cash'; // Default for dining is Cash on Delivery/Premises
     } else {
@@ -126,8 +133,29 @@ class _CheckoutPaymentSheetState extends State<CheckoutPaymentSheet> {
     if (_mmPhoneController.text.isEmpty && _phoneController.text.isNotEmpty) {
       _mmPhoneController.text = _phoneController.text;
     }
+    if (state.userProfile.nationality != null &&
+        state.userProfile.nationality!.trim().isNotEmpty &&
+        _billingCountryController.text == 'UG') {
+      _billingCountryController.text = state.userProfile.nationality!.trim();
+    }
+
+    if (!_hasRequestedGatewayMethods) {
+      _hasRequestedGatewayMethods = true;
+      if (state.gatewayPaymentMethods.isEmpty && !state.isLoadingGatewayMethods) {
+        state.fetchGatewayPaymentMethods(showLoadingSpinner: true);
+      }
+    }
+
+    final mobileMethods = state.gatewayMobileMoneyMethods;
+    if (mobileMethods.isNotEmpty &&
+        !mobileMethods.any((m) => m.code == _selectedGatewayMobileCode)) {
+      _selectedGatewayMobileCode = mobileMethods.first.code;
+    }
     
-    if (state.paymentCards.isNotEmpty && _selectedSavedCard == null && _paymentMethod != 'invoice') {
+    if (state.paymentCards.isNotEmpty &&
+        _selectedSavedCard == null &&
+        _paymentMethod != 'invoice' &&
+        !widget.isOutsideDelivery) {
       _selectedSavedCard = state.paymentCards.first;
       if (widget.bookingType != 'conference') {
         _paymentMethod = 'saved_card';
@@ -144,12 +172,11 @@ class _CheckoutPaymentSheetState extends State<CheckoutPaymentSheet> {
     _companyTaxIdController.dispose();
     _companyAddressController.dispose();
     _poNumberController.dispose();
-    _holderController.dispose();
-    _numberController.dispose();
-    _expiryController.dispose();
-    _cvvController.dispose();
     _roomNumberController.dispose();
     _mmPhoneController.dispose();
+    _billingCityController.dispose();
+    _billingStateController.dispose();
+    _billingCountryController.dispose();
     super.dispose();
   }
 
@@ -517,7 +544,7 @@ class _CheckoutPaymentSheetState extends State<CheckoutPaymentSheet> {
                           onTap: () {
                             setState(() {
                               _isCompanyBooking = true;
-                              if (_paymentMethod != 'invoice' && _paymentMethod != 'saved_card' && _paymentMethod != 'new_card') {
+                              if (_paymentMethod != 'invoice' && _paymentMethod != 'saved_card' && _paymentMethod != 'card_collections') {
                                 _paymentMethod = 'invoice';
                               }
                             });
@@ -539,7 +566,7 @@ class _CheckoutPaymentSheetState extends State<CheckoutPaymentSheet> {
                                     if (val == true) {
                                       setState(() {
                                         _isCompanyBooking = true;
-                                        if (_paymentMethod != 'invoice' && _paymentMethod != 'saved_card' && _paymentMethod != 'new_card') {
+                                        if (_paymentMethod != 'invoice' && _paymentMethod != 'saved_card' && _paymentMethod != 'card_collections') {
                                           _paymentMethod = 'invoice';
                                         }
                                       });
@@ -609,15 +636,75 @@ class _CheckoutPaymentSheetState extends State<CheckoutPaymentSheet> {
                 ],
 
                 // Section 2: Payment Details
-                Text(
-                  "Select Payment Method",
-                  style: TextStyle(
-                    color: HotelTheme.textPrimary,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 14,
-                    letterSpacing: 0.5,
-                  ),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      "Select Payment Method",
+                      style: TextStyle(
+                        color: HotelTheme.textPrimary,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 14,
+                        letterSpacing: 0.5,
+                      ),
+                    ),
+                    if (state.isLoadingGatewayMethods)
+                      Row(
+                        children: [
+                          SizedBox(
+                            width: 12,
+                            height: 12,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: HotelTheme.primaryGold,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            "Loading gateway...",
+                            style: TextStyle(color: HotelTheme.textMuted, fontSize: 11),
+                          ),
+                        ],
+                      )
+                    else
+                      TextButton.icon(
+                        onPressed: () => state.fetchGatewayPaymentMethods(showLoadingSpinner: true),
+                        icon: Icon(Icons.refresh_rounded, size: 14, color: HotelTheme.primaryGold),
+                        label: Text(
+                          state.gatewayPaymentMethods.isEmpty ? "Retry Gateway" : "Refresh",
+                          style: TextStyle(color: HotelTheme.primaryGold, fontSize: 11),
+                        ),
+                        style: TextButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                      ),
+                  ],
                 ),
+                if (state.gatewayMethodsError != null && state.gatewayPaymentMethods.isEmpty) ...[
+                  const SizedBox(height: 8),
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: Colors.amber.withOpacity(0.12),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: Colors.amber.withOpacity(0.35)),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.info_outline, color: Colors.amber, size: 16),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            "Online payment gateway methods could not be loaded. Tap Retry Gateway or choose an offline payment option.",
+                            style: TextStyle(color: HotelTheme.textPrimary.withOpacity(0.85), fontSize: 11),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 12),
 
                 // Corporate Invoice Option (Available for Company / Conference bookings)
@@ -687,67 +774,93 @@ class _CheckoutPaymentSheetState extends State<CheckoutPaymentSheet> {
                   ),
                 ],
 
-                // New Card Option
-                RadioListTile<String>(
-                  value: 'new_card',
-                  groupValue: _paymentMethod,
-                  onChanged: (val) => setState(() => _paymentMethod = val!),
-                  activeColor: HotelTheme.primaryGold,
-                  title: Text("New Credit/Debit Card", style: TextStyle(color: HotelTheme.textPrimary, fontSize: 13)),
-                ),
-                if (_paymentMethod == 'new_card') ...[
-                  Padding(
-                    padding: const EdgeInsets.only(left: 24.0, right: 12.0, top: 4.0),
-                    child: Column(
-                      children: [
-                        TextFormField(
-                          controller: _holderController,
-                          style: TextStyle(color: HotelTheme.textPrimary, fontSize: 13),
-                          decoration: _buildInputDecoration("Cardholder Name"),
-                          validator: (v) => _paymentMethod == 'new_card' && (v == null || v.isEmpty) ? 'Required' : null,
-                        ),
-                        const SizedBox(height: 12),
-                        TextFormField(
-                          controller: _numberController,
-                          style: TextStyle(color: HotelTheme.textPrimary, fontSize: 13),
-                          keyboardType: TextInputType.number,
-                          decoration: _buildInputDecoration("Card Number"),
-                          validator: (v) => _paymentMethod == 'new_card' && (v == null || v.isEmpty) ? 'Required' : null,
-                        ),
-                        const SizedBox(height: 12),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: TextFormField(
-                                controller: _expiryController,
-                                style: TextStyle(color: HotelTheme.textPrimary, fontSize: 13),
-                                decoration: _buildInputDecoration("MM/YY"),
-                                validator: (v) => _paymentMethod == 'new_card' && (v == null || v.isEmpty) ? 'Required' : null,
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: TextFormField(
-                                controller: _cvvController,
-                                style: TextStyle(color: HotelTheme.textPrimary, fontSize: 13),
-                                keyboardType: TextInputType.number,
-                                obscureText: true,
-                                decoration: _buildInputDecoration("CVV"),
-                                validator: (v) => _paymentMethod == 'new_card' && (v == null || v.isEmpty) ? 'Required' : null,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
+                // Gateway Card Collections Option (from GET /api/v1/payment-gateways/methods)
+                if (state.gatewayCardMethod != null) ...[
+                  RadioListTile<String>(
+                    value: 'card_collections',
+                    groupValue: _paymentMethod,
+                    onChanged: (val) => setState(() {
+                      _paymentMethod = val!;
+                      _gatewayError = null;
+                    }),
+                    activeColor: HotelTheme.primaryGold,
+                    title: Text(
+                      state.gatewayCardMethod!.displayName,
+                      style: TextStyle(color: HotelTheme.textPrimary, fontSize: 13, fontWeight: FontWeight.bold),
+                    ),
+                    subtitle: Text(
+                      state.gatewayCardMethod!.subtitle,
+                      style: TextStyle(color: HotelTheme.textPrimary.withOpacity(0.6), fontSize: 11),
                     ),
                   ),
+                  if (_paymentMethod == 'card_collections') ...[
+                    Padding(
+                      padding: const EdgeInsets.only(left: 24.0, right: 12.0, top: 4.0),
+                      child: Column(
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: TextFormField(
+                                  controller: _billingCityController,
+                                  style: TextStyle(color: HotelTheme.textPrimary, fontSize: 13),
+                                  decoration: _buildInputDecoration("Billing City *"),
+                                  validator: (v) => _paymentMethod == 'card_collections' && (v == null || v.trim().isEmpty) ? 'Required' : null,
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: TextFormField(
+                                  controller: _billingStateController,
+                                  style: TextStyle(color: HotelTheme.textPrimary, fontSize: 13),
+                                  decoration: _buildInputDecoration("Region / State *"),
+                                  validator: (v) => _paymentMethod == 'card_collections' && (v == null || v.trim().isEmpty) ? 'Required' : null,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          TextFormField(
+                            controller: _billingCountryController,
+                            style: TextStyle(color: HotelTheme.textPrimary, fontSize: 13),
+                            decoration: _buildInputDecoration("Billing Country (e.g. UG or Uganda) *"),
+                            validator: (v) => _paymentMethod == 'card_collections' && (v == null || v.trim().isEmpty) ? 'Required' : null,
+                          ),
+                          const SizedBox(height: 8),
+                          Container(
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: HotelTheme.primaryGold.withOpacity(0.12),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(color: HotelTheme.primaryGold.withOpacity(0.3)),
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(Icons.lock_outline, color: HotelTheme.primaryGold, size: 20),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Text(
+                                    "Your card payment is processed securely through the Seyeya Pay gateway.",
+                                    style: TextStyle(color: HotelTheme.textPrimary, fontSize: 12, height: 1.3),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ],
 
                 // Room Charge Option
                 RadioListTile<String>(
                   value: 'room_charge',
                   groupValue: _paymentMethod,
-                  onChanged: (val) => setState(() => _paymentMethod = val!),
+                  onChanged: (val) => setState(() {
+                    _paymentMethod = val!;
+                    _gatewayError = null;
+                  }),
                   activeColor: HotelTheme.primaryGold,
                   title: Text("Charge to Suite/Room", style: TextStyle(color: HotelTheme.textPrimary, fontSize: 13)),
                 ),
@@ -763,114 +876,115 @@ class _CheckoutPaymentSheetState extends State<CheckoutPaymentSheet> {
                   ),
                 ],
 
-                // Mobile Money (MTN / Airtel) Option
-                RadioListTile<String>(
-                  value: 'mobile_money',
-                  groupValue: _paymentMethod,
-                  onChanged: (val) {
-                    setState(() {
-                      _paymentMethod = val!;
-                      if (_mmPhoneController.text.isEmpty && _phoneController.text.isNotEmpty) {
-                        _mmPhoneController.text = _phoneController.text;
-                      }
-                    });
-                  },
-                  activeColor: HotelTheme.primaryGold,
-                  title: Row(
-                    children: [
-                      Text(
-                        "Mobile Money (MTN / Airtel)",
-                        style: TextStyle(color: HotelTheme.textPrimary, fontSize: 13, fontWeight: FontWeight.bold),
-                      ),
-                      
-                    ],
-                  ),
-                  subtitle: Text(
-                    "Pay instantly via MTN MoMo or Airtel Money push prompt",
-                    style: TextStyle(color: HotelTheme.textPrimary.withOpacity(0.6), fontSize: 11),
-                  ),
-                ),
-                if (_paymentMethod == 'mobile_money') ...[
-                  Padding(
-                    padding: const EdgeInsets.only(left: 24.0, right: 12.0, top: 4.0),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: ChoiceChip(
-                                label: const Row(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    Icon(Icons.phone_android, size: 14, color: Colors.amber),
-                                    SizedBox(width: 4),
-                                    Text("MTN MoMo", style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
-                                  ],
-                                ),
-                                selected: _mobileMoneyProvider == 'MTN Mobile Money',
-                                selectedColor: HotelTheme.primaryGold,
-                                backgroundColor: Colors.white.withOpacity(0.05),
-                                labelStyle: TextStyle(color: _mobileMoneyProvider == 'MTN Mobile Money' ? Colors.black : Colors.white),
-                                onSelected: (sel) {
-                                  if (sel) setState(() => _mobileMoneyProvider = 'MTN Mobile Money');
-                                },
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: ChoiceChip(
-                                label: const Row(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    Icon(Icons.phone_android, size: 14, color: Colors.redAccent),
-                                    SizedBox(width: 4),
-                                    Text("Airtel Money", style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
-                                  ],
-                                ),
-                                selected: _mobileMoneyProvider == 'Airtel Money',
-                                selectedColor: HotelTheme.primaryGold,
-                                backgroundColor: Colors.white.withOpacity(0.05),
-                                labelStyle: TextStyle(color: _mobileMoneyProvider == 'Airtel Money' ? Colors.black : Colors.white),
-                                onSelected: (sel) {
-                                  if (sel) setState(() => _mobileMoneyProvider = 'Airtel Money');
-                                },
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 10),
-                        TextFormField(
-                          controller: _mmPhoneController,
-                          style: TextStyle(color: HotelTheme.textPrimary, fontSize: 13),
-                          keyboardType: TextInputType.phone,
-                          decoration: _buildInputDecoration("Mobile Money Phone Number (e.g. 0771234567) *"),
-                          validator: (v) => _paymentMethod == 'mobile_money' && (v == null || v.trim().isEmpty) ? 'Required' : null,
-                        ),
-                        const SizedBox(height: 8),
-                        Container(
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: HotelTheme.primaryGold.withOpacity(0.12),
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: HotelTheme.primaryGold.withOpacity(0.3)),
-                          ),
-                          child: Row(
-                            children: [
-                              Icon(Icons.notifications_active_outlined, color: HotelTheme.primaryGold, size: 22),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Text(
-                                  "A PIN prompt will be sent to your phone to authorize payment.",
-                                  style: TextStyle(color: HotelTheme.textPrimary, fontSize: 12, height: 1.3),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
+                // Gateway Mobile Money Options (dynamically populated from GET /api/v1/payment-gateways/methods)
+                if (state.gatewayMobileMoneyMethods.isNotEmpty) ...[
+                  RadioListTile<String>(
+                    value: 'mobile_money',
+                    groupValue: _paymentMethod,
+                    onChanged: (val) {
+                      setState(() {
+                        _paymentMethod = val!;
+                        _gatewayError = null;
+                        if (_mmPhoneController.text.isEmpty && _phoneController.text.isNotEmpty) {
+                          _mmPhoneController.text = _phoneController.text;
+                        }
+                      });
+                    },
+                    activeColor: HotelTheme.primaryGold,
+                    title: Text(
+                      "Mobile Money (${state.gatewayMobileMoneyMethods.map((m) => m.code == 'mtn_ug' ? 'MTN' : (m.code == 'airtel_ug' ? 'Airtel' : m.displayName)).join(' / ')})",
+                      style: TextStyle(color: HotelTheme.textPrimary, fontSize: 13, fontWeight: FontWeight.bold),
+                    ),
+                    subtitle: Text(
+                      "Pay instantly via gateway mobile money push prompt",
+                      style: TextStyle(color: HotelTheme.textPrimary.withOpacity(0.6), fontSize: 11),
                     ),
                   ),
+                  if (_paymentMethod == 'mobile_money') ...[
+                    Padding(
+                      padding: const EdgeInsets.only(left: 24.0, right: 12.0, top: 4.0),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Wrap(
+                            spacing: 10,
+                            runSpacing: 8,
+                            children: state.gatewayMobileMoneyMethods.map((method) {
+                              final isSelected = _selectedGatewayMobileCode == method.code;
+                              final isMtn = method.code == 'mtn_ug';
+                              return ChoiceChip(
+                                label: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.phone_android,
+                                      size: 14,
+                                      color: isMtn ? Colors.amber : Colors.redAccent,
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      method.code == 'mtn_ug'
+                                          ? 'MTN MoMo'
+                                          : (method.code == 'airtel_ug' ? 'Airtel Money' : method.displayName),
+                                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                                    ),
+                                  ],
+                                ),
+                                selected: isSelected,
+                                selectedColor: HotelTheme.primaryGold,
+                                backgroundColor: Colors.white.withOpacity(0.05),
+                                labelStyle: TextStyle(color: isSelected ? Colors.black : Colors.white),
+                                onSelected: (sel) {
+                                  if (sel) {
+                                    setState(() {
+                                      _selectedGatewayMobileCode = method.code;
+                                      _gatewayError = null;
+                                    });
+                                  }
+                                },
+                              );
+                            }).toList(),
+                          ),
+                          const SizedBox(height: 10),
+                          TextFormField(
+                            controller: _mmPhoneController,
+                            style: TextStyle(color: HotelTheme.textPrimary, fontSize: 13),
+                            keyboardType: TextInputType.phone,
+                            decoration: _buildInputDecoration("Mobile Money Phone (e.g. 0771234567 or 256771234567) *"),
+                            validator: (v) {
+                              if (_paymentMethod != 'mobile_money') return null;
+                              if (v == null || v.trim().isEmpty) return 'Required';
+                              if (!isValidUgandaMobileMoneyPhone(v)) {
+                                return 'Enter valid UG number (e.g. 0771234567)';
+                              }
+                              return null;
+                            },
+                          ),
+                          const SizedBox(height: 8),
+                          Container(
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: HotelTheme.primaryGold.withOpacity(0.12),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(color: HotelTheme.primaryGold.withOpacity(0.3)),
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(Icons.notifications_active_outlined, color: HotelTheme.primaryGold, size: 22),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Text(
+                                    "A PIN prompt will be sent to your phone to authorize payment.",
+                                    style: TextStyle(color: HotelTheme.textPrimary, fontSize: 12, height: 1.3),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ],
 
                 // Cash on Delivery / Pay on Premises Option
@@ -918,64 +1032,139 @@ class _CheckoutPaymentSheetState extends State<CheckoutPaymentSheet> {
                   ),
                 ],
 
-                const SizedBox(height: 32),
+                if (_gatewayError != null) ...[
+                  const SizedBox(height: 16),
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: Colors.redAccent.withOpacity(0.14),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: Colors.redAccent.withOpacity(0.5)),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.error_outline, color: Colors.redAccent, size: 20),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            _gatewayError!,
+                            style: const TextStyle(color: Colors.white, fontSize: 12, height: 1.3),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+
+                const SizedBox(height: 28),
 
                 // Checkout button
                 InkWell(
-                  onTap: () async {
-                    final state = AppStateProvider.of(context);
-                    if (!state.isLoggedIn) {
-                      final authed = await GuestAuthSheet.show(
-                        context,
-                        title: "Sign In to Confirm Payment",
-                        message: "Please log in or create an account to finalize your reservation payment.",
-                      );
-                      if (!authed && !state.isLoggedIn) return;
-                    }
-                    if (!mounted) return;
-                    if (_formKey.currentState!.validate()) {
-                      final Map<String, dynamic> pDetails = {};
-                      if (_isCompanyBooking || _paymentMethod == 'invoice') {
-                        pDetails['is_company'] = true;
-                        pDetails['company_name'] = _companyNameController.text.trim();
-                        pDetails['tax_id'] = _companyTaxIdController.text.trim();
-                        pDetails['company_address'] = _companyAddressController.text.trim();
-                        pDetails['po_number'] = _poNumberController.text.trim();
-                        pDetails['invoice_due'] = "Net 30 Days";
-                      }
-                      if (_paymentMethod == 'mobile_money') {
-                        pDetails['mobile_money_provider'] = _mobileMoneyProvider;
-                        pDetails['mobile_money_phone'] = _mmPhoneController.text.trim();
-                      } else if (_paymentMethod == 'saved_card') {
-                        pDetails['card_id'] = _selectedSavedCard?.id;
-                        pDetails['card_summary'] = "${_selectedSavedCard?.cardType} (${_selectedSavedCard?.cardNumber})";
-                      } else if (_paymentMethod == 'new_card') {
-                        pDetails['cardholder'] = _holderController.text;
-                        pDetails['card_number'] = _numberController.text.length > 4 
-                            ? "**** **** **** ${_numberController.text.substring(_numberController.text.length - 4)}" 
-                            : _numberController.text;
-                      } else if (_paymentMethod == 'room_charge') {
-                        pDetails['room_number'] = _roomNumberController.text;
-                      }
+                  onTap: _isCollectingGateway
+                      ? null
+                      : () async {
+                          final state = AppStateProvider.of(context);
+                          if (!state.isLoggedIn) {
+                            final authed = await GuestAuthSheet.show(
+                              context,
+                              title: "Sign In to Confirm Payment",
+                              message: "Please log in or create an account to finalize your reservation payment.",
+                            );
+                            if (!authed && !state.isLoggedIn) return;
+                          }
+                          if (!mounted) return;
+                          if (!_formKey.currentState!.validate()) return;
 
-                      if (widget.isOutsideDelivery) {
-                        pDetails['is_outside_delivery'] = true;
-                        pDetails['prepayment_percent'] = (_prepaymentRatio * 100).toInt();
-                        pDetails['prepayment_amount'] = widget.totalAmount * _prepaymentRatio;
-                        pDetails['remaining_balance'] = widget.totalAmount * (1.0 - _prepaymentRatio);
-                      }
+                          final Map<String, dynamic> pDetails = {};
+                          if (_isCompanyBooking || _paymentMethod == 'invoice') {
+                            pDetails['is_company'] = true;
+                            pDetails['company_name'] = _companyNameController.text.trim();
+                            pDetails['tax_id'] = _companyTaxIdController.text.trim();
+                            pDetails['company_address'] = _companyAddressController.text.trim();
+                            pDetails['po_number'] = _poNumberController.text.trim();
+                            pDetails['invoice_due'] = "Net 30 Days";
+                          }
 
-                      Navigator.pop(context); // Dismiss sheet
-                      
-                      widget.onConfirm(
-                        ordererName: _nameController.text,
-                        ordererPhone: _phoneController.text,
-                        ordererEmail: _emailController.text,
-                        paymentMethod: _paymentMethod,
-                        paymentDetails: pDetails,
-                      );
-                    }
-                  },
+                          final double payableNow = widget.isOutsideDelivery
+                              ? (widget.totalAmount * _prepaymentRatio)
+                              : widget.totalAmount;
+
+                          if (_paymentMethod == 'mobile_money' || _paymentMethod == 'card_collections') {
+                            setState(() {
+                              _isCollectingGateway = true;
+                              _gatewayError = null;
+                            });
+                            try {
+                              final providerCode = _paymentMethod == 'mobile_money'
+                                  ? _selectedGatewayMobileCode
+                                  : 'card_collections';
+                              final (firstName, secondName) = splitCustomerFullName(_nameController.text);
+                              final externalId = generateGatewayExternalId(widget.bookingType);
+
+                              final result = await state.collectPaymentWithGateway(
+                                providerCode: providerCode,
+                                amount: payableNow.round() > 0 ? payableNow.round() : 1,
+                                externalId: externalId,
+                                customerPhone: _paymentMethod == 'mobile_money'
+                                    ? _mmPhoneController.text.trim()
+                                    : _phoneController.text.trim(),
+                                customerEmail: _emailController.text.trim(),
+                                customerFirstName: firstName,
+                                customerSecondName: secondName,
+                                customerCity: _billingCityController.text.trim(),
+                                customerState: _billingStateController.text.trim(),
+                                customerCountry: _billingCountryController.text.trim(),
+                                currency: 'UGX',
+                                description: 'Seyeya Courts ${widget.bookingType} checkout',
+                              );
+
+                              final methodMeta = PaymentGatewayMethod.fromProviderCode(result.providerCode);
+                              pDetails['gateway_collected'] = true;
+                              pDetails['gateway_provider_code'] = result.providerCode;
+                              pDetails['gateway_provider_name'] = methodMeta.displayName;
+                              pDetails['gateway_status'] = result.status;
+                              pDetails['gateway_payment_id'] = result.paymentId;
+                              pDetails['gateway_action_url'] = result.actionUrl;
+                              pDetails['gateway_external_id'] = result.externalId;
+                              pDetails['gateway_result'] = result;
+
+                              if (_paymentMethod == 'mobile_money') {
+                                pDetails['mobile_money_provider'] = methodMeta.displayName;
+                                pDetails['mobile_money_phone'] = normalizeUgandaPhone(_mmPhoneController.text.trim());
+                              }
+                            } catch (e) {
+                              if (!mounted) return;
+                              setState(() {
+                                _isCollectingGateway = false;
+                                _gatewayError = e.toString().replaceAll('Exception: ', '').trim();
+                              });
+                              return;
+                            }
+                          } else if (_paymentMethod == 'saved_card') {
+                            pDetails['card_id'] = _selectedSavedCard?.id;
+                            pDetails['card_summary'] = "${_selectedSavedCard?.cardType} (${_selectedSavedCard?.cardNumber})";
+                          } else if (_paymentMethod == 'room_charge') {
+                            pDetails['room_number'] = _roomNumberController.text;
+                          }
+
+                          if (widget.isOutsideDelivery) {
+                            pDetails['is_outside_delivery'] = true;
+                            pDetails['prepayment_percent'] = (_prepaymentRatio * 100).toInt();
+                            pDetails['prepayment_amount'] = widget.totalAmount * _prepaymentRatio;
+                            pDetails['remaining_balance'] = widget.totalAmount * (1.0 - _prepaymentRatio);
+                          }
+
+                          if (!mounted) return;
+                          Navigator.pop(context); // Dismiss sheet
+
+                          widget.onConfirm(
+                            ordererName: _nameController.text,
+                            ordererPhone: _phoneController.text,
+                            ordererEmail: _emailController.text,
+                            paymentMethod: _paymentMethod,
+                            paymentDetails: pDetails,
+                          );
+                        },
                   borderRadius: BorderRadius.circular(16),
                   child: Container(
                     height: 52,
@@ -991,17 +1180,26 @@ class _CheckoutPaymentSheetState extends State<CheckoutPaymentSheet> {
                       ],
                     ),
                     child: Center(
-                      child: Text(
-                        widget.isOutsideDelivery && _prepaymentRatio < 1.0
-                            ? "PAY ${state.formatPrice(widget.totalAmount * _prepaymentRatio)} DEPOSIT NOW"
-                            : "PAY & CONFIRM ORDER",
-                        style: TextStyle(
-                          color: const Color(0xFF020617),
-                          fontWeight: FontWeight.bold,
-                          letterSpacing: 1.0,
-                          fontSize: 13,
-                        ),
-                      ),
+                      child: _isCollectingGateway
+                          ? const SizedBox(
+                              width: 22,
+                              height: 22,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2.5,
+                                color: Color(0xFF020617),
+                              ),
+                            )
+                          : Text(
+                              widget.isOutsideDelivery && _prepaymentRatio < 1.0
+                                  ? "PAY ${state.formatPrice(widget.totalAmount * _prepaymentRatio)} DEPOSIT NOW"
+                                  : "PAY & CONFIRM ORDER",
+                              style: const TextStyle(
+                                color: Color(0xFF020617),
+                                fontWeight: FontWeight.bold,
+                                letterSpacing: 1.0,
+                                fontSize: 13,
+                              ),
+                            ),
                     ),
                   ),
                 ),

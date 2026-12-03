@@ -5,9 +5,11 @@ import '../../theme/hotel_theme.dart';
 import '../../widgets/glass_widgets.dart';
 import '../../widgets/booking_success_dialog.dart';
 import '../../widgets/checkout_payment_sheet.dart';
+import '../../widgets/gateway_payment_dialogs.dart';
 import '../../widgets/guest_auth_sheet.dart';
 import '../../state/app_state.dart';
 import '../../models/room.dart';
+import '../../models/payment_gateway.dart';
 import '../main_navigation.dart';
 import '../profile/profile_screen.dart';
 import '../bookings/bookings_history_screen.dart';
@@ -4396,42 +4398,67 @@ class RoomPaymentScreen extends StatefulWidget {
 }
 
 class _RoomPaymentScreenState extends State<RoomPaymentScreen> {
-  int _selectedMethodIndex = 0; // 0: Mobile Money, 1: Card, 2: Pay at Hotel
+  int _selectedMethodIndex = 0; // 0: Gateway Mobile Money, 1: Gateway Card Collections, 2: Pay at Hotel
   bool _isProcessing = false;
-  String _momoProvider = "MTN Mobile Money";
+  bool _hasRequestedGatewayMethods = false;
+  String _selectedMobileCode = 'mtn_ug';
 
   late final TextEditingController _phoneController;
-  late final TextEditingController _cardNameController;
-  late final TextEditingController _cardNumberController;
-  late final TextEditingController _cardExpiryController;
-  late final TextEditingController _cardCvvController;
+  late final TextEditingController _billingCityController;
+  late final TextEditingController _billingStateController;
+  late final TextEditingController _billingCountryController;
 
   @override
   void initState() {
     super.initState();
     _phoneController = TextEditingController(text: widget.phone);
-    _cardNameController = TextEditingController(text: "${widget.firstName} ${widget.lastName}".trim());
-    _cardNumberController = TextEditingController();
-    _cardExpiryController = TextEditingController();
-    _cardCvvController = TextEditingController();
+    _billingCityController = TextEditingController(text: 'Kampala');
+    _billingStateController = TextEditingController(text: 'Central');
+    _billingCountryController = TextEditingController(text: 'UG');
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final state = AppStateProvider.of(context);
+    if (!_hasRequestedGatewayMethods) {
+      _hasRequestedGatewayMethods = true;
+      if (state.gatewayPaymentMethods.isEmpty && !state.isLoadingGatewayMethods) {
+        state.fetchGatewayPaymentMethods(showLoadingSpinner: true);
+      }
+    }
+    final mobileMethods = state.gatewayMobileMoneyMethods;
+    if (mobileMethods.isNotEmpty &&
+        !mobileMethods.any((m) => m.code == _selectedMobileCode)) {
+      _selectedMobileCode = mobileMethods.first.code;
+    }
+    if (state.userProfile.nationality != null &&
+        state.userProfile.nationality!.trim().isNotEmpty &&
+        _billingCountryController.text == 'UG') {
+      _billingCountryController.text = state.userProfile.nationality!.trim();
+    }
   }
 
   @override
   void dispose() {
     _phoneController.dispose();
-    _cardNameController.dispose();
-    _cardNumberController.dispose();
-    _cardExpiryController.dispose();
-    _cardCvvController.dispose();
+    _billingCityController.dispose();
+    _billingStateController.dispose();
+    _billingCountryController.dispose();
     super.dispose();
   }
 
   String get _selectedMethodName {
     switch (_selectedMethodIndex) {
-      case 0: return "$_momoProvider (${_phoneController.text.trim()})";
-      case 1: return "Credit Card (ending in ${_cardNumberController.text.trim().length >= 4 ? _cardNumberController.text.trim().substring(_cardNumberController.text.trim().length - 4) : '••••'})";
-      case 2: return "Pay at Hotel Front Desk";
-      default: return "";
+      case 0:
+        final meta = PaymentGatewayMethod.fromProviderCode(_selectedMobileCode);
+        return "${meta.displayName} (${normalizeUgandaPhone(_phoneController.text.trim())})";
+      case 1:
+        return "Credit / Debit Card (Gateway)";
+      case 2:
+        return "Pay at Hotel Front Desk";
+      default:
+        return "";
     }
   }
 
@@ -4451,16 +4478,30 @@ class _RoomPaymentScreenState extends State<RoomPaymentScreen> {
     }
 
     if (_selectedMethodIndex == 0) {
-      if (_phoneController.text.trim().isEmpty) {
+      if (state.gatewayMobileMoneyMethods.isEmpty) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text("Please enter a valid Mobile Money phone number."), backgroundColor: Colors.redAccent),
+          const SnackBar(content: Text("Mobile Money gateway methods are currently unavailable. Please refresh or choose another method."), backgroundColor: Colors.redAccent),
+        );
+        return;
+      }
+      if (!isValidUgandaMobileMoneyPhone(_phoneController.text.trim())) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text("Please enter a valid Ugandan Mobile Money number (e.g. 0771234567 or 256771234567)."), backgroundColor: Colors.redAccent),
         );
         return;
       }
     } else if (_selectedMethodIndex == 1) {
-      if (_cardNumberController.text.trim().isEmpty || _cardExpiryController.text.trim().isEmpty || _cardCvvController.text.trim().isEmpty) {
+      if (state.gatewayCardMethod == null) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text("Please complete all credit card fields."), backgroundColor: Colors.redAccent),
+          const SnackBar(content: Text("Card gateway method is currently unavailable. Please refresh or choose another method."), backgroundColor: Colors.redAccent),
+        );
+        return;
+      }
+      if (_billingCityController.text.trim().isEmpty ||
+          _billingStateController.text.trim().isEmpty ||
+          _billingCountryController.text.trim().isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text("Please complete billing city, region/state, and country for card payment."), backgroundColor: Colors.redAccent),
         );
         return;
       }
@@ -4479,6 +4520,37 @@ class _RoomPaymentScreenState extends State<RoomPaymentScreen> {
     HapticFeedback.mediumImpact();
 
     try {
+      GatewayCollectResult? gatewayResult;
+      if (_selectedMethodIndex == 0 || _selectedMethodIndex == 1) {
+        final String providerCode = _selectedMethodIndex == 0
+            ? _selectedMobileCode
+            : 'card_collections';
+        final int amountUgx = widget.totalPrice.round() > 0 ? widget.totalPrice.round() : 1;
+        final String firstName = widget.firstName.trim().isNotEmpty
+            ? widget.firstName.trim()
+            : splitCustomerFullName(state.userProfile.name).$1;
+        final String secondName = widget.lastName.trim().isNotEmpty
+            ? widget.lastName.trim()
+            : splitCustomerFullName(state.userProfile.name).$2;
+
+        gatewayResult = await state.collectPaymentWithGateway(
+          providerCode: providerCode,
+          amount: amountUgx,
+          externalId: generateGatewayExternalId('ROOM'),
+          customerPhone: _selectedMethodIndex == 0
+              ? _phoneController.text.trim()
+              : (widget.phone.trim().isNotEmpty ? widget.phone.trim() : _phoneController.text.trim()),
+          customerEmail: widget.email.trim().isNotEmpty ? widget.email.trim() : state.userProfile.email,
+          customerFirstName: firstName,
+          customerSecondName: secondName,
+          customerCity: _billingCityController.text.trim(),
+          customerState: _billingStateController.text.trim(),
+          customerCountry: _billingCountryController.text.trim(),
+          currency: 'UGX',
+          description: 'Suite reservation for ${widget.room.name}',
+        );
+      }
+
       final reservation = await state.bookRoom(
         widget.room,
         widget.checkInDate,
@@ -4492,6 +4564,11 @@ class _RoomPaymentScreenState extends State<RoomPaymentScreen> {
 
       if (!mounted) return;
       setState(() => _isProcessing = false);
+
+      if (gatewayResult != null && gatewayResult.hasActionUrl) {
+        await GatewayActionUrlDialog.show(context, gatewayResult);
+        if (!mounted) return;
+      }
 
       final String guestFullName = "${widget.firstName.trim()} ${widget.lastName.trim()}".trim();
 
@@ -4507,8 +4584,10 @@ class _RoomPaymentScreenState extends State<RoomPaymentScreen> {
             totalPrice: reservation.totalPrice > 0 ? reservation.totalPrice : widget.totalPrice,
             guestName: guestFullName.isNotEmpty ? guestFullName : "Guest User",
             paymentMethod: _selectedMethodName,
-            phoneNumber: _selectedMethodIndex == 0 ? _phoneController.text : null,
+            phoneNumber: _selectedMethodIndex == 0 ? normalizeUgandaPhone(_phoneController.text) : null,
             bookingReference: reservation.bookingReference,
+            gatewayPaymentId: gatewayResult?.paymentId,
+            gatewayStatus: gatewayResult?.status,
           ),
         ),
       );
@@ -4516,7 +4595,7 @@ class _RoomPaymentScreenState extends State<RoomPaymentScreen> {
       if (!mounted) return;
       setState(() => _isProcessing = false);
       final String rawMsg = e.toString().replaceAll("Exception: ", "").trim();
-      final String msg = rawMsg.isNotEmpty ? rawMsg : "Failed to place reservation. Please try again.";
+      final String msg = rawMsg.isNotEmpty ? rawMsg : "Failed to complete payment or reservation. Please try again.";
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(msg),
@@ -4530,6 +4609,19 @@ class _RoomPaymentScreenState extends State<RoomPaymentScreen> {
   @override
   Widget build(BuildContext context) {
     final state = AppStateProvider.of(context);
+    final mobileMethods = state.gatewayMobileMoneyMethods;
+    final hasMobileMoney = mobileMethods.isNotEmpty;
+    final hasCardGateway = state.gatewayCardMethod != null;
+
+    if (hasMobileMoney && !mobileMethods.any((m) => m.code == _selectedMobileCode)) {
+      _selectedMobileCode = mobileMethods.first.code;
+    }
+    if (_selectedMethodIndex == 0 && !hasMobileMoney && !state.isLoadingGatewayMethods) {
+      _selectedMethodIndex = hasCardGateway ? 1 : 2;
+    } else if (_selectedMethodIndex == 1 && !hasCardGateway && !state.isLoadingGatewayMethods) {
+      _selectedMethodIndex = hasMobileMoney ? 0 : 2;
+    }
+
     return Scaffold(
       backgroundColor: LuxuryTheme.background,
       appBar: AppBar(
@@ -4571,16 +4663,72 @@ class _RoomPaymentScreenState extends State<RoomPaymentScreen> {
               ),
             ),
             const SizedBox(height: 20),
-            const Text("Select Payment Method", style: LuxuryTheme.titleMedium),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Text("Select Payment Method", style: LuxuryTheme.titleMedium),
+                if (state.isLoadingGatewayMethods)
+                  const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2, color: LuxuryTheme.primaryGold),
+                  )
+                else
+                  TextButton.icon(
+                    onPressed: () => state.fetchGatewayPaymentMethods(showLoadingSpinner: true),
+                    icon: const Icon(Icons.refresh_rounded, size: 14, color: LuxuryTheme.primaryGold),
+                    label: Text(
+                      state.gatewayPaymentMethods.isEmpty ? "Retry" : "Refresh",
+                      style: const TextStyle(color: LuxuryTheme.primaryGold, fontSize: 11),
+                    ),
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                  ),
+              ],
+            ),
+            if (state.gatewayMethodsError != null && state.gatewayPaymentMethods.isEmpty) ...[
+              const SizedBox(height: 8),
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: Colors.amber.withOpacity(0.12),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: Colors.amber.withOpacity(0.35)),
+                ),
+                child: const Row(
+                  children: [
+                    Icon(Icons.info_outline, color: Colors.amber, size: 16),
+                    SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        "Gateway payment methods could not be loaded. Tap Retry or choose Pay at Hotel Front Desk.",
+                        style: TextStyle(color: Colors.white70, fontSize: 11),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
             const SizedBox(height: 10),
-            _buildMethodOption(0, "Mobile Money (MTN / Airtel)", Icons.phone_android_rounded),
-            const SizedBox(height: 8),
-            _buildMethodOption(1, "Visa/MasterCard", Icons.credit_card_rounded),
-            const SizedBox(height: 8),
+            if (hasMobileMoney) ...[
+              _buildMethodOption(
+                0,
+                "Mobile Money (${mobileMethods.map((m) => m.code == 'mtn_ug' ? 'MTN' : (m.code == 'airtel_ug' ? 'Airtel' : m.displayName)).join(' / ')})",
+                Icons.phone_android_rounded,
+              ),
+              const SizedBox(height: 8),
+            ],
+            if (hasCardGateway) ...[
+              _buildMethodOption(1, state.gatewayCardMethod!.displayName, Icons.credit_card_rounded),
+              const SizedBox(height: 8),
+            ],
             _buildMethodOption(2, "Pay at Hotel Front Desk", Icons.hotel_rounded),
             
             // Dynamic Payment Inputs
-            _buildPaymentDetailsForm(),
+            _buildPaymentDetailsForm(state),
 
             const SizedBox(height: 28),
             SizedBox(
@@ -4649,12 +4797,16 @@ class _RoomPaymentScreenState extends State<RoomPaymentScreen> {
     );
   }
 
-  Widget _buildPaymentDetailsForm() {
+  Widget _buildPaymentDetailsForm(AppState state) {
     switch (_selectedMethodIndex) {
       case 0:
-        return _buildMobileMoneyDetails();
+        return state.gatewayMobileMoneyMethods.isNotEmpty
+            ? _buildMobileMoneyDetails(state)
+            : const SizedBox.shrink();
       case 1:
-        return _buildCardDetails();
+        return state.gatewayCardMethod != null
+            ? _buildCardDetails()
+            : const SizedBox.shrink();
       case 2:
         return _buildPayAtHotelDetails();
       default:
@@ -4662,7 +4814,8 @@ class _RoomPaymentScreenState extends State<RoomPaymentScreen> {
     }
   }
 
-  Widget _buildMobileMoneyDetails() {
+  Widget _buildMobileMoneyDetails(AppState state) {
+    final mobileMethods = state.gatewayMobileMoneyMethods;
     return Container(
       margin: const EdgeInsets.only(top: 16),
       padding: const EdgeInsets.all(16),
@@ -4680,23 +4833,22 @@ class _RoomPaymentScreenState extends State<RoomPaymentScreen> {
           const SizedBox(height: 8),
           Row(
             children: [
-              Expanded(
-                child: _buildOperatorChip("MTN Mobile Money", _momoProvider == "MTN Mobile Money", () {
-                  setState(() => _momoProvider = "MTN Mobile Money");
-                }),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: _buildOperatorChip("Airtel Money", _momoProvider == "Airtel Money", () {
-                  setState(() => _momoProvider = "Airtel Money");
-                }),
-              ),
+              for (int i = 0; i < mobileMethods.length; i++) ...[
+                if (i > 0) const SizedBox(width: 8),
+                Expanded(
+                  child: _buildOperatorChip(
+                    mobileMethods[i].displayName,
+                    _selectedMobileCode == mobileMethods[i].code,
+                    () => setState(() => _selectedMobileCode = mobileMethods[i].code),
+                  ),
+                ),
+              ],
             ],
           ),
           const SizedBox(height: 14),
           _buildPaymentInputField(
             label: "Mobile Money Phone Number",
-            hint: "e.g. +256 770 000000",
+            hint: "e.g. 0771234567 or 256771234567",
             controller: _phoneController,
             icon: Icons.phone_android_rounded,
             keyboard: TextInputType.phone,
@@ -4734,58 +4886,49 @@ class _RoomPaymentScreenState extends State<RoomPaymentScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: const [
-              Text("Credit / Debit Card Details", style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold)),
+              Text("Gateway Card Billing Details", style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold)),
               Icon(Icons.lock_rounded, color: LuxuryTheme.accentEmerald, size: 16),
             ],
-          ),
-          const SizedBox(height: 14),
-          _buildPaymentInputField(
-            label: "Cardholder Full Name",
-            hint: "As printed on card",
-            controller: _cardNameController,
-            icon: Icons.person_outline_rounded,
-          ),
-          const SizedBox(height: 12),
-          _buildPaymentInputField(
-            label: "Card Number",
-            hint: "0000 0000 0000 0000",
-            controller: _cardNumberController,
-            icon: Icons.credit_card_rounded,
-            keyboard: TextInputType.number,
           ),
           const SizedBox(height: 12),
           Row(
             children: [
               Expanded(
                 child: _buildPaymentInputField(
-                  label: "Expiry Date",
-                  hint: "MM/YY",
-                  controller: _cardExpiryController,
-                  icon: Icons.calendar_month_outlined,
-                  keyboard: TextInputType.datetime,
+                  label: "Billing City",
+                  hint: "Kampala",
+                  controller: _billingCityController,
+                  icon: Icons.location_city_rounded,
                 ),
               ),
               const SizedBox(width: 10),
               Expanded(
                 child: _buildPaymentInputField(
-                  label: "CVV / CVC",
-                  hint: "3 Digits",
-                  controller: _cardCvvController,
-                  icon: Icons.security_rounded,
-                  keyboard: TextInputType.number,
-                  obscure: true,
+                  label: "Region / State",
+                  hint: "Central",
+                  controller: _billingStateController,
+                  icon: Icons.map_outlined,
                 ),
               ),
             ],
+          ),
+          const SizedBox(height: 12),
+          _buildPaymentInputField(
+            label: "Country (ISO Code or Name)",
+            hint: "UG or Uganda",
+            controller: _billingCountryController,
+            icon: Icons.public_rounded,
           ),
           const SizedBox(height: 10),
           Row(
             children: const [
               Icon(Icons.shield_outlined, color: LuxuryTheme.accentEmerald, size: 14),
               SizedBox(width: 6),
-              Text(
-                "256-Bit Encrypted Payment • No Card Data Stored",
-                style: TextStyle(color: LuxuryTheme.textMuted, fontSize: 10),
+              Expanded(
+                child: Text(
+                  "Card details are collected securely on the Seyeya Pay hosted checkout page.",
+                  style: TextStyle(color: LuxuryTheme.textMuted, fontSize: 10),
+                ),
               ),
             ],
           ),
@@ -4926,6 +5069,8 @@ class RoomBookingConfirmationScreen extends StatelessWidget {
   final String? paymentMethod;
   final String? phoneNumber;
   final String? bookingReference;
+  final String? gatewayPaymentId;
+  final String? gatewayStatus;
 
   const RoomBookingConfirmationScreen({
     super.key,
@@ -4939,6 +5084,8 @@ class RoomBookingConfirmationScreen extends StatelessWidget {
     this.paymentMethod,
     this.phoneNumber,
     this.bookingReference,
+    this.gatewayPaymentId,
+    this.gatewayStatus,
   });
 
   @override
@@ -4979,6 +5126,18 @@ class RoomBookingConfirmationScreen extends StatelessWidget {
                     _buildRow("Guest", guestName),
                     const SizedBox(height: 8),
                     _buildRow("Residence", room.name),
+                    if (paymentMethod != null && paymentMethod!.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      _buildRow("Payment Method", paymentMethod!),
+                    ],
+                    if (gatewayPaymentId != null && gatewayPaymentId!.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      _buildRow("Gateway Ref", gatewayPaymentId!),
+                    ],
+                    if (gatewayStatus != null && gatewayStatus!.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      _buildRow("Gateway Status", gatewayStatus!.toUpperCase()),
+                    ],
                     const SizedBox(height: 8),
                     _buildRow("Total Paid", state.formatPrice(totalPrice), highlight: true),
                   ],

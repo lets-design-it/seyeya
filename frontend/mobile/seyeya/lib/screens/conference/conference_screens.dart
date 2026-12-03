@@ -3,9 +3,11 @@ import 'package:flutter/services.dart';
 import '../../theme/hotel_theme.dart';
 import '../../widgets/booking_success_dialog.dart';
 import '../../widgets/checkout_payment_sheet.dart';
+import '../../widgets/gateway_payment_dialogs.dart';
 import '../../widgets/guest_auth_sheet.dart';
 import '../../state/app_state.dart';
 import '../../models/conference_room.dart';
+import '../../models/payment_gateway.dart';
 import '../main_navigation.dart';
 import '../profile/profile_screen.dart';
 import '../bookings/bookings_history_screen.dart';
@@ -1100,6 +1102,16 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
 
                                     if (!mounted) return;
 
+                                    final gwResult = paymentDetails['gateway_result'];
+                                    if (gwResult is GatewayCollectResult && gwResult.hasActionUrl) {
+                                      await GatewayActionUrlDialog.show(context, gwResult);
+                                      if (!mounted) return;
+                                    }
+
+                                    final String paymentLabel = paymentMethod == 'invoice'
+                                        ? "CORPORATE INVOICE (NET 30 DAYS)"
+                                        : (paymentDetails['gateway_provider_name']?.toString() ?? paymentMethod.toUpperCase());
+
                                     showDialog(
                                       context: context,
                                       barrierDismissible: false,
@@ -1117,7 +1129,11 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
                                           "Reserved Date": "${reservation.date.day}/${reservation.date.month}/${reservation.date.year}",
                                           "Start Time": reservation.startTime.format(dialogCtx),
                                           "Booking Ref": reservation.bookingReference,
-                                          "Payment Method": paymentMethod == 'invoice' ? "CORPORATE INVOICE (NET 30 DAYS)" : paymentMethod.toUpperCase(),
+                                          "Payment Method": paymentLabel,
+                                          if (paymentDetails['gateway_payment_id'] != null)
+                                            "Gateway Ref": paymentDetails['gateway_payment_id'].toString(),
+                                          if (paymentDetails['gateway_status'] != null)
+                                            "Gateway Status": paymentDetails['gateway_status'].toString().toUpperCase(),
                                           "Reservation Status": reservation.status.toUpperCase(),
                                           "Total Charges": state.formatPrice(reservation.totalPrice),
                                         });

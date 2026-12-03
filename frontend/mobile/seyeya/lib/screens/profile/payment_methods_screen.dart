@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../../models/payment_gateway.dart';
 import '../../theme/hotel_theme.dart';
 import '../../widgets/glass_widgets.dart';
 import '../../state/app_state.dart';
@@ -22,6 +23,19 @@ class _PaymentMethodsScreenState extends State<PaymentMethodsScreen> {
   final _expiryController = TextEditingController();
   final _cvvController = TextEditingController();
   String _selectedCardType = "Visa Premium";
+  bool _hasRequestedGatewayMethods = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_hasRequestedGatewayMethods) {
+      _hasRequestedGatewayMethods = true;
+      final state = AppStateProvider.of(context);
+      if (state.gatewayPaymentMethods.isEmpty && !state.isLoadingGatewayMethods) {
+        state.fetchGatewayPaymentMethods(showLoadingSpinner: true);
+      }
+    }
+  }
 
   @override
   void dispose() {
@@ -292,7 +306,7 @@ class _PaymentMethodsScreenState extends State<PaymentMethodsScreen> {
           onPressed: () => Navigator.of(context).pop(),
         ),
         title: const Text(
-          "Saved Payment Methods",
+          "Payment Methods",
           style: TextStyle(
             color: Colors.white,
             fontWeight: FontWeight.bold,
@@ -301,21 +315,47 @@ class _PaymentMethodsScreenState extends State<PaymentMethodsScreen> {
           ),
         ),
         centerTitle: true,
+        actions: [
+          IconButton(
+            tooltip: 'Refresh gateway payment methods',
+            icon: state.isLoadingGatewayMethods
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2, color: LuxuryTheme.primaryGold),
+                  )
+                : const Icon(Icons.refresh_rounded, color: LuxuryTheme.primaryGold, size: 20),
+            onPressed: state.isLoadingGatewayMethods
+                ? null
+                : () => state.fetchGatewayPaymentMethods(showLoadingSpinner: true),
+          ),
+        ],
       ),
       body: Column(
         children: [
           Expanded(
-            child: state.paymentCards.isEmpty
-                ? _buildEmptyState()
-                : ListView.builder(
-                    physics: const BouncingScrollPhysics(),
-                    padding: const EdgeInsets.fromLTRB(20, 12, 20, 100),
-                    itemCount: state.paymentCards.length,
-                    itemBuilder: (context, index) {
-                      final card = state.paymentCards[index];
-                      return _buildCreditCard(context, card, state);
-                    },
+            child: ListView(
+              physics: const BouncingScrollPhysics(),
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 100),
+              children: [
+                _buildGatewayMethodsSection(state),
+                const SizedBox(height: 24),
+                const Text(
+                  "SAVED CARDS",
+                  style: TextStyle(
+                    color: LuxuryTheme.primaryGold,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 1.2,
                   ),
+                ),
+                const SizedBox(height: 12),
+                if (state.paymentCards.isEmpty)
+                  _buildEmptyState()
+                else
+                  ...state.paymentCards.map((card) => _buildCreditCard(context, card, state)),
+              ],
+            ),
           ),
           SafeArea(
             child: Padding(
@@ -338,6 +378,158 @@ class _PaymentMethodsScreenState extends State<PaymentMethodsScreen> {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildGatewayMethodsSection(AppState state) {
+    final methods = state.gatewayPaymentMethods;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            const Text(
+              "GATEWAY PAYMENT METHODS",
+              style: TextStyle(
+                color: LuxuryTheme.primaryGold,
+                fontSize: 11,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 1.2,
+              ),
+            ),
+            if (state.gatewayEnvironment.isNotEmpty)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: LuxuryTheme.primaryGold.withOpacity(0.15),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: LuxuryTheme.primaryGold.withOpacity(0.4)),
+                ),
+                child: Text(
+                  state.gatewayEnvironment.toUpperCase(),
+                  style: const TextStyle(
+                    color: LuxuryTheme.primaryGold,
+                    fontSize: 9,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.8,
+                  ),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        if (state.isLoadingGatewayMethods && methods.isEmpty)
+          Container(
+            padding: const EdgeInsets.all(20),
+            decoration: BoxDecoration(
+              color: LuxuryTheme.surface,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: LuxuryTheme.borderLight),
+            ),
+            child: const Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2, color: LuxuryTheme.primaryGold),
+                ),
+                SizedBox(width: 10),
+                Text(
+                  "Loading supported gateway methods...",
+                  style: TextStyle(color: LuxuryTheme.textMuted, fontSize: 12),
+                ),
+              ],
+            ),
+          )
+        else if (methods.isEmpty)
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: LuxuryTheme.surface,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: Colors.redAccent.withOpacity(0.35)),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.cloud_off_rounded, color: Colors.redAccent, size: 20),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    state.gatewayMethodsError ?? "No payment gateway methods returned.",
+                    style: const TextStyle(color: Colors.white70, fontSize: 12),
+                  ),
+                ),
+                TextButton(
+                  onPressed: () => state.fetchGatewayPaymentMethods(showLoadingSpinner: true),
+                  child: const Text("RETRY", style: TextStyle(color: LuxuryTheme.primaryGold, fontSize: 11, fontWeight: FontWeight.bold)),
+                ),
+              ],
+            ),
+          )
+        else
+          ...methods.map((PaymentGatewayMethod method) {
+            return Container(
+              margin: const EdgeInsets.only(bottom: 10),
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: LuxuryTheme.surface,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: LuxuryTheme.borderLight),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color: LuxuryTheme.primaryGold.withOpacity(0.14),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Icon(
+                      method.isCard ? Icons.credit_card_rounded : Icons.phone_android_rounded,
+                      color: LuxuryTheme.primaryGold,
+                      size: 20,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          method.displayName,
+                          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          method.subtitle,
+                          style: const TextStyle(color: LuxuryTheme.textMuted, fontSize: 11),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: LuxuryTheme.accentEmerald.withOpacity(0.15),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: const Text(
+                      "ACTIVE",
+                      style: TextStyle(
+                        color: LuxuryTheme.accentEmerald,
+                        fontSize: 9,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }),
+      ],
     );
   }
 

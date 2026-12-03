@@ -10,6 +10,7 @@ import '../models/food_item.dart';
 import '../models/conference_room.dart';
 import '../models/event.dart';
 import '../models/app_notification.dart';
+import '../models/payment_gateway.dart';
 import '../services/notification_service.dart';
 import '../widgets/notification_center_sheet.dart';
 import '../theme/hotel_theme.dart';
@@ -253,6 +254,8 @@ class AppState extends ChangeNotifier {
     fetchMenu(showLoadingSpinner: false);
     fetchConferenceData(showLoadingSpinner: false);
     fetchDeliveryPricing();
+    fetchHotelVatRate();
+    fetchGatewayPaymentMethods(showLoadingSpinner: false);
     fetchNotifications();
     fetchFoodOrders();
     fetchRoomReservations();
@@ -272,6 +275,40 @@ class AppState extends ChangeNotifier {
   }
 
   DeliveryPricing? activeDeliveryPricing;
+  double vatRate = 18.0;
+
+  double calculateInclusiveVat(double inclusiveItemsTotal) {
+    if (vatRate <= 0 || inclusiveItemsTotal <= 0) return 0.0;
+    return double.parse(
+      (inclusiveItemsTotal * (vatRate / (100.0 + vatRate))).toStringAsFixed(2),
+    );
+  }
+
+  double calculateNetSubtotal(double inclusiveItemsTotal) {
+    if (inclusiveItemsTotal <= 0) return 0.0;
+    final tax = calculateInclusiveVat(inclusiveItemsTotal);
+    return double.parse((inclusiveItemsTotal - tax).toStringAsFixed(2));
+  }
+
+  Future<double> fetchHotelVatRate() async {
+    try {
+      final res = await _httpGetWithFallback('/api/v1/hotel-details');
+      if (res.statusCode == 200) {
+        final decoded = json.decode(res.body);
+        final data = decoded is Map ? (decoded['data'] ?? decoded) : null;
+        if (data is Map && data['vat_rate'] != null) {
+          final parsed = double.tryParse(data['vat_rate'].toString());
+          if (parsed != null && parsed >= 0) {
+            vatRate = parsed;
+            notifyListenersSafe();
+          }
+        }
+      }
+    } catch (e) {
+      debugPrint('Fetch hotel VAT rate error: $e');
+    }
+    return vatRate;
+  }
 
   Future<DeliveryPricing?> fetchDeliveryPricing() async {
     try {
@@ -1052,6 +1089,286 @@ class AppState extends ChangeNotifier {
     paymentCards.removeWhere((card) => card.id == id);
     notifyListeners();
   }
+
+  // Payment Gateway State (GET /api/v1/payment-gateways/methods & POST /api/v1/payment-gateways/collect)
+  List<PaymentGatewayMethod> gatewayPaymentMethods = [];
+  String gatewayEnvironment = '';
+  String gatewayBaseUrl = '';
+  bool isLoadingGatewayMethods = false;
+  String? gatewayMethodsError;
+  GatewayCollectResult? lastGatewayCollection;
+
+  List<PaymentGatewayMethod> get gatewayMobileMoneyMethods =>
+      gatewayPaymentMethods.where((m) => m.isMobileMoney).toList();
+
+  PaymentGatewayMethod? get gatewayCardMethod {
+    for (final m in gatewayPaymentMethods) {
+      if (m.isCard) return m;
+    }
+    return null;
+  }
+
+  String _extractApiErrorMessage(String responseBody, String fallback) {
+    try {
+      final decoded = jsonDecode(responseBody);
+      if (decoded is Map) {
+        final detail = decoded['detail'];
+        if (detail is String && detail.trim().isNotEmpty) {
+          return detail.trim();
+        }
+        if (detail is List && detail.isNotEmpty) {
+          final messages = detail
+              .map((item) {
+                if (item is Map && item['msg'] != null) {
+                  return item['msg'].toString();
+                }
+                return item.toString();
+              })
+              .where((m) => m.trim().isNotEmpty)
+              .toList();
+          if (messages.isNotEmpty) {
+            return messages.join('; ');
+          }
+        }
+        final message = decoded['message'];
+        if (message is String && message.trim().isNotEmpty) {
+          return message.trim();
+        }
+      }
+    } catch (_) {}
+    return fallback;
+  }
+
+  Future<List<PaymentGatewayMethod>> fetchGatewayPaymentMethods({
+    bool showLoadingSpinner = false,
+  }) async {
+    if (showLoadingSpinner) {
+      isLoadingGatewayMethods = true;
+      gatewayMethodsError = null;
+      notifyListenersSafe();
+    }
+
+    try {
+      final headers = <String, String>{
+        'Accept': 'application/json',
+        if (_accessToken != null) 'Authorization': 'Bearer $_accessToken',
+      };
+      final response = await _httpGetWithFallback(
+        '/api/v1/payment-gateways/methods',
+        headers: headers,
+        timeoutPerHost: const Duration(seconds: 20),
+      );
+
+      if (response.statusCode == 200) {
+        final decoded = jsonDecode(response.body);
+        if (decoded is Map<String, dynamic>) {
+          final parsed = PaymentGatewayMethodsResponse.fromJson(decoded);
+          gatewayEnvironment = parsed.environment;
+          gatewayBaseUrl = parsed.baseUrl;
+          gatewayPaymentMethods = parsed.providers;
+          gatewayMethodsError = null;
+        }
+      } else {
+        gatewayMethodsError = _extractApiErrorMessage(
+          response.body,
+          'Failed to load payment methods (HTTP ${response.statusCode})',
+        );
+        debugPrint('Fetch gateway payment methods failed: $gatewayMethodsError');
+      }
+    } catch (e) {
+      gatewayMethodsError = e.toString().replaceAll('Exception: ', '').trim();
+      debugPrint('Fetch gateway payment methods error: $e');
+    } finally {
+      isLoadingGatewayMethods = false;
+      notifyListenersSafe();
+    }
+
+    return gatewayPaymentMethods;
+  }
+
+  Future<GatewayCollectResult> collectPaymentWithGateway({
+    required String providerCode,
+    required int amount,
+    String? externalId,
+    String? customerPhone,
+    String? customerEmail,
+    String? customerFirstName,
+    String? customerSecondName,
+    String? customerCity,
+    String? customerCountry,
+    String? customerState,
+    String? currency,
+    String? description,
+    int? customerId,
+    int? paymentId,
+  }) async {
+    final normalizedProvider = providerCode.trim().toLowerCase();
+    if (normalizedProvider.isEmpty) {
+      throw Exception('Please select a payment gateway method.');
+    }
+    if (amount <= 0) {
+      throw Exception('Payment amount must be greater than zero.');
+    }
+
+    final Map<String, dynamic> payload = {
+      'provider_code': normalizedProvider,
+      'amount': amount,
+    };
+
+    String? resolvedExternalId = externalId?.trim();
+    if (resolvedExternalId != null && resolvedExternalId.isEmpty) {
+      resolvedExternalId = null;
+    }
+
+    if (normalizedProvider == 'mtn_ug' || normalizedProvider == 'airtel_ug') {
+      final rawPhone = (customerPhone ?? userProfile.phone).trim();
+      final normalizedPhone = normalizeUgandaPhone(rawPhone);
+      if (!RegExp(r'^256\d{9,}$').hasMatch(normalizedPhone)) {
+        throw Exception(
+          'Enter a valid Ugandan mobile money number (e.g. 0771234567 or 256771234567).',
+        );
+      }
+      payload['customer_phone'] = normalizedPhone;
+      if (resolvedExternalId != null) {
+        payload['external_id'] = resolvedExternalId;
+      }
+    } else if (normalizedProvider == 'card_collections') {
+      resolvedExternalId ??= generateGatewayExternalId('CARD');
+      payload['external_id'] = resolvedExternalId;
+
+      final resolvedEmail = (customerEmail ?? userProfile.email).trim();
+      final rawPhone = (customerPhone ?? userProfile.phone).trim();
+      final normalizedPhone = normalizeUgandaPhone(rawPhone);
+      final (fallbackFirst, fallbackSecond) = splitCustomerFullName(userProfile.name);
+      final resolvedFirst = (customerFirstName != null && customerFirstName.trim().isNotEmpty)
+          ? customerFirstName.trim()
+          : fallbackFirst;
+      final resolvedSecond = (customerSecondName != null && customerSecondName.trim().isNotEmpty)
+          ? customerSecondName.trim()
+          : fallbackSecond;
+      final resolvedCity = (customerCity != null && customerCity.trim().isNotEmpty)
+          ? customerCity.trim()
+          : 'Kampala';
+      final resolvedCountry = (customerCountry != null && customerCountry.trim().isNotEmpty)
+          ? customerCountry.trim()
+          : 'UG';
+      final resolvedState = (customerState != null && customerState.trim().isNotEmpty)
+          ? customerState.trim()
+          : 'Central';
+      final resolvedCurrency = (currency != null && currency.trim().isNotEmpty)
+          ? currency.trim().toUpperCase()
+          : 'UGX';
+
+      if (resolvedEmail.isEmpty) {
+        throw Exception('Customer email is required for card payments.');
+      }
+      if (normalizedPhone.isEmpty) {
+        throw Exception('Customer phone number is required for card payments.');
+      }
+
+      payload['customer_email'] = resolvedEmail;
+      payload['customer_phone'] = normalizedPhone;
+      payload['customer_first_name'] = resolvedFirst;
+      payload['customer_second_name'] = resolvedSecond;
+      payload['customer_city'] = resolvedCity;
+      payload['customer_country'] = resolvedCountry;
+      payload['customer_state'] = resolvedState;
+      payload['currency'] = resolvedCurrency;
+    } else {
+      if (resolvedExternalId != null) {
+        payload['external_id'] = resolvedExternalId;
+      }
+      if (customerPhone != null && customerPhone.trim().isNotEmpty) {
+        payload['customer_phone'] = normalizeUgandaPhone(customerPhone);
+      }
+      if (customerEmail != null && customerEmail.trim().isNotEmpty) {
+        payload['customer_email'] = customerEmail.trim();
+      }
+      if (currency != null && currency.trim().isNotEmpty) {
+        payload['currency'] = currency.trim().toUpperCase();
+      }
+    }
+
+    if (description != null && description.trim().isNotEmpty) {
+      payload['description'] = description.trim();
+    }
+    final resolvedCustomerId = customerId ?? userProfile.customerId;
+    if (resolvedCustomerId != null) {
+      payload['customer_id'] = resolvedCustomerId;
+    }
+    if (paymentId != null) {
+      payload['payment_id'] = paymentId;
+    }
+
+    final headers = <String, String>{
+      'Content-Type': 'application/json',
+      'Accept': 'application/json',
+      if (_accessToken != null) 'Authorization': 'Bearer $_accessToken',
+    };
+
+    debugPrint('🚀 [PAYMENT GATEWAY COLLECT] -> POST /api/v1/payment-gateways/collect');
+    debugPrint('   Payload: ${jsonEncode(payload)}');
+
+    final response = await _httpPostWithFallback(
+      '/api/v1/payment-gateways/collect',
+      headers: headers,
+      body: jsonEncode(payload),
+      timeoutPerHost: const Duration(seconds: 60),
+    );
+
+    debugPrint('📥 [PAYMENT GATEWAY COLLECT RESPONSE] (HTTP ${response.statusCode}): ${response.body}');
+
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      final decoded = jsonDecode(response.body);
+      final Map<String, dynamic> map = decoded is Map<String, dynamic>
+          ? decoded
+          : <String, dynamic>{'status': 'pending'};
+
+      final result = GatewayCollectResult.fromJson(
+        map,
+        providerCode: normalizedProvider,
+        amount: amount,
+        externalId: resolvedExternalId,
+        currency: payload['currency']?.toString() ?? 'UGX',
+      );
+
+      if (result.isFailed) {
+        throw Exception(
+          result.message ?? 'Payment collection was declined by the payment provider.',
+        );
+      }
+
+      lastGatewayCollection = result;
+      notifyListenersSafe();
+
+      final providerMeta = PaymentGatewayMethod.fromProviderCode(normalizedProvider);
+      final refSnippet = result.paymentId != null ? ' (Ref: ${result.paymentId})' : '';
+      addNotification(
+        AppNotification(
+          id: 'gw-pay-${DateTime.now().millisecondsSinceEpoch}',
+          title: result.isSuccess ? 'Payment Collected' : 'Payment Initiated',
+          message: result.isSuccess
+              ? '${providerMeta.displayName} payment of ${formatPrice(amount.toDouble())} succeeded$refSnippet.'
+              : '${providerMeta.displayName} collection of ${formatPrice(amount.toDouble())} initiated$refSnippet. Please complete authorization on your device.',
+          category: 'PAYMENT',
+          priority: 'HIGH',
+          channel: 'PUSH',
+          createdAt: DateTime.now(),
+          referenceType: 'gateway_payment',
+          referenceId: result.paymentId ?? resolvedExternalId,
+        ),
+        showPush: true,
+      );
+
+      return result;
+    }
+
+    final detail = _extractApiErrorMessage(
+      response.body,
+      'Payment collection failed (HTTP ${response.statusCode}).',
+    );
+    throw Exception(detail);
+  }
   // Accommodation State
   List<Room> rooms = [];
   List<RoomCategoryModel> roomCategories = [];
@@ -1811,22 +2128,23 @@ class AppState extends ChangeNotifier {
     }
 
     // Fallback: create order locally so user experience is never blocked!
-    final sub = savedCart.fold(0.0, (sum, item) => sum + item.totalPrice);
-    final tax = sub * 0.18;
+    final itemsInclusiveTotal = savedCart.fold(0.0, (sum, item) => sum + item.totalPrice);
+    final tax = calculateInclusiveVat(itemsInclusiveTotal);
+    final netSub = calculateNetSubtotal(itemsInclusiveTotal);
     final localOrder = FoodOrder(
       id: "ord_${DateTime.now().millisecondsSinceEpoch}",
       items: savedCart,
       orderTime: DateTime.now(),
       deliveryMethod: deliveryMethod,
       destinationDetail: destinationDetail,
-      subtotal: sub,
+      subtotal: netSub,
       deliveryFee: 0.0,
       taxAmount: tax,
-      totalPrice: sub + tax,
+      totalPrice: itemsInclusiveTotal,
       orderReference: "FOOD-${_generateRandomRef()}",
       status: "Preparing",
       amountPaid: amountPaid ?? 0.0,
-      balanceDue: (sub + tax) - (amountPaid ?? 0.0),
+      balanceDue: double.parse((itemsInclusiveTotal - (amountPaid ?? 0.0)).toStringAsFixed(2)),
       paymentStatus: paymentStatus ?? (amountPaid != null && amountPaid > 0 ? "Partially Paid" : "Pending"),
     );
     foodOrders.insert(0, localOrder);

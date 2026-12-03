@@ -8,10 +8,12 @@ import '../../theme/hotel_theme.dart';
 import '../../widgets/glass_widgets.dart';
 import '../../widgets/booking_success_dialog.dart';
 import '../../widgets/checkout_payment_sheet.dart';
+import '../../widgets/gateway_payment_dialogs.dart';
 import '../../widgets/guest_auth_sheet.dart';
 import '../../widgets/location_picker_sheet.dart';
 import '../../state/app_state.dart';
 import '../../models/food_item.dart';
+import '../../models/payment_gateway.dart';
 import '../../widgets/error_dialog.dart';
 import '../main_navigation.dart';
 import '../profile/profile_screen.dart';
@@ -3157,10 +3159,11 @@ class _FoodCartScreenState extends State<FoodCartScreen> {
   @override
   Widget build(BuildContext context) {
     final state = AppStateProvider.of(context);
-    final subtotal = state.cartTotal;
+    final itemsInclusiveTotal = state.cartTotal;
     final deliveryFee = _calculateDeliveryFee(state);
-    final vatTax = subtotal * 0.18;
-    final total = subtotal + deliveryFee + vatTax;
+    final vatTax = state.calculateInclusiveVat(itemsInclusiveTotal);
+    final subtotal = state.calculateNetSubtotal(itemsInclusiveTotal);
+    final total = double.parse((itemsInclusiveTotal + deliveryFee).toStringAsFixed(2));
     final isDeliverable = _deliveryMethod != "For Delivery" ||
         (_deliveryLatitude != null &&
          _deliveryLongitude != null &&
@@ -3477,7 +3480,7 @@ class _FoodCartScreenState extends State<FoodCartScreen> {
                             Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
-                                const Text("Items Subtotal",
+                                const Text("Items Subtotal (Excl. VAT)",
                                     style: TextStyle(color: Colors.white70)),
                                 Text(state.formatPrice(subtotal),
                                     style: const TextStyle(
@@ -3531,8 +3534,8 @@ class _FoodCartScreenState extends State<FoodCartScreen> {
                             Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
-                                const Text("VAT Tax (18%)",
-                                    style: TextStyle(color: Colors.white70, fontSize: 12)),
+                                Text("VAT Tax (${state.vatRate.toStringAsFixed(0)}% incl.)",
+                                    style: const TextStyle(color: Colors.white70, fontSize: 12)),
                                 Text(state.formatPrice(vatTax),
                                     style: const TextStyle(
                                         color: Colors.white, fontWeight: FontWeight.bold)),
@@ -3656,11 +3659,11 @@ class _FoodCartScreenState extends State<FoodCartScreen> {
 
                                              if (_deliveryMethod == "For Delivery") {
                                                if (paymentDetails['prepayment_amount'] is num) {
-                                                 paidAmt = (paymentDetails['prepayment_amount'] as num).toDouble();
+                                                 paidAmt = double.parse((paymentDetails['prepayment_amount'] as num).toDouble().toStringAsFixed(2));
                                                } else {
-                                                 paidAmt = total * (prepPct / 100.0);
+                                                 paidAmt = double.parse((total * (prepPct / 100.0)).toStringAsFixed(2));
                                                }
-                                               payStatus = "Partially Paid";
+                                               payStatus = (paidAmt >= total - 0.01) ? "Paid" : "Partially Paid";
                                              } else {
                                                paidAmt = total;
                                                payStatus = "Paid";
@@ -3698,7 +3701,7 @@ class _FoodCartScreenState extends State<FoodCartScreen> {
                                              if (_selectedZone != null) {
                                                foodSummaryMap["Delivery Zone"] = _selectedZone!.name;
                                              }
-                                             foodSummaryMap["VAT Tax (18%)"] = state.formatPrice(order.taxAmount);
+                                             foodSummaryMap["VAT Tax (${state.vatRate.toStringAsFixed(0)}% incl.)"] = state.formatPrice(order.taxAmount);
                                              foodSummaryMap["Orderer"] = "$ordererName ($ordererPhone)";
                                              foodSummaryMap["Delivery Type"] = _deliveryMethod;
                                              foodSummaryMap["Destination"] = finalDest;
@@ -3706,29 +3709,38 @@ class _FoodCartScreenState extends State<FoodCartScreen> {
                                                final provider = paymentDetails['mobile_money_provider'] ?? 'Mobile Money';
                                                final phone = paymentDetails['mobile_money_phone'] ?? '';
                                                foodSummaryMap["Payment"] = "$provider ($phone)";
+                                             } else if (paymentMethod == 'card_collections') {
+                                               foodSummaryMap["Payment"] = paymentDetails['gateway_provider_name']?.toString() ?? 'Credit / Debit Card';
                                              } else {
                                                foodSummaryMap["Payment"] = paymentMethod.toUpperCase();
                                              }
+                                             if (paymentDetails['gateway_payment_id'] != null) {
+                                               foodSummaryMap["Gateway Ref"] = paymentDetails['gateway_payment_id'].toString();
+                                             }
+                                             if (paymentDetails['gateway_status'] != null) {
+                                               foodSummaryMap["Gateway Status"] = paymentDetails['gateway_status'].toString().toUpperCase();
+                                             }
                                              foodSummaryMap["Grand Total"] =
                                                  state.formatPrice(order.totalPrice);
+                                             final double paidForReceipt = order.amountPaid > 0
+                                                 ? order.amountPaid
+                                                 : (paidAmt ?? 0.0);
+                                             final double remBalForReceipt = order.balanceDue > 0
+                                                 ? order.balanceDue
+                                                 : (order.totalPrice - paidForReceipt).clamp(0.0, double.infinity);
+                                             foodSummaryMap["Amount Paid"] = state.formatPrice(paidForReceipt);
+                                             if (remBalForReceipt > 0.01) {
+                                               foodSummaryMap["Balance Due"] = state.formatPrice(remBalForReceipt);
+                                             }
                                              foodSummaryMap["Payment Status"] = order.paymentStatus;
 
-                                             if (_deliveryMethod == "For Delivery") {
-                                               final prepPct = paymentDetails['prepayment_percent'] ?? 50;
-                                               final double prepAmt = order.amountPaid > 0 
-                                                   ? order.amountPaid 
-                                                   : (paymentDetails['prepayment_amount'] is double
-                                                       ? paymentDetails['prepayment_amount'] as double
-                                                       : (order.totalPrice * (prepPct / 100.0)));
-                                               final double remBal = order.totalPrice - prepAmt;
-
-                                               foodSummaryMap["Prepayment Paid ($prepPct%)"] = state.formatPrice(prepAmt);
-                                               if (remBal > 0) {
-                                                 foodSummaryMap["Balance Due on Delivery"] = state.formatPrice(remBal);
-                                               }
-                                             }
-
                                              if (!mounted) return;
+
+                                             final gwResult = paymentDetails['gateway_result'];
+                                             if (gwResult is GatewayCollectResult && gwResult.hasActionUrl) {
+                                               await GatewayActionUrlDialog.show(context, gwResult);
+                                               if (!mounted) return;
+                                             }
 
                                              showDialog(
                                                context: context,

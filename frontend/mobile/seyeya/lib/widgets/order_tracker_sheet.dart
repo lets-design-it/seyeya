@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import '../theme/hotel_theme.dart';
 import '../models/food_item.dart';
 import '../state/app_state.dart';
+import 'gateway_payment_dialogs.dart';
 
 class OrderTrackerSheet extends StatefulWidget {
   final FoodOrder order;
@@ -343,17 +344,17 @@ class _OrderTrackerSheetState extends State<OrderTrackerSheet> {
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            const Text("Subtotal", style: TextStyle(color: Colors.white70, fontSize: 12)),
-                            Text(state.formatPrice(widget.order.subtotal), style: const TextStyle(color: Colors.white, fontSize: 12)),
+                            const Text("Subtotal (Excl. VAT)", style: TextStyle(color: Colors.white70, fontSize: 12)),
+                            Text(state.formatPrice(_activeOrder.subtotal), style: const TextStyle(color: Colors.white, fontSize: 12)),
                           ],
                         ),
-                        if (widget.order.deliveryFee > 0) ...[
+                        if (_activeOrder.deliveryFee > 0) ...[
                           const SizedBox(height: 4),
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
                               const Text("Delivery Fee", style: TextStyle(color: Colors.white70, fontSize: 12)),
-                              Text(state.formatPrice(widget.order.deliveryFee), style: const TextStyle(color: Colors.white, fontSize: 12)),
+                              Text(state.formatPrice(_activeOrder.deliveryFee), style: const TextStyle(color: Colors.white, fontSize: 12)),
                             ],
                           ),
                         ],
@@ -361,8 +362,8 @@ class _OrderTrackerSheetState extends State<OrderTrackerSheet> {
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            const Text("VAT Tax (18%)", style: TextStyle(color: Colors.white70, fontSize: 12)),
-                            Text(state.formatPrice(widget.order.taxAmount), style: const TextStyle(color: Colors.white, fontSize: 12)),
+                            Text("VAT Tax (${state.vatRate.toStringAsFixed(0)}% incl.)", style: const TextStyle(color: Colors.white70, fontSize: 12)),
+                            Text(state.formatPrice(_activeOrder.taxAmount), style: const TextStyle(color: Colors.white, fontSize: 12)),
                           ],
                         ),
                         const Divider(color: Colors.white10, height: 16),
@@ -376,7 +377,7 @@ class _OrderTrackerSheetState extends State<OrderTrackerSheet> {
                             ),
                           ],
                         ),
-                        if (_activeOrder.amountPaid > 0 || _activeOrder.balanceDue > 0) ...[
+                        if (_activeOrder.amountPaid > 0 || _activeOrder.balanceDue != 0) ...[
                           const SizedBox(height: 6),
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -410,7 +411,7 @@ class _OrderTrackerSheetState extends State<OrderTrackerSheet> {
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              const Text("Deposit Paid", style: TextStyle(color: Colors.white70, fontSize: 12)),
+                              Text(_activeOrder.balanceDue > 0 ? "Deposit Paid" : "Amount Paid", style: const TextStyle(color: Colors.white70, fontSize: 12)),
                               Text(state.formatPrice(_activeOrder.amountPaid), style: TextStyle(color: HotelTheme.primaryGold, fontWeight: FontWeight.bold, fontSize: 12)),
                             ],
                           ),
@@ -418,10 +419,27 @@ class _OrderTrackerSheetState extends State<OrderTrackerSheet> {
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              Text("Balance Due on Delivery", style: TextStyle(color: HotelTheme.accentOrange, fontWeight: FontWeight.bold, fontSize: 12)),
                               Text(
-                                state.formatPrice(_activeOrder.balanceDue),
-                                style: TextStyle(color: HotelTheme.accentOrange, fontWeight: FontWeight.bold, fontSize: 13),
+                                _activeOrder.balanceDue < 0
+                                    ? "Overpaid Credit"
+                                    : (_activeOrder.balanceDue > 0 ? "Balance Due" : "Balance Remaining"),
+                                style: TextStyle(
+                                  color: _activeOrder.balanceDue > 0
+                                      ? HotelTheme.accentOrange
+                                      : (_activeOrder.balanceDue < 0 ? HotelTheme.success : Colors.white70),
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 12,
+                                ),
+                              ),
+                              Text(
+                                state.formatPrice(_activeOrder.balanceDue < 0 ? _activeOrder.balanceDue.abs() : _activeOrder.balanceDue),
+                                style: TextStyle(
+                                  color: _activeOrder.balanceDue > 0
+                                      ? HotelTheme.accentOrange
+                                      : (_activeOrder.balanceDue < 0 ? HotelTheme.success : HotelTheme.success),
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 13,
+                                ),
                               ),
                             ],
                           ),
@@ -437,21 +455,29 @@ class _OrderTrackerSheetState extends State<OrderTrackerSheet> {
                       child: ElevatedButton(
                         onPressed: () async {
                           HapticFeedback.mediumImpact();
-                          await state.updateFoodOrderPayment(
-                            _activeOrder.id,
-                            _activeOrder.totalPrice,
-                            "Paid",
+                          final result = await GatewayBalancePaymentSheet.show(
+                            context,
+                            _activeOrder,
                           );
-                          if (mounted) {
-                            await _refreshStatus();
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text("Balance paid successfully! Order fully settled."),
-                                backgroundColor: Color(0xFF0F172A),
-                                behavior: SnackBarBehavior.floating,
-                              ),
-                            );
+                          if (result == null || !mounted) return;
+                          await _refreshStatus();
+                          if (!mounted) return;
+                          if (result.hasActionUrl) {
+                            await GatewayActionUrlDialog.show(context, result);
+                            if (!mounted) return;
                           }
+                          final refNote = result.paymentId != null ? ' (Ref: ${result.paymentId})' : '';
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                result.isSuccess
+                                    ? "Balance paid successfully!$refNote Order fully settled."
+                                    : "Balance payment initiated$refNote. Complete authorization on your device.",
+                              ),
+                              backgroundColor: const Color(0xFF0F172A),
+                              behavior: SnackBarBehavior.floating,
+                            ),
+                          );
                         },
                         style: ElevatedButton.styleFrom(
                           backgroundColor: HotelTheme.primaryGold,
