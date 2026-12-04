@@ -982,8 +982,8 @@ export const Orders: React.FC<OrdersProps> = ({
     const countdownStr = isExpired
       ? '00:00 (Expired)'
       : (remHours > 0
-          ? `${remHours}h ${String(remMinutes).padStart(2, '0')}m ${String(remSeconds).padStart(2, '0')}s`
-          : `${String(remMinutes).padStart(2, '0')}:${String(remSeconds).padStart(2, '0')}`);
+        ? `${remHours}h ${String(remMinutes).padStart(2, '0')}m ${String(remSeconds).padStart(2, '0')}s`
+        : `${String(remMinutes).padStart(2, '0')}:${String(remSeconds).padStart(2, '0')}`);
 
     const elapsedStr = elapHours > 0
       ? `${elapHours}h ${String(elapMinutes).padStart(2, '0')}m`
@@ -1720,11 +1720,10 @@ export const Orders: React.FC<OrdersProps> = ({
                             return (
                               <div
                                 key={session.id}
-                                className={`p-3 rounded-xl border transition-all flex flex-col gap-2 shadow-2xs group ${
-                                  isExpired
+                                className={`p-3 rounded-xl border transition-all flex flex-col gap-2 shadow-2xs group ${isExpired
                                     ? 'border-red-500/40 bg-red-50/20 dark:bg-red-955/10'
                                     : 'border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-950/60 hover:border-amber-500/50'
-                                }`}
+                                  }`}
                               >
                                 <div className="flex items-start justify-between gap-2">
                                   <div className="min-w-0 flex-1">
@@ -2479,7 +2478,7 @@ export const Orders: React.FC<OrdersProps> = ({
                 {/* General Special Instructions */}
                 <div className="space-y-1 pt-2 border-t border-zinc-150 dark:border-zinc-800">
                   <label className="text-[11px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-                    Kitchen / Chef Instructions
+                    Customer Instructions
                   </label>
                   <textarea
                     rows={2}

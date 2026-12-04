@@ -15,6 +15,8 @@ export const Accommodation: React.FC = () => {
   const [guestEmail, setGuestEmail] = useState('');
   const [checkIn, setCheckIn] = useState('2026-06-18');
   const [checkOut, setCheckOut] = useState('2026-06-21');
+  const [checkInTime, setCheckInTime] = useState('14:00');
+  const [checkOutTime, setCheckOutTime] = useState('10:00');
   
   const [selectedRoomId, setSelectedRoomId] = useState<string>('r-1');
   const [isSuccess, setIsSuccess] = useState(false);
@@ -58,7 +60,7 @@ export const Accommodation: React.FC = () => {
     setError('');
 
     // Reserve room
-    reserveRoom(selectedRoom, guestName, guestEmail, checkIn, checkOut, totalCost.ugx);
+    reserveRoom(selectedRoom, guestName, guestEmail, checkIn, checkOut, totalCost.ugx, undefined, checkInTime, checkOutTime);
 
     // Reset guest inputs & show success
     setGuestName('');
@@ -97,21 +99,39 @@ export const Accommodation: React.FC = () => {
             onChange={(e) => setGuestEmail(e.target.value)}
           />
 
-          <div className="grid grid-cols-2 gap-3.5">
-            <Input 
-              label="Check In"
-              type="date"
-              value={checkIn}
-              required
-              onChange={(e) => setCheckIn(e.target.value)}
-            />
-            <Input 
-              label="Check Out"
-              type="date"
-              value={checkOut}
-              required
-              onChange={(e) => setCheckOut(e.target.value)}
-            />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <div className="grid grid-cols-2 gap-2.5">
+              <Input 
+                label="Check-In Date"
+                type="date"
+                value={checkIn}
+                required
+                onChange={(e) => setCheckIn(e.target.value)}
+              />
+              <Input 
+                label="Check-In Time"
+                type="time"
+                value={checkInTime}
+                required
+                onChange={(e) => setCheckInTime(e.target.value)}
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <Input 
+                label="Check-Out Date"
+                type="date"
+                value={checkOut}
+                required
+                onChange={(e) => setCheckOut(e.target.value)}
+              />
+              <Input 
+                label="Check-Out Time"
+                type="time"
+                value={checkOutTime}
+                required
+                onChange={(e) => setCheckOutTime(e.target.value)}
+              />
+            </div>
           </div>
         </form>
       </Card>

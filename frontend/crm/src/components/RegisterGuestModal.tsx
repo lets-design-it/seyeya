@@ -21,6 +21,7 @@ import {
   AlertCircle
 } from 'lucide-react';
 import { DatePicker } from "@/components/ui/date-picker";
+import { CountrySelect } from "@/components/ui/country-select";
 
 export interface RegisterGuestModalProps {
   isOpen: boolean;
@@ -79,7 +80,7 @@ export const RegisterGuestModal: React.FC<RegisterGuestModalProps> = ({
   // Handle escape key
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && isOpen) {
+      if (e.key === 'Escape' && isOpen && !e.defaultPrevented) {
         onClose();
       }
     };
@@ -300,14 +301,12 @@ export const RegisterGuestModal: React.FC<RegisterGuestModalProps> = ({
 
               <div>
                 <label className="block text-xs font-bold uppercase tracking-wider text-zinc-600 dark:text-zinc-400 mb-1.5 font-sans">
-                  Nationality
+                  Country / Nationality
                 </label>
-                <input
-                  type="text"
-                  placeholder="e.g. Ugandan"
+                <CountrySelect
                   value={nationality}
-                  onChange={(e) => setNationality(e.target.value)}
-                  className="w-full rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-3 py-2.5 text-xs text-foreground dark:text-zinc-50 outline-hidden focus:border-violet-600 dark:focus:border-violet-500 font-semibold font-sans"
+                  onChange={setNationality}
+                  placeholder="Select or type country..."
                 />
               </div>
             </div>

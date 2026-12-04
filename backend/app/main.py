@@ -31,6 +31,28 @@ async def lifespan(app: FastAPI):
     os.makedirs(settings.UPLOAD_DIR, exist_ok=True)
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        from sqlalchemy import text
+        reservation_migrations = [
+            ("check_in_time", "VARCHAR(20)"),
+            ("check_out_time", "VARCHAR(20)"),
+            ("discount_amount", "NUMERIC(10, 2) DEFAULT 0"),
+            ("discounted_by", "VARCHAR(150)"),
+            ("discount_reason", "VARCHAR(300)"),
+            ("discount_authorizer_id", "INTEGER"),
+            ("discount_authorizer_name", "VARCHAR(150)"),
+            ("discount_verification_status", "VARCHAR(30)"),
+            ("discount_verified_by", "INTEGER"),
+            ("discount_verified_at", "TIMESTAMP"),
+        ]
+        if conn.dialect.name == "sqlite":
+            col_rows = (await conn.execute(text("PRAGMA table_info(accommodation_reservations)"))).fetchall()
+            existing_cols = {row[1] for row in col_rows}
+            for col_name, col_type in reservation_migrations:
+                if col_name not in existing_cols:
+                    await conn.execute(text(f"ALTER TABLE accommodation_reservations ADD COLUMN {col_name} {col_type}"))
+        else:
+            for col_name, col_type in reservation_migrations:
+                await conn.execute(text(f"ALTER TABLE accommodation_reservations ADD COLUMN IF NOT EXISTS {col_name} {col_type}"))
     
     # Seed default conference resources & meal packages if empty
     from sqlalchemy.orm import sessionmaker
