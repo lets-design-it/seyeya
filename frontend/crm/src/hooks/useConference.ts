@@ -22,10 +22,17 @@ export interface EventHall {
 
 export interface ConferenceQuote {
   id: string;
+  reservationCode?: string;
+  customerId?: number;
   clientName: string;
+  clientPhone?: string;
+  clientAddress?: string;
   companyName: string;
   email: string;
+  hallId?: number;
   hallName: string;
+  hallStandardPrice?: number;
+  bookingType?: string;
   guestsCount: number;
   daysCount: number;
   cateringOption: 'None' | 'Standard Breakfast' | 'Executive Full Day';
@@ -40,6 +47,12 @@ export interface ConferenceQuote {
   startTime?: string;
   endTime?: string;
   specialRequests?: string;
+  facilities?: Array<{
+    name: string;
+    quantity: number;
+    unitPrice: number;
+    totalPrice: number;
+  }>;
 }
 
 export interface ConferenceEventItem {
@@ -223,15 +236,44 @@ export const useConference = () => {
 
         const amtPaid = Number(r.amount_paid || 0);
         const balDue = r.balance_due !== undefined && Number(r.balance_due) > 0 ? Number(r.balance_due) : Math.max(0, totalCost - amtPaid);
+        const rawFacilities = Array.isArray(r.facilities)
+          ? r.facilities
+          : Array.isArray(r.facility_bookings)
+            ? r.facility_bookings
+            : [];
+        const mappedBookingFacilities = rawFacilities.map((fb: any) => ({
+          name: fb.facility?.name || `Facility #${fb.facility_id}`,
+          quantity: Number(fb.quantity || 1),
+          unitPrice: Number(fb.unit_price || 0),
+          totalPrice: Number(fb.total_price || 0),
+        }));
+
+        let daysCount = 1;
+        if (r.event_start_date && r.event_end_date) {
+          const start = Date.parse(r.event_start_date);
+          const end = Date.parse(r.event_end_date);
+          if (!isNaN(start) && !isNaN(end) && end >= start) {
+            daysCount = Math.max(1, Math.round((end - start) / 86400000) + 1);
+          }
+        }
 
         return {
           id: String(r.conference_res_id),
+          reservationCode: r.reservation_code,
+          customerId: r.customer_id,
           clientName: r.customer?.full_name || `Client #${r.customer_id}`,
+          clientPhone: r.customer?.phone_number || undefined,
+          clientAddress: r.customer?.address || undefined,
           companyName: r.event_name || 'Event',
           email: r.customer?.email || 'client@seyeya.com',
+          hallId: r.hall_id,
           hallName: r.hall?.hall_name || `Hall #${r.hall_id}`,
+          hallStandardPrice: r.hall_standard_price !== undefined && r.hall_standard_price !== null
+            ? Number(r.hall_standard_price)
+            : Number(r.hall?.full_day_rate || r.hall?.standard_price || 0),
+          bookingType: r.booking_type || undefined,
           guestsCount: r.num_participants || 10,
-          daysCount: 1, 
+          daysCount,
           cateringOption: catering,
           soundSystem: r.special_requests?.includes('Sound System') || false,
           projector: r.special_requests?.includes('Projector') || false,
@@ -243,7 +285,8 @@ export const useConference = () => {
           balanceDue: balDue,
           startTime: r.start_time,
           endTime: r.end_time,
-          specialRequests: r.special_requests
+          specialRequests: r.special_requests,
+          facilities: mappedBookingFacilities,
         };
       });
       setQuotes(mappedQuotes);

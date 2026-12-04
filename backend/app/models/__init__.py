@@ -504,6 +504,25 @@ class DeliveryPricing(Base):
     )
 
 
+class RestaurantTable(Base):
+    """Restaurant dining table model"""
+    __tablename__ = "restaurant_tables"
+    
+    table_id = Column(Integer, primary_key=True)
+    table_number = Column(String(50), nullable=False)
+    location = Column(String(100), nullable=False, default="Main Restaurant")
+    capacity = Column(Integer, default=4)
+    status = Column(String(30), default="Available")
+    is_active = Column(Boolean, default=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    __table_args__ = (
+        Index('ix_restaurant_tables_location', 'location'),
+        Index('ix_restaurant_tables_is_active', 'is_active'),
+    )
+
+
 # =====================================================================
 # SECTION 4: ACCOMMODATION MODULE
 # =====================================================================
@@ -646,9 +665,19 @@ class AccommodationReservation(Base):
     reservation_code = Column(String(20), nullable=False, unique=True)
     check_in_date = Column(Date, nullable=False)
     check_out_date = Column(Date, nullable=False)
+    check_in_time = Column(String(20), nullable=True)
+    check_out_time = Column(String(20), nullable=True)
     num_nights = Column(Integer, nullable=False)
     rate_per_night = Column(DECIMAL(10, 2), nullable=False)
     total_amount = Column(DECIMAL(10, 2), nullable=False)
+    discount_amount = Column(DECIMAL(10, 2), default=0)
+    discounted_by = Column(String(150), nullable=True)
+    discount_reason = Column(String(300), nullable=True)
+    discount_authorizer_id = Column(Integer, ForeignKey("users.user_id"), nullable=True)
+    discount_authorizer_name = Column(String(150), nullable=True)
+    discount_verification_status = Column(String(30), nullable=True)
+    discount_verified_by = Column(Integer, ForeignKey("users.user_id"), nullable=True)
+    discount_verified_at = Column(DateTime, nullable=True)
     amount_paid = Column(DECIMAL(10, 2), default=0)
     balance_due = Column(DECIMAL(10, 2), default=0)
     reservation_status = Column(String(20), default="Pending")
@@ -1358,6 +1387,7 @@ class HotelDetails(Base):
     currency = Column(String(10), nullable=True)
     timezone = Column(String(50), nullable=False, default="UTC")
     vat_rate = Column(DECIMAL(5, 2), nullable=False, default=18.00)
+    order_hold_duration_minutes = Column(Integer, nullable=False, default=60)
     is_active = Column(Boolean, nullable=False, default=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)

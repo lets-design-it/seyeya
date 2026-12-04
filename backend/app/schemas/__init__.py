@@ -660,6 +660,41 @@ class CustomerOrdersResponse(BaseModel):
 
 
 # =====================================================================
+# RESTAURANT TABLES SCHEMAS
+# =====================================================================
+
+class RestaurantTableCreate(BaseModel):
+    table_number: str
+    location: str = "Main Restaurant"
+    capacity: Optional[int] = 4
+    status: Optional[str] = "Available"
+    is_active: Optional[bool] = True
+
+
+class RestaurantTableUpdate(BaseModel):
+    table_number: Optional[str] = None
+    location: Optional[str] = None
+    capacity: Optional[int] = None
+    status: Optional[str] = None
+    is_active: Optional[bool] = None
+
+
+class RestaurantTableResponse(BaseModel):
+    table_id: int
+    table_number: str
+    location: str
+    capacity: int
+    status: str
+    is_active: bool
+    created_at: datetime
+    updated_at: Optional[datetime] = None
+
+    class Config:
+        from_attributes = True
+
+
+
+# =====================================================================
 # ACCOMMODATION SCHEMAS
 # =====================================================================
 
@@ -1173,10 +1208,23 @@ class AccommodationReservationCreate(BaseModel):
     category_id: Optional[int] = None
     check_in_date: date
     check_out_date: date
+    check_in_time: Optional[str] = None
+    check_out_time: Optional[str] = None
+    discount_amount: Optional[Decimal] = None
+    discounted_by: Optional[str] = None
+    discount_reason: Optional[str] = None
+    discount_authorizer_id: Optional[int] = None
+    discount_authorizer_name: Optional[str] = None
+    discount_verification_status: Optional[str] = None
     reservation_status: Optional[str] = "Pending"
     num_adults: int = 1
     num_children: int = 0
     special_requests: Optional[str] = None
+    discount_amount: Optional[Decimal] = Decimal("0.00")
+    discounted_by: Optional[str] = None
+    discount_reason: Optional[str] = None
+    discount_authorizer_id: Optional[int] = None
+    discount_authorizer_name: Optional[str] = None
     guests: List[GuestReservationDetail] = []
 
 
@@ -1210,6 +1258,14 @@ class AccommodationReservationUpdate(BaseModel):
     reservation_status: Optional[str] = None
     payment_status: Optional[str] = None
     amount_paid: Optional[Decimal] = None
+    check_in_time: Optional[str] = None
+    check_out_time: Optional[str] = None
+    discount_amount: Optional[Decimal] = None
+    discounted_by: Optional[str] = None
+    discount_reason: Optional[str] = None
+    discount_authorizer_id: Optional[int] = None
+    discount_authorizer_name: Optional[str] = None
+    discount_verification_status: Optional[str] = None
 
 
 class AccommodationReservationResponse(BaseModel):
@@ -1221,8 +1277,18 @@ class AccommodationReservationResponse(BaseModel):
     reservation_code: str
     check_in_date: date
     check_out_date: date
+    check_in_time: Optional[str] = None
+    check_out_time: Optional[str] = None
     num_nights: int
     total_amount: Decimal
+    discount_amount: Optional[Decimal] = Decimal("0.00")
+    discounted_by: Optional[str] = None
+    discount_reason: Optional[str] = None
+    discount_authorizer_id: Optional[int] = None
+    discount_authorizer_name: Optional[str] = None
+    discount_verification_status: Optional[str] = None
+    discount_verified_by: Optional[int] = None
+    discount_verified_at: Optional[datetime] = None
     amount_paid: Decimal
     balance_due: Decimal
     reservation_status: str
@@ -1235,6 +1301,11 @@ class AccommodationReservationResponse(BaseModel):
     
     class Config:
         from_attributes = True
+
+
+class DiscountVerificationRequest(BaseModel):
+    approved: bool
+    note: Optional[str] = None
 
 
 # =====================================================================
@@ -1352,6 +1423,14 @@ class ConferenceReservationUpdate(BaseModel):
     reservation_status: Optional[str] = None
     payment_status: Optional[str] = None
     amount_paid: Optional[Decimal] = None
+    check_in_time: Optional[str] = None
+    check_out_time: Optional[str] = None
+    discount_amount: Optional[Decimal] = None
+    discounted_by: Optional[str] = None
+    discount_reason: Optional[str] = None
+    discount_authorizer_id: Optional[int] = None
+    discount_authorizer_name: Optional[str] = None
+    discount_verification_status: Optional[str] = None
     total_amount: Optional[Decimal] = None
     balance_due: Optional[Decimal] = None
 
@@ -1370,6 +1449,14 @@ class ConferenceReservationResponse(BaseModel):
     hall_standard_price: Optional[Decimal] = None
     subtotal: Decimal
     total_amount: Decimal
+    discount_amount: Optional[Decimal] = Decimal("0.00")
+    discounted_by: Optional[str] = None
+    discount_reason: Optional[str] = None
+    discount_authorizer_id: Optional[int] = None
+    discount_authorizer_name: Optional[str] = None
+    discount_verification_status: Optional[str] = None
+    discount_verified_by: Optional[int] = None
+    discount_verified_at: Optional[datetime] = None
     amount_paid: Decimal
     balance_due: Decimal
     booking_type: Optional[str] = None
@@ -1944,9 +2031,16 @@ class HotelDetailsResponse(BaseModel):
     youtube_url: Optional[str] = None
     check_in_time: Optional[str] = None
     check_out_time: Optional[str] = None
+    discount_amount: Optional[Decimal] = None
+    discounted_by: Optional[str] = None
+    discount_reason: Optional[str] = None
+    discount_authorizer_id: Optional[int] = None
+    discount_authorizer_name: Optional[str] = None
+    discount_verification_status: Optional[str] = None
     currency: str
     timezone: str
     vat_rate: Optional[Decimal] = Decimal("18.00")
+    order_hold_duration_minutes: Optional[int] = 60
     is_active: bool
     created_at: datetime
     updated_at: datetime
@@ -1978,9 +2072,16 @@ class HotelDetailsCreate(BaseModel):
     youtube_url: Optional[str] = None
     check_in_time: Optional[str] = None
     check_out_time: Optional[str] = None
+    discount_amount: Optional[Decimal] = None
+    discounted_by: Optional[str] = None
+    discount_reason: Optional[str] = None
+    discount_authorizer_id: Optional[int] = None
+    discount_authorizer_name: Optional[str] = None
+    discount_verification_status: Optional[str] = None
     currency: str = "USD"
     timezone: str = "UTC"
     vat_rate: Optional[Decimal] = Decimal("18.00")
+    order_hold_duration_minutes: Optional[int] = Field(60, ge=20, le=1440)
     is_active: bool = True
 
     @field_validator("latitude")
@@ -2041,9 +2142,16 @@ class HotelDetailsUpdate(BaseModel):
     youtube_url: Optional[str] = None
     check_in_time: Optional[str] = None
     check_out_time: Optional[str] = None
+    discount_amount: Optional[Decimal] = None
+    discounted_by: Optional[str] = None
+    discount_reason: Optional[str] = None
+    discount_authorizer_id: Optional[int] = None
+    discount_authorizer_name: Optional[str] = None
+    discount_verification_status: Optional[str] = None
     currency: Optional[str] = None
     timezone: Optional[str] = None
     vat_rate: Optional[Decimal] = None
+    order_hold_duration_minutes: Optional[int] = Field(None, ge=20, le=1440)
     is_active: Optional[bool] = None
 
     @field_validator("latitude")

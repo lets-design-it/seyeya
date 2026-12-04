@@ -5,6 +5,8 @@ import { RegisterGuestModal } from '../../components/RegisterGuestModal';
 import { DatePicker } from '@/components/ui/date-picker';
 import { useAccommodation, RoomType, RoomUnit, BookingRecord } from '../../hooks/useAccommodation';
 import { useCurrency } from '../../context/CurrencyContext';
+import { useAuth } from '../../hooks/useAuth';
+import { useNotification } from '../../context/NotificationContext';
 import { useRoomAssets, autoDetectAmenityIcon, autoDetectPolicyIcon, renderAssetIcon } from '@/hooks/useRoomAssets.tsx';
 import { AmenitiesView } from './AmenitiesView';
 import { PoliciesView } from './PoliciesView';
@@ -88,7 +90,8 @@ import {
   Sparkles,
   FileText,
   Tag,
-  ShieldCheck
+  ShieldCheck,
+  Percent
 } from 'lucide-react';
 
 export interface CategoryRateOption {
@@ -120,6 +123,8 @@ export const Rooms: React.FC<RoomsProps> = ({
   setActiveTab: propSetActiveTab
 }) => {
   const { formatPrice, convert, currency } = useCurrency();
+  const { user } = useAuth();
+  const { addNotification } = useNotification();
   const { amenities: managedAmenities, policies: managedPolicies } = useRoomAssets();
   const {
     categories,
@@ -127,6 +132,7 @@ export const Rooms: React.FC<RoomsProps> = ({
     bookings,
     addBooking,
     updateBooking,
+    verifyBookingDiscount,
     deleteBooking,
     updateBookingStatus,
     addCategory,
@@ -511,7 +517,23 @@ export const Rooms: React.FC<RoomsProps> = ({
   const [bookRoomUnitId, setBookRoomUnitId] = useState('');
   const [bookCheckIn, setBookCheckIn] = useState('');
   const [bookCheckOut, setBookCheckOut] = useState('');
+  const [defaultCheckInTime, setDefaultCheckInTime] = useState('14:00');
+  const [defaultCheckOutTime, setDefaultCheckOutTime] = useState('10:00');
+  const [bookCheckInTime, setBookCheckInTime] = useState('14:00');
+  const [bookCheckOutTime, setBookCheckOutTime] = useState('10:00');
   const [bookTotalPaid, setBookTotalPaid] = useState<number>(0);
+  const [bookGrossTotal, setBookGrossTotal] = useState<number>(0);
+  const [bookDiscountAmount, setBookDiscountAmount] = useState<number>(0);
+  const [bookDiscountedBy, setBookDiscountedBy] = useState<string>('');
+  const [bookDiscountReason, setBookDiscountReason] = useState<string>('');
+  const [bookAuthorizerId, setBookAuthorizerId] = useState<string>('');
+  const [bookAuthorizerName, setBookAuthorizerName] = useState<string>('');
+  const [authorizersList, setAuthorizersList] = useState<
+    Array<{ user_id: number; full_name: string; email?: string; roles?: string[] }>
+  >([]);
+  const [promptVerifyBooking, setPromptVerifyBooking] = useState<BookingRecord | null>(null);
+  const [verificationNote, setVerificationNote] = useState<string>('');
+  const [isVerifyingDiscount, setIsVerifyingDiscount] = useState(false);
   const [bookStatus, setBookStatus] = useState<BookingRecord['status']>('Reserved');
   const [bookSelectedRateId, setBookSelectedRateId] = useState<string>('');
 
@@ -539,6 +561,70 @@ export const Rooms: React.FC<RoomsProps> = ({
       fetchClients();
     }
   }, [isBookingDrawerOpen, isDetailsOpen, fetchClients]);
+
+  useEffect(() => {
+    let mounted = true;
+    const loadAuthorizers = async () => {
+      try {
+        const res = await api.get('/accommodation/authorizers');
+        if (mounted && Array.isArray(res.data) && res.data.length > 0) {
+          setAuthorizersList(res.data);
+          return;
+        }
+      } catch {
+        // Fallback to /auth/users
+      }
+      try {
+        const res = await api.get('/auth/users');
+        if (mounted && Array.isArray(res.data) && res.data.length > 0) {
+          setAuthorizersList(res.data.filter((u: any) => u.is_active !== false));
+          return;
+        }
+      } catch {
+        // Fallback to current user
+      }
+      if (mounted && user) {
+        setAuthorizersList([
+          {
+            user_id: Number(user.id) || 1,
+            full_name: user.name,
+            email: user.email,
+            roles: user.roles || [user.role],
+          },
+        ]);
+      }
+    };
+    loadAuthorizers();
+    return () => {
+      mounted = false;
+    };
+  }, [user]);
+
+  useEffect(() => {
+    const normalizeTimeInput = (raw: string | undefined | null, fallback: string): string => {
+      if (!raw || typeof raw !== 'string') return fallback;
+      const trimmed = raw.trim();
+      const match24 = trimmed.match(/^(\d{1,2}):(\d{2})/);
+      if (match24) {
+        let hrs = parseInt(match24[1], 10);
+        const mins = match24[2];
+        const lower = trimmed.toLowerCase();
+        if (lower.includes('pm') && hrs < 12) hrs += 12;
+        if (lower.includes('am') && hrs === 12) hrs = 0;
+        return `${String(hrs).padStart(2, '0')}:${mins}`;
+      }
+      return fallback;
+    };
+
+    api.get('/hotel-details')
+      .then((res) => {
+        const d = res.data?.data || res.data;
+        if (!d) return;
+        if (d.check_in_time) setDefaultCheckInTime(normalizeTimeInput(d.check_in_time, '14:00'));
+        if (d.check_out_time) setDefaultCheckOutTime(normalizeTimeInput(d.check_out_time, '10:00'));
+      })
+      .catch(() => {});
+  }, []);
 
   const handleGuestCreated = async (newGuest: any) => {
     // 1. Immediately close the register new guest modal
@@ -670,7 +756,23 @@ export const Rooms: React.FC<RoomsProps> = ({
     return { maxAdults, maxChildren };
   };
 
-  const calculateBookingPrice = (catId: string, rateId: string, checkInVal: string, checkOutVal: string) => {
+  const sortedAuthorizers = useMemo(() => {
+    const score = (roles?: string[]) => {
+      const joined = (roles || []).join(' ').toLowerCase();
+      if (joined.includes('super admin') || joined.includes('admin')) return 0;
+      if (joined.includes('manager')) return 1;
+      return 2;
+    };
+    return [...authorizersList].sort((a, b) => score(a.roles) - score(b.roles));
+  }, [authorizersList]);
+
+  const calculateBookingPrice = (
+    catId: string,
+    rateId: string,
+    checkInVal: string,
+    checkOutVal: string,
+    discountOverride?: number
+  ) => {
     const cat = categories.find(c => c.id === catId);
     if (!cat) return;
     const start = new Date(checkInVal);
@@ -687,7 +789,10 @@ export const Rooms: React.FC<RoomsProps> = ({
     ];
     const selectedRate = rates.find((r: any) => String(r.id) === String(rateId)) || rates[0];
     const unitPrice = Number(selectedRate?.priceUGX || cat.priceUGX);
-    setBookTotalPaid(unitPrice * nights);
+    const grossTotal = unitPrice * nights;
+    const activeDiscount = discountOverride !== undefined ? discountOverride : bookDiscountAmount;
+    setBookGrossTotal(grossTotal);
+    setBookTotalPaid(Math.max(0, grossTotal - Math.max(0, Number(activeDiscount) || 0)));
   };
 
   const handleBookingDateOrCatChange = (catId: string, checkInVal: string, checkOutVal: string, rateId?: string) => {
@@ -712,6 +817,8 @@ export const Rooms: React.FC<RoomsProps> = ({
     nextThreeDays.setDate(nextThreeDays.getDate() + 3);
     const checkOutDate = nextThreeDays.toISOString().split('T')[0];
     setBookCheckOut(checkOutDate);
+    setBookCheckInTime(defaultCheckInTime);
+    setBookCheckOutTime(defaultCheckOutTime);
 
     const catObj = categories.find(c => c.id === defaultCat);
     const rates = (catObj?.rateOptions && catObj.rateOptions.length > 0) ? catObj.rateOptions : [{ id: 'ro-standard', priceUGX: catObj?.priceUGX || 300000 }];
@@ -719,7 +826,15 @@ export const Rooms: React.FC<RoomsProps> = ({
     setBookSelectedRateId(defaultRateId);
 
     const unitPrice = Number(rates[0]?.priceUGX || catObj?.priceUGX || 300000);
-    setBookTotalPaid(unitPrice * 3);
+    const initialGross = unitPrice * 3;
+    setBookGrossTotal(initialGross);
+    setBookTotalPaid(initialGross);
+    setBookDiscountAmount(0);
+    setBookDiscountedBy(user?.name || '');
+    setBookDiscountReason('');
+    const defaultAuth = sortedAuthorizers[0];
+    setBookAuthorizerId(defaultAuth ? String(defaultAuth.user_id) : 'custom');
+    setBookAuthorizerName(defaultAuth ? defaultAuth.full_name : '');
     setBookStatus('Pending');
     setBookRoomUnitId('');
     setIsBookingDrawerOpen(true);
@@ -733,7 +848,25 @@ export const Rooms: React.FC<RoomsProps> = ({
     setBookRoomUnitId(item.roomUnitId || '');
     setBookCheckIn(item.checkIn);
     setBookCheckOut(item.checkOut);
+    setBookCheckInTime(item.checkInTime || defaultCheckInTime);
+    setBookCheckOutTime(item.checkOutTime || defaultCheckOutTime);
+    const existingDiscount = Number(item.discountAmount || 0);
+    setBookDiscountAmount(existingDiscount);
+    setBookGrossTotal(Number(item.totalPaid || 0) + existingDiscount);
     setBookTotalPaid(item.totalPaid);
+    setBookDiscountedBy(item.discountedBy || user?.name || '');
+    setBookDiscountReason(item.discountReason || '');
+    if (item.discountAuthorizerId) {
+      setBookAuthorizerId(String(item.discountAuthorizerId));
+      setBookAuthorizerName(item.discountAuthorizerName || '');
+    } else if (item.discountAuthorizerName) {
+      setBookAuthorizerId('custom');
+      setBookAuthorizerName(item.discountAuthorizerName);
+    } else {
+      const defaultAuth = sortedAuthorizers[0];
+      setBookAuthorizerId(defaultAuth ? String(defaultAuth.user_id) : 'custom');
+      setBookAuthorizerName(defaultAuth ? defaultAuth.full_name : '');
+    }
     setBookStatus(item.status);
     setBookSelectedRateId(item.ratePlanId || 'ro-standard');
 
@@ -769,7 +902,7 @@ export const Rooms: React.FC<RoomsProps> = ({
     setIsBookingDrawerOpen(true);
   };
 
-  const handleBookingSubmit = (e: React.FormEvent) => {
+  const handleBookingSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!bookCatId) return;
 
@@ -786,6 +919,28 @@ export const Rooms: React.FC<RoomsProps> = ({
     if (selectedGuests.length === 0) {
       alert("Please select at least one guest for the reservation.");
       return;
+    }
+
+    const discountAmt = Math.max(0, Number(bookDiscountAmount) || 0);
+    let resolvedAuthorizerId: number | undefined;
+    let resolvedAuthorizerName: string | undefined;
+
+    if (discountAmt > 0) {
+      if (!bookDiscountedBy.trim()) {
+        toast.error("Please enter who applied the discount (Discounted By).");
+        return;
+      }
+      if (bookAuthorizerId && bookAuthorizerId !== 'custom') {
+        const authObj = sortedAuthorizers.find(a => String(a.user_id) === bookAuthorizerId);
+        resolvedAuthorizerId = authObj?.user_id;
+        resolvedAuthorizerName = authObj?.full_name || bookAuthorizerName.trim();
+      } else {
+        resolvedAuthorizerName = bookAuthorizerName.trim();
+      }
+      if (!resolvedAuthorizerName) {
+        toast.error("Please select or enter an Authorizer to verify the discount.");
+        return;
+      }
     }
 
     const catObj = categories.find(c => c.id === bookCatId);
@@ -825,6 +980,13 @@ export const Rooms: React.FC<RoomsProps> = ({
       email: guestEmail,
       checkIn: bookCheckIn,
       checkOut: bookCheckOut,
+      checkInTime: bookCheckInTime,
+      checkOutTime: bookCheckOutTime,
+      discountAmount: discountAmt > 0 ? discountAmt : undefined,
+      discountedBy: discountAmt > 0 ? bookDiscountedBy.trim() : undefined,
+      discountReason: discountAmt > 0 && bookDiscountReason.trim() ? bookDiscountReason.trim() : undefined,
+      discountAuthorizerId: discountAmt > 0 ? resolvedAuthorizerId : undefined,
+      discountAuthorizerName: discountAmt > 0 ? resolvedAuthorizerName : undefined,
       status: bookStatus,
       totalPaid: Number(bookTotalPaid),
       roomUnitId: bookRoomUnitId || undefined,
@@ -836,12 +998,24 @@ export const Rooms: React.FC<RoomsProps> = ({
       rateInclusions: selectedRatePlan?.inclusions || []
     };
 
-    if (editBookingItem) {
-      updateBooking({ ...data, id: editBookingItem.id } as any);
-    } else {
-      addBooking(data as any);
-    }
+    const savedBooking = editBookingItem
+      ? await updateBooking({ ...data, id: editBookingItem.id } as any)
+      : await addBooking(data as any);
+
     setIsBookingDrawerOpen(false);
+
+    if (discountAmt > 0 && savedBooking) {
+      toast.info(
+        `Verification prompt sent to ${resolvedAuthorizerName} for the UGX ${discountAmt.toLocaleString()} discount.`
+      );
+      addNotification(
+        'Discount Verification Prompt',
+        `${bookDiscountedBy.trim()} requested ${resolvedAuthorizerName} to verify a discount of UGX ${discountAmt.toLocaleString()} for ${primaryGuest.name}.`,
+        'booking'
+      );
+      setVerificationNote('');
+      setPromptVerifyBooking(savedBooking);
+    }
   };
 
   // Available room units filterable by category and date availability for assignment in drawer
@@ -960,19 +1134,49 @@ export const Rooms: React.FC<RoomsProps> = ({
       accessorKey: 'checkIn',
       header: 'Stay Dates',
       cell: ({ row }) => (
-        <span className="text-zinc-655 dark:text-zinc-300 text-[11px] font-medium">
-          {row.original.checkIn} to {row.original.checkOut}
-        </span>
+        <div className="text-zinc-655 dark:text-zinc-300 text-[11px] font-medium leading-tight">
+          <div>
+            {row.original.checkIn}
+            {row.original.checkInTime ? <span className="text-zinc-400 ml-1">({row.original.checkInTime})</span> : null}
+          </div>
+          <div className="text-[10px] text-zinc-450 dark:text-zinc-400">
+            to {row.original.checkOut}
+            {row.original.checkOutTime ? <span className="ml-1">({row.original.checkOutTime})</span> : null}
+          </div>
+        </div>
       )
     },
     {
       accessorKey: 'totalPaid',
       header: 'Paid Value',
-      cell: ({ row }) => (
-        <span className="font-bold text-zinc-900 dark:text-zinc-100 text-xs">
-          {Number(row.original.totalPaid || 0).toLocaleString()}
-        </span>
-      )
+      cell: ({ row }) => {
+        const b = row.original;
+        return (
+          <div className="space-y-0.5">
+            <span className="font-bold text-zinc-900 dark:text-zinc-100 text-xs block">
+              {Number(b.totalPaid || 0).toLocaleString()}
+            </span>
+            {b.discountAmount && b.discountAmount > 0 ? (
+              <div className="flex flex-wrap items-center gap-1">
+                <span className="text-[10px] font-semibold text-amber-600 dark:text-amber-400">
+                  -UGX {Number(b.discountAmount).toLocaleString()}
+                </span>
+                <span
+                  className={`text-[9px] font-bold px-1.5 py-0.2 rounded-md border ${
+                    b.discountVerificationStatus === 'Verified'
+                      ? 'bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
+                      : b.discountVerificationStatus === 'Rejected'
+                        ? 'bg-red-50 dark:bg-red-950/30 text-red-700 dark:text-red-300 border-red-200 dark:border-red-800'
+                        : 'bg-amber-50 dark:bg-amber-950/30 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800'
+                  }`}
+                >
+                  {b.discountVerificationStatus || 'Pending'}
+                </span>
+              </div>
+            ) : null}
+          </div>
+        );
+      }
     },
     {
       accessorKey: 'status',
@@ -1367,6 +1571,59 @@ export const Rooms: React.FC<RoomsProps> = ({
             <CardTitle className="text-xl font-bold text-zinc-900 dark:text-zinc-100 mt-1">{occupancyRate}%</CardTitle>
           </Card>
         </div>
+
+        {/* Pending Discount Verifications Banner */}
+        {activeTab === 'reservations' && (() => {
+          const pendingDiscounts = bookings.filter(
+            b => b.discountAmount && b.discountAmount > 0 && b.discountVerificationStatus === 'Pending'
+          );
+          if (pendingDiscounts.length === 0) return null;
+          return (
+            <div className="p-4 rounded-2xl bg-amber-50/90 dark:bg-amber-950/25 border border-amber-300/80 dark:border-amber-800/60 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-amber-800 dark:text-amber-300">
+                  <ShieldCheck className="h-4 w-4 shrink-0" />
+                  <span className="text-xs font-extrabold uppercase tracking-wider">
+                    Authorizer Verification Required ({pendingDiscounts.length})
+                  </span>
+                </div>
+                <span className="text-[11px] font-medium text-amber-700 dark:text-amber-400">
+                  Discounts awaiting authorizer verification
+                </span>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                {pendingDiscounts.map(b => (
+                  <div
+                    key={b.id}
+                    className="flex items-center justify-between gap-3 p-3 rounded-xl bg-white dark:bg-zinc-900 border border-amber-200/80 dark:border-amber-900/50 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-bold text-zinc-900 dark:text-zinc-100 truncate">
+                        {b.guestName} • {b.roomName}
+                      </p>
+                      <p className="text-[11px] text-zinc-600 dark:text-zinc-400">
+                        Discount: <span className="font-bold text-amber-700 dark:text-amber-300">UGX {Number(b.discountAmount || 0).toLocaleString()}</span>
+                        {b.discountedBy ? ` • By ${b.discountedBy}` : ''}
+                        {b.discountAuthorizerName ? ` • Authorizer: ${b.discountAuthorizerName}` : ''}
+                      </p>
+                    </div>
+                    <ShadcnButton
+                      type="button"
+                      size="sm"
+                      onClick={() => {
+                        setVerificationNote('');
+                        setPromptVerifyBooking(b);
+                      }}
+                      className="h-8 rounded-xl px-3 text-[11px] font-bold bg-amber-600 hover:bg-amber-700 text-white shrink-0 cursor-pointer"
+                    >
+                      Verify Prompt
+                    </ShadcnButton>
+                  </div>
+                ))}
+              </div>
+            </div>
+          );
+        })()}
 
         {/* Advanced Filter Section */}
         <Card className="p-4 bg-white dark:bg-zinc-900 border border-zinc-150 dark:border-zinc-800 rounded-2xl shadow-xs">
@@ -2508,32 +2765,184 @@ export const Rooms: React.FC<RoomsProps> = ({
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-zinc-555 dark:text-zinc-400 mb-1.5 font-sans">Check-In Date *</label>
-                <DatePicker
-                  value={bookCheckIn}
-                  onChange={(val) => {
-                    setBookCheckIn(val);
-                    handleBookingDateOrCatChange(bookCatId, val, bookCheckOut);
-                  }}
-                  placeholder="Select check-in date..."
-                  required
-                />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="grid grid-cols-5 gap-2.5">
+                <div className="col-span-3">
+                  <label className="block text-xs font-bold uppercase tracking-wider text-zinc-555 dark:text-zinc-400 mb-1.5 font-sans">Check-In Date *</label>
+                  <DatePicker
+                    value={bookCheckIn}
+                    onChange={(val) => {
+                      setBookCheckIn(val);
+                      handleBookingDateOrCatChange(bookCatId, val, bookCheckOut);
+                    }}
+                    placeholder="Select check-in date..."
+                    required
+                  />
+                </div>
+                <div className="col-span-2">
+                  <label className="block text-xs font-bold uppercase tracking-wider text-zinc-555 dark:text-zinc-400 mb-1.5 font-sans">Check-In Time *</label>
+                  <input
+                    type="time"
+                    required
+                    value={bookCheckInTime}
+                    onChange={(e) => setBookCheckInTime(e.target.value)}
+                    className="w-full h-10 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-2.5 py-2 text-xs text-foreground dark:text-zinc-50 outline-hidden focus:border-zinc-955 dark:focus:border-zinc-700 font-semibold"
+                  />
+                </div>
               </div>
-              <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-zinc-555 dark:text-zinc-400 mb-1.5 font-sans">Check-Out Date *</label>
-                <DatePicker
-                  value={bookCheckOut}
-                  onChange={(val) => {
-                    setBookCheckOut(val);
-                    handleBookingDateOrCatChange(bookCatId, bookCheckIn, val);
-                  }}
-                  placeholder="Select check-out date..."
-                  min={bookCheckIn}
-                  required
-                />
+
+              <div className="grid grid-cols-5 gap-2.5">
+                <div className="col-span-3">
+                  <label className="block text-xs font-bold uppercase tracking-wider text-zinc-555 dark:text-zinc-400 mb-1.5 font-sans">Check-Out Date *</label>
+                  <DatePicker
+                    value={bookCheckOut}
+                    onChange={(val) => {
+                      setBookCheckOut(val);
+                      handleBookingDateOrCatChange(bookCatId, bookCheckIn, val);
+                    }}
+                    placeholder="Select check-out date..."
+                    min={bookCheckIn}
+                    required
+                  />
+                </div>
+                <div className="col-span-2">
+                  <label className="block text-xs font-bold uppercase tracking-wider text-zinc-555 dark:text-zinc-400 mb-1.5 font-sans">Check-Out Time *</label>
+                  <input
+                    type="time"
+                    required
+                    value={bookCheckOutTime}
+                    onChange={(e) => setBookCheckOutTime(e.target.value)}
+                    className="w-full h-10 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-2.5 py-2 text-xs text-foreground dark:text-zinc-50 outline-hidden focus:border-zinc-955 dark:focus:border-zinc-700 font-semibold"
+                  />
+                </div>
               </div>
+            </div>
+
+            {/* Discount & Authorizer Verification Section */}
+            <div className="p-3.5 rounded-2xl bg-zinc-50/70 dark:bg-zinc-950/30 border border-zinc-200/80 dark:border-zinc-800 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 flex items-center gap-1.5">
+                  <Percent className="h-3.5 w-3.5 text-amber-500" />
+                  Discount &amp; Authorizer Verification
+                </span>
+                {bookGrossTotal > 0 && (
+                  <span className="text-[10px] font-bold text-zinc-500 dark:text-zinc-400">
+                    Standard Total: UGX {bookGrossTotal.toLocaleString()}
+                  </span>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold uppercase tracking-wider text-zinc-555 dark:text-zinc-400 mb-1.5 font-sans">
+                    Discounted Amount (UGX)
+                  </label>
+                  <div className="relative">
+                    <input
+                      type="number"
+                      min={0}
+                      max={bookGrossTotal > 0 ? bookGrossTotal : undefined}
+                      placeholder="0"
+                      value={bookDiscountAmount}
+                      onChange={(e) => {
+                        const rawVal = Math.max(0, Number(e.target.value) || 0);
+                        const baseGross = bookGrossTotal > 0 ? bookGrossTotal : (bookTotalPaid + bookDiscountAmount);
+                        const clamped = baseGross > 0 ? Math.min(rawVal, baseGross) : rawVal;
+                        setBookDiscountAmount(clamped);
+                        if (baseGross > 0) {
+                          setBookGrossTotal(baseGross);
+                          setBookTotalPaid(Math.max(0, baseGross - clamped));
+                        }
+                      }}
+                      className="w-full rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-3 py-2.5 text-xs text-foreground dark:text-zinc-50 outline-hidden focus:border-zinc-955 dark:focus:border-zinc-700 font-semibold"
+                    />
+                    {bookDiscountAmount > 0 && bookGrossTotal > 0 && (
+                      <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-700 dark:text-amber-300">
+                        -{Math.round((bookDiscountAmount / bookGrossTotal) * 100)}%
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold uppercase tracking-wider text-zinc-555 dark:text-zinc-400 mb-1.5 font-sans">
+                    Discounted By {bookDiscountAmount > 0 && '*'}
+                  </label>
+                  <input
+                    type="text"
+                    required={bookDiscountAmount > 0}
+                    placeholder="Staff member name..."
+                    value={bookDiscountedBy}
+                    onChange={(e) => setBookDiscountedBy(e.target.value)}
+                    className="w-full rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-3 py-2.5 text-xs text-foreground dark:text-zinc-50 outline-hidden focus:border-zinc-955 dark:focus:border-zinc-700 font-semibold"
+                  />
+                </div>
+              </div>
+
+              {bookDiscountAmount > 0 && (
+                <div className="space-y-3 pt-1 animate-fade-in">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold uppercase tracking-wider text-zinc-555 dark:text-zinc-400 mb-1.5 font-sans">
+                        Authorizer to Verify *
+                      </label>
+                      <select
+                        value={bookAuthorizerId}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setBookAuthorizerId(val);
+                          if (val !== 'custom') {
+                            const found = sortedAuthorizers.find(a => String(a.user_id) === val);
+                            setBookAuthorizerName(found?.full_name || '');
+                          } else {
+                            setBookAuthorizerName('');
+                          }
+                        }}
+                        className="w-full rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-3 py-2.5 text-xs text-foreground dark:text-zinc-50 outline-hidden focus:border-zinc-955 dark:focus:border-zinc-700 font-semibold cursor-pointer"
+                      >
+                        {sortedAuthorizers.map((auth) => (
+                          <option key={auth.user_id} value={String(auth.user_id)}>
+                            {auth.full_name}{auth.roles && auth.roles.length > 0 ? ` (${auth.roles[0]})` : ''}
+                          </option>
+                        ))}
+                        <option value="custom">+ Enter Authorizer Name Manually</option>
+                      </select>
+                      {bookAuthorizerId === 'custom' && (
+                        <input
+                          type="text"
+                          required
+                          placeholder="Enter authorizer full name..."
+                          value={bookAuthorizerName}
+                          onChange={(e) => setBookAuthorizerName(e.target.value)}
+                          className="mt-2 w-full rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-3 py-2 text-xs text-foreground dark:text-zinc-50 outline-hidden focus:border-zinc-955 dark:focus:border-zinc-700 font-semibold"
+                        />
+                      )}
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold uppercase tracking-wider text-zinc-555 dark:text-zinc-400 mb-1.5 font-sans">
+                        Discount Reason / Note
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="e.g. Corporate partner rate, VIP guest..."
+                        value={bookDiscountReason}
+                        onChange={(e) => setBookDiscountReason(e.target.value)}
+                        className="w-full rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-3 py-2.5 text-xs text-foreground dark:text-zinc-50 outline-hidden focus:border-zinc-955 dark:focus:border-zinc-700 font-semibold"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex items-start gap-2 p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-800 dark:text-amber-300 text-[11px] font-semibold">
+                    <ShieldCheck className="h-4 w-4 shrink-0 mt-0.5" />
+                    <span>
+                      Saving this reservation will send a verification prompt to{' '}
+                      <strong>{bookAuthorizerName || 'the selected authorizer'}</strong> to verify the{' '}
+                      <strong>UGX {bookDiscountAmount.toLocaleString()}</strong> discount.
+                    </span>
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="grid grid-cols-2 gap-4">
@@ -2680,11 +3089,17 @@ export const Rooms: React.FC<RoomsProps> = ({
                   <div className="grid grid-cols-2 gap-4 bg-zinc-50/50 dark:bg-zinc-950/30 p-4 border border-zinc-200/50 dark:border-zinc-800 rounded-[18px] text-xs">
                     <div>
                       <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 dark:text-zinc-500 block mb-1">Check In</span>
-                      <span className="font-semibold text-zinc-900 dark:text-zinc-200 block">{selectedBooking.checkIn}</span>
+                      <span className="font-semibold text-zinc-900 dark:text-zinc-200 block">
+                        {selectedBooking.checkIn}
+                        {selectedBooking.checkInTime ? ` at ${selectedBooking.checkInTime}` : ''}
+                      </span>
                     </div>
                     <div>
                       <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 dark:text-zinc-500 block mb-1">Check Out</span>
-                      <span className="font-semibold text-zinc-900 dark:text-zinc-200 block">{selectedBooking.checkOut}</span>
+                      <span className="font-semibold text-zinc-900 dark:text-zinc-200 block">
+                        {selectedBooking.checkOut}
+                        {selectedBooking.checkOutTime ? ` at ${selectedBooking.checkOutTime}` : ''}
+                      </span>
                     </div>
                   </div>
 
@@ -2694,6 +3109,67 @@ export const Rooms: React.FC<RoomsProps> = ({
                       UGX {selectedBooking.totalPaid.toLocaleString()}
                     </span>
                   </div>
+
+                  {selectedBooking.discountAmount && selectedBooking.discountAmount > 0 && (
+                    <div className="bg-amber-50/60 dark:bg-amber-950/20 p-4 border border-amber-200/80 dark:border-amber-900/50 rounded-[18px] text-xs space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-300">
+                          Discount &amp; Verification
+                        </span>
+                        <Badge
+                          className={`text-[9px] font-bold px-2 py-0.5 rounded-full border ${
+                            selectedBooking.discountVerificationStatus === 'Verified'
+                              ? 'bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
+                              : selectedBooking.discountVerificationStatus === 'Rejected'
+                                ? 'bg-red-50 dark:bg-red-950/30 text-red-700 dark:text-red-300 border-red-200 dark:border-red-800'
+                                : 'bg-amber-100 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-800'
+                          }`}
+                        >
+                          {selectedBooking.discountVerificationStatus || 'Pending'}
+                        </Badge>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <span className="text-[10px] text-zinc-500 dark:text-zinc-400 block">Discounted Amount</span>
+                          <span className="font-bold text-zinc-900 dark:text-zinc-100">
+                            UGX {Number(selectedBooking.discountAmount).toLocaleString()}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-[10px] text-zinc-500 dark:text-zinc-400 block">Discounted By</span>
+                          <span className="font-bold text-zinc-900 dark:text-zinc-100">
+                            {selectedBooking.discountedBy || 'Staff'}
+                          </span>
+                        </div>
+                        {selectedBooking.discountAuthorizerName && (
+                          <div className="col-span-2">
+                            <span className="text-[10px] text-zinc-500 dark:text-zinc-400 block">Authorizer</span>
+                            <span className="font-bold text-zinc-900 dark:text-zinc-100">
+                              {selectedBooking.discountAuthorizerName}
+                            </span>
+                          </div>
+                        )}
+                        {selectedBooking.discountReason && (
+                          <div className="col-span-2">
+                            <span className="text-[10px] text-zinc-500 dark:text-zinc-400 block">Reason</span>
+                            <span className="text-zinc-700 dark:text-zinc-300">{selectedBooking.discountReason}</span>
+                          </div>
+                        )}
+                      </div>
+                      {selectedBooking.discountVerificationStatus === 'Pending' && (
+                        <ShadcnButton
+                          type="button"
+                          onClick={() => {
+                            setVerificationNote('');
+                            setPromptVerifyBooking(selectedBooking);
+                          }}
+                          className="w-full mt-1 h-9 rounded-xl text-xs font-bold bg-amber-600 hover:bg-amber-700 text-white cursor-pointer"
+                        >
+                          Open Authorizer Verification Prompt
+                        </ShadcnButton>
+                      )}
+                    </div>
+                  )}
 
                   {selectedBooking.ratePlanName && (
                     <div className="bg-zinc-50/50 dark:bg-zinc-950/30 p-4 border border-zinc-200/50 dark:border-zinc-800 rounded-[18px] text-xs space-y-1.5">
@@ -2786,6 +3262,187 @@ export const Rooms: React.FC<RoomsProps> = ({
           )}
         </DrawerContent>
       </Drawer>
+
+      {/* -------------------------------------------------------------
+          MODAL: Authorizer Discount Verification Prompt
+          ------------------------------------------------------------- */}
+      {promptVerifyBooking && (() => {
+        const isAuthorizerUser =
+          user?.role === 'admin' ||
+          user?.role === 'manager' ||
+          (promptVerifyBooking.discountAuthorizerId !== undefined &&
+            String(promptVerifyBooking.discountAuthorizerId) === String(user?.id)) ||
+          !promptVerifyBooking.discountAuthorizerId;
+
+        const discountVal = Number(promptVerifyBooking.discountAmount || 0);
+        const standardVal = Number(promptVerifyBooking.totalPaid || 0) + discountVal;
+
+        return (
+          <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
+            <Card className="w-full max-w-md bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-3xl p-6 shadow-2xl space-y-4">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <div className="h-10 w-10 rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+                    <ShieldCheck className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <h5 className="font-bold text-sm text-zinc-900 dark:text-zinc-50 uppercase tracking-wider">
+                      Discount Verification Prompt
+                    </h5>
+                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                      Prompt sent to{' '}
+                      <strong className="text-zinc-800 dark:text-zinc-200">
+                        {promptVerifyBooking.discountAuthorizerName || 'Authorizer'}
+                      </strong>{' '}
+                      to verify this discount.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPromptVerifyBooking(null)}
+                  className="text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 p-1.5 rounded-lg cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="p-4 rounded-2xl bg-zinc-50 dark:bg-zinc-950/40 border border-zinc-200/70 dark:border-zinc-800 space-y-2 text-xs">
+                <div className="flex justify-between">
+                  <span className="text-zinc-500">Guest &amp; Room</span>
+                  <span className="font-bold text-zinc-900 dark:text-zinc-100 text-right">
+                    {promptVerifyBooking.guestName} ({promptVerifyBooking.roomName})
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-zinc-500">Stay Dates</span>
+                  <span className="font-semibold text-zinc-800 dark:text-zinc-200">
+                    {promptVerifyBooking.checkIn} to {promptVerifyBooking.checkOut}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-zinc-500">Standard Rate Total</span>
+                  <span className="font-semibold text-zinc-800 dark:text-zinc-200">
+                    UGX {standardVal.toLocaleString()}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-zinc-500">Discounted Amount</span>
+                  <span className="font-extrabold text-amber-700 dark:text-amber-300">
+                    - UGX {discountVal.toLocaleString()}
+                  </span>
+                </div>
+                <div className="flex justify-between pt-2 border-t border-zinc-200 dark:border-zinc-800">
+                  <span className="font-bold text-zinc-700 dark:text-zinc-300">Net Payable Total</span>
+                  <span className="font-extrabold text-zinc-900 dark:text-zinc-50">
+                    UGX {Number(promptVerifyBooking.totalPaid || 0).toLocaleString()}
+                  </span>
+                </div>
+                <div className="flex justify-between pt-1">
+                  <span className="text-zinc-500">Discounted By</span>
+                  <span className="font-bold text-zinc-900 dark:text-zinc-100">
+                    {promptVerifyBooking.discountedBy || 'Staff'}
+                  </span>
+                </div>
+                {promptVerifyBooking.discountReason && (
+                  <div className="pt-1">
+                    <span className="text-zinc-500 block">Reason</span>
+                    <span className="text-zinc-700 dark:text-zinc-300 font-medium">
+                      {promptVerifyBooking.discountReason}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {isAuthorizerUser ? (
+                <>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 mb-1">
+                      Authorizer Verification Note (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="Optional approval or rejection comment..."
+                      value={verificationNote}
+                      onChange={(e) => setVerificationNote(e.target.value)}
+                      className="w-full rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-3 py-2 text-xs text-foreground dark:text-zinc-50 outline-hidden focus:border-zinc-900 dark:focus:border-zinc-600"
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
+                    <ShadcnButton
+                      type="button"
+                      variant="outline"
+                      disabled={isVerifyingDiscount}
+                      onClick={() => setPromptVerifyBooking(null)}
+                      className="rounded-xl px-3.5 text-xs font-bold h-10 cursor-pointer"
+                    >
+                      Keep Pending
+                    </ShadcnButton>
+                    <ShadcnButton
+                      type="button"
+                      variant="outline"
+                      disabled={isVerifyingDiscount}
+                      onClick={async () => {
+                        setIsVerifyingDiscount(true);
+                        try {
+                          await verifyBookingDiscount(
+                            promptVerifyBooking.id,
+                            false,
+                            user?.name || promptVerifyBooking.discountAuthorizerName,
+                            verificationNote.trim() || undefined
+                          );
+                          toast.error('Discount rejected and standard rate restored.');
+                          setPromptVerifyBooking(null);
+                          setIsDetailsOpen(false);
+                        } finally {
+                          setIsVerifyingDiscount(false);
+                        }
+                      }}
+                      className="rounded-xl px-3.5 text-xs font-bold h-10 border-red-200 dark:border-red-900/50 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
+                    >
+                      Reject
+                    </ShadcnButton>
+                    <ShadcnButton
+                      type="button"
+                      disabled={isVerifyingDiscount}
+                      onClick={async () => {
+                        setIsVerifyingDiscount(true);
+                        try {
+                          await verifyBookingDiscount(
+                            promptVerifyBooking.id,
+                            true,
+                            user?.name || promptVerifyBooking.discountAuthorizerName,
+                            verificationNote.trim() || undefined
+                          );
+                          toast.success('Discount verified and authorized.');
+                          setPromptVerifyBooking(null);
+                          setIsDetailsOpen(false);
+                        } finally {
+                          setIsVerifyingDiscount(false);
+                        }
+                      }}
+                      className="rounded-xl px-4 text-xs font-bold h-10 bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
+                    >
+                      Verify &amp; Approve
+                    </ShadcnButton>
+                  </div>
+                </>
+              ) : (
+                <div className="flex justify-end pt-2">
+                  <ShadcnButton
+                    type="button"
+                    onClick={() => setPromptVerifyBooking(null)}
+                    className="rounded-xl px-5 text-xs font-bold h-10 bg-primary text-primary-foreground cursor-pointer"
+                  >
+                    Done (Pending Authorizer)
+                  </ShadcnButton>
+                </div>
+              )}
+            </Card>
+          </div>
+        );
+      })()}
 
       {/* -------------------------------------------------------------
           MODAL: Deletion Confirms

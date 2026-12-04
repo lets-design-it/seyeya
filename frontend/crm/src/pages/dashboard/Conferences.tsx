@@ -1,7 +1,20 @@
 import React, { useState } from 'react';
 import { useConference, ConferenceQuote, EventHall, ConferenceEventItem, ConferenceFacilityItem } from '../../hooks/useConference';
 import { useCurrency } from '../../context/CurrencyContext';
-import { api } from '../../services/api';
+import { useVatRate } from '../../context/VatContext';
+import { api, BACKEND_URL } from '../../services/api';
+import { ConferenceQuotationModal } from '../../components/ConferenceQuotationModal';
+import {
+  ConferenceQuotation,
+  QuotationLineItem,
+  HotelBrandInfo,
+  DEFAULT_HOTEL_BRAND,
+  computeQuotationTotals,
+  downloadQuotationPdf,
+  printQuotationDocument,
+  generateQuoteNumber,
+} from '../../utils/quotationDocument';
+import { toast } from 'sonner';
 import {
   useReactTable,
   getCoreRowModel,
@@ -77,7 +90,11 @@ import {
   Box,
   Upload,
   Star,
-  Crown
+  Crown,
+  FileText,
+  Printer,
+  Download,
+  Eye
 } from 'lucide-react';
 import { ConferenceFacilityCategoryItem } from '../../hooks/useConference';
 
@@ -91,6 +108,7 @@ export const Conferences: React.FC<ConferencesProps> = ({
   setActiveTab: propSetActiveTab
 }) => {
   const { formatPrice, currency } = useCurrency();
+  const { vatRate } = useVatRate();
   const {
     quotes,
     halls,
@@ -436,6 +454,277 @@ export const Conferences: React.FC<ConferencesProps> = ({
   const [editPaymentStatus, setEditPaymentStatus] = useState<'Pending' | 'Paid' | 'PartiallyPaid'>('Pending');
   const [editAmountPaid, setEditAmountPaid] = useState<number>(0);
 
+  // Quotations / Proforma Invoices state
+  const QUOTATIONS_STORAGE_KEY = 'seyeya_conference_quotations';
+  const [quotesSubTab, setQuotesSubTab] = useState<'reservations' | 'quotations'>('reservations');
+  const [savedQuotations, setSavedQuotations] = useState<ConferenceQuotation[]>(() => {
+    try {
+      const raw = localStorage.getItem('seyeya_conference_quotations');
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
+  const [isQuotationModalOpen, setIsQuotationModalOpen] = useState(false);
+  const [editingQuotation, setEditingQuotation] = useState<ConferenceQuotation | null>(null);
+  const [quotationModalInitialTab, setQuotationModalInitialTab] = useState<'edit' | 'preview'>('edit');
+  const [quotationSearchTerm, setQuotationSearchTerm] = useState('');
+  const [hotelBrand, setHotelBrand] = useState<HotelBrandInfo>(DEFAULT_HOTEL_BRAND);
+
+  React.useEffect(() => {
+    let mounted = true;
+    api
+      .get('/hotel-details')
+      .then((res) => {
+        const d = res.data?.data || res.data;
+        if (!mounted || !d || !d.hotel_name) return;
+        const rawLogo = d.logo_url || '';
+        const resolvedLogo =
+          rawLogo && rawLogo.startsWith('/') ? `${BACKEND_URL}${rawLogo}` : rawLogo;
+        setHotelBrand({
+          hotel_name: d.hotel_name || DEFAULT_HOTEL_BRAND.hotel_name,
+          phone_number: d.phone_number || DEFAULT_HOTEL_BRAND.phone_number,
+          alternative_phone_number: d.alternative_phone_number,
+          email: d.email || DEFAULT_HOTEL_BRAND.email,
+          website: d.website,
+          physical_address: d.physical_address || DEFAULT_HOTEL_BRAND.physical_address,
+          city: d.city || DEFAULT_HOTEL_BRAND.city,
+          country: d.country || DEFAULT_HOTEL_BRAND.country,
+          logo_url: resolvedLogo || undefined,
+        });
+      })
+      .catch(() => {
+        // fallback to default
+      });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  const persistQuotations = (list: ConferenceQuotation[]) => {
+    setSavedQuotations(list);
+    try {
+      localStorage.setItem(QUOTATIONS_STORAGE_KEY, JSON.stringify(list));
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const handleSaveQuotation = (quotation: ConferenceQuotation) => {
+    setSavedQuotations((prev) => {
+      const exists = prev.some((q) => q.id === quotation.id);
+      const next = exists
+        ? prev.map((q) => (q.id === quotation.id ? quotation : q))
+        : [quotation, ...prev];
+      try {
+        localStorage.setItem(QUOTATIONS_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
+
+  const handleDeleteSavedQuotation = (id: string) => {
+    const next = savedQuotations.filter((q) => q.id !== id);
+    persistQuotations(next);
+    toast.success('Quotation removed.');
+  };
+
+  const openNewQuotationModal = () => {
+    setEditingQuotation(null);
+    setQuotationModalInitialTab('edit');
+    setIsQuotationModalOpen(true);
+  };
+
+  const openQuotationFromReservation = (
+    quote: ConferenceQuote,
+    initialTab: 'edit' | 'preview' = 'preview'
+  ) => {
+    const today = new Date().toISOString().split('T')[0];
+    const validDateObj = new Date();
+    validDateObj.setDate(validDateObj.getDate() + 14);
+    const validUntil = validDateObj.toISOString().split('T')[0];
+
+    const items: QuotationLineItem[] = [];
+    const bookedFacilitiesTotal = (quote.facilities || []).reduce(
+      (sum, f) => sum + (Number(f.totalPrice) || 0),
+      0
+    );
+
+    const hallPrice =
+      quote.hallStandardPrice && quote.hallStandardPrice > 0
+        ? quote.hallStandardPrice
+        : Math.max(0, (quote.totalCostUGX || 0) - bookedFacilitiesTotal);
+
+    if (hallPrice > 0 || quote.hallName) {
+      const qty = Math.max(1, quote.daysCount || 1);
+      const unitHall = Math.round(hallPrice / qty);
+      items.push({
+        id: 'hall-rental',
+        description: `Venue Hall Rental - ${quote.hallName}`,
+        basis: quote.bookingType ? `${quote.bookingType} Rate` : 'Venue Hire',
+        quantity: qty,
+        unitPriceUGX: unitHall,
+      });
+    }
+
+    if (quote.facilities && quote.facilities.length > 0) {
+      quote.facilities.forEach((f, idx) => {
+        items.push({
+          id: `res-fac-${idx}`,
+          description: f.name,
+          basis: f.quantity > 1 ? `Quantity / Headcount (${f.quantity})` : 'Fixed Facility Fee',
+          quantity: f.quantity || 1,
+          unitPriceUGX: f.unitPrice || f.totalPrice || 0,
+        });
+      });
+    } else if (items.length === 0 && quote.totalCostUGX > 0) {
+      items.push({
+        id: 'conference-package',
+        description: `${quote.companyName} (${quote.hallName})`,
+        basis: `${quote.guestsCount} Guests`,
+        quantity: 1,
+        unitPriceUGX: quote.totalCostUGX,
+      });
+    }
+
+    const prefilled: ConferenceQuotation = {
+      id: `res-quote-${quote.id}`,
+      quoteNumber: quote.reservationCode || generateQuoteNumber(),
+      documentTitle: 'Quotation / Proforma Invoice',
+      issueDate: today,
+      validUntil,
+      customerId: quote.customerId,
+      recipientName: quote.clientName,
+      recipientEmail: quote.email,
+      recipientPhone: quote.clientPhone,
+      recipientAddress: quote.clientAddress,
+      eventTitle: quote.companyName,
+      hallId: quote.hallId ? String(quote.hallId) : undefined,
+      hallName: quote.hallName,
+      eventDate: quote.date !== 'N/A' ? quote.date : today,
+      startTime: quote.startTime?.slice(0, 5) || '08:00',
+      endTime: quote.endTime?.slice(0, 5) || '17:00',
+      guestsCount: quote.guestsCount,
+      daysCount: quote.daysCount || 1,
+      lineItems: items,
+      discountUGX: 0,
+      vatMode: 'inclusive',
+      vatRate: vatRate || 18,
+      amountPaidUGX: quote.amountPaid || 0,
+      notes:
+        '1. This quotation is valid until the expiry date indicated above.\n2. Booking confirmation requires an advance deposit subject to hall availability.\n3. Please reference the quotation number on all payments and correspondence.',
+      createdAt: new Date().toISOString(),
+      sourceReservationId: quote.id,
+    };
+
+    setEditingQuotation(prefilled);
+    setQuotationModalInitialTab(initialTab);
+    setIsQuotationModalOpen(true);
+  };
+
+  const openQuotationFromBookingDraft = () => {
+    const liveTotals = calculateLiveReservationTotal();
+    const today = new Date().toISOString().split('T')[0];
+    const validDateObj = new Date();
+    validDateObj.setDate(validDateObj.getDate() + 14);
+    const validUntil = validDateObj.toISOString().split('T')[0];
+
+    const items: QuotationLineItem[] = [];
+    if (liveTotals.selectedHall) {
+      items.push({
+        id: 'hall-rental',
+        description: `Venue Hall Rental - ${liveTotals.selectedHall.name}`,
+        basis: `${resBookingType} Rate`,
+        quantity: 1,
+        unitPriceUGX: liveTotals.hallPrice,
+      });
+    }
+    if (liveTotals.paSystemCost > 0) {
+      items.push({
+        id: 'pa-system',
+        description: 'Public Address (PA) Sound System',
+        basis: 'Fixed Fee',
+        quantity: 1,
+        unitPriceUGX: liveTotals.paSystemCost,
+      });
+    }
+    if (liveTotals.projectorCost > 0) {
+      items.push({
+        id: 'projector',
+        description: 'HD Projector & Screen Hire',
+        basis: 'Fixed Fee',
+        quantity: 1,
+        unitPriceUGX: liveTotals.projectorCost,
+      });
+    }
+    liveTotals.selectedFacilityBreakdown.forEach((f) => {
+      items.push({
+        id: `facility-${f.id}`,
+        description: f.name,
+        basis: f.isPerHead ? `Per participant (${liveTotals.headcount} guests)` : 'Fixed Fee',
+        quantity: f.isPerHead ? Math.max(1, liveTotals.headcount) : 1,
+        unitPriceUGX: f.unitPrice,
+      });
+    });
+
+    const selectedCust =
+      resCustomerId !== 'new'
+        ? customers.find((c) => String(c.customer_id) === resCustomerId)
+        : undefined;
+
+    const draftQuote: ConferenceQuotation = {
+      id: `quote-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      quoteNumber: generateQuoteNumber(),
+      documentTitle: 'Quotation / Proforma Invoice',
+      issueDate: today,
+      validUntil,
+      customerId: selectedCust?.customer_id,
+      recipientName: resClientName.trim() || selectedCust?.full_name || '',
+      recipientEmail: resEmail.trim() || selectedCust?.email || '',
+      recipientPhone: selectedCust?.phone_number || '',
+      recipientCompany: resCompanyName.trim() || '',
+      recipientAddress: selectedCust?.address || '',
+      eventTitle: resEventName.trim() || '',
+      hallId: resHallId || undefined,
+      hallName: liveTotals.selectedHall?.name || '',
+      eventDate: resEventDate || today,
+      startTime: resStartTime || '08:00',
+      endTime: resEndTime || '17:00',
+      guestsCount: resGuests || 1,
+      daysCount: 1,
+      lineItems: items,
+      discountUGX: 0,
+      vatMode: 'inclusive',
+      vatRate: vatRate || 18,
+      amountPaidUGX: Number(resInitialPaid || 0),
+      notes:
+        resSpecialRequests.trim() ||
+        '1. This quotation is valid until the expiry date indicated above.\n2. Booking confirmation requires an advance deposit subject to hall availability.\n3. Please reference the quotation number on all payments and correspondence.',
+      createdAt: new Date().toISOString(),
+    };
+
+    setEditingQuotation(draftQuote);
+    setQuotationModalInitialTab(draftQuote.recipientName && items.length > 0 ? 'preview' : 'edit');
+    setIsQuotationModalOpen(true);
+  };
+
+  const filteredSavedQuotations = React.useMemo(() => {
+    const q = quotationSearchTerm.trim().toLowerCase();
+    if (!q) return savedQuotations;
+    return savedQuotations.filter(
+      (item) =>
+        item.quoteNumber.toLowerCase().includes(q) ||
+        item.recipientName.toLowerCase().includes(q) ||
+        (item.recipientCompany || '').toLowerCase().includes(q) ||
+        (item.eventTitle || '').toLowerCase().includes(q) ||
+        (item.hallName || '').toLowerCase().includes(q)
+    );
+  }, [savedQuotations, quotationSearchTerm]);
+
   React.useEffect(() => {
     if (selectedQuote) {
       setEditStatus(selectedQuote.status);
@@ -588,32 +877,42 @@ export const Conferences: React.FC<ConferencesProps> = ({
       header: 'Actions',
       cell: ({ row }) => {
         const quote = row.original;
-        if (quote.status === 'Pending') {
-          return (
-            <div className="flex gap-1.5" onClick={(e) => e.stopPropagation()}>
-              <ShadcnButton
-                onClick={() => updateQuoteStatus(quote.id, 'Declined')}
-                variant="outline"
-                size="icon"
-                className="h-7 w-7 rounded-lg border border-red-200 dark:border-red-900/50 bg-white dark:bg-zinc-900 hover:bg-red-50 dark:hover:bg-red-950/20 text-red-500 cursor-pointer flex items-center justify-center shadow-xs"
-                title="Decline Request"
-              >
-                <X className="h-3.5 w-3.5" />
-              </ShadcnButton>
-              <ShadcnButton
-                onClick={() => updateQuoteStatus(quote.id, 'Approved')}
-                variant="outline"
-                size="icon"
-                className="h-7 w-7 rounded-lg border border-emerald-200 dark:border-emerald-900/50 bg-white dark:bg-zinc-900 hover:bg-emerald-50 dark:hover:bg-emerald-950/20 text-emerald-600 cursor-pointer flex items-center justify-center shadow-xs"
-                title="Approve Request"
-              >
-                <Check className="h-3.5 w-3.5" />
-              </ShadcnButton>
-            </div>
-          );
-        }
         return (
-          <span className="text-[10px] text-zinc-500 dark:text-zinc-400 font-bold italic pl-2">Verified</span>
+          <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+            <ShadcnButton
+              onClick={() => openQuotationFromReservation(quote, 'preview')}
+              variant="outline"
+              size="icon"
+              className="h-7 w-7 rounded-lg border border-amber-300/70 dark:border-amber-800/60 bg-white dark:bg-zinc-900 hover:bg-amber-50 dark:hover:bg-amber-950/30 text-[#9b7a4f] dark:text-amber-400 cursor-pointer flex items-center justify-center shadow-xs"
+              title="Create / View Quotation & Invoice"
+            >
+              <FileText className="h-3.5 w-3.5" />
+            </ShadcnButton>
+            {quote.status === 'Pending' ? (
+              <>
+                <ShadcnButton
+                  onClick={() => updateQuoteStatus(quote.id, 'Declined')}
+                  variant="outline"
+                  size="icon"
+                  className="h-7 w-7 rounded-lg border border-red-200 dark:border-red-900/50 bg-white dark:bg-zinc-900 hover:bg-red-50 dark:hover:bg-red-950/20 text-red-500 cursor-pointer flex items-center justify-center shadow-xs"
+                  title="Decline Request"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </ShadcnButton>
+                <ShadcnButton
+                  onClick={() => updateQuoteStatus(quote.id, 'Approved')}
+                  variant="outline"
+                  size="icon"
+                  className="h-7 w-7 rounded-lg border border-emerald-200 dark:border-emerald-900/50 bg-white dark:bg-zinc-900 hover:bg-emerald-50 dark:hover:bg-emerald-950/20 text-emerald-600 cursor-pointer flex items-center justify-center shadow-xs"
+                  title="Approve Request"
+                >
+                  <Check className="h-3.5 w-3.5" />
+                </ShadcnButton>
+              </>
+            ) : (
+              <span className="text-[10px] text-zinc-500 dark:text-zinc-400 font-bold italic pl-1">Verified</span>
+            )}
+          </div>
         );
       },
       enableHiding: false,
@@ -1145,14 +1444,33 @@ export const Conferences: React.FC<ConferencesProps> = ({
         <div className="flex flex-wrap items-center gap-3">
           {/* Action Button */}
           {activeTab === 'quotes' ? (
+            <>
+              <ShadcnButton
+                onClick={openNewQuotationModal}
+                variant="outline"
+                className="flex items-center gap-2 border-amber-500/50 bg-amber-500/10 hover:bg-amber-500/20 text-[#9b7a4f] dark:text-amber-300 rounded-xl px-4 py-2 text-xs font-bold cursor-pointer h-10 shadow-xs select-none shrink-0"
+              >
+                <FileText className="h-4 w-4" />
+                Create Quotation / Invoice
+              </ShadcnButton>
+              <ShadcnButton
+                onClick={() => setIsResDrawerOpen(true)}
+                className="flex items-center gap-2 bg-primary hover:bg-primary/90 text-primary-foreground rounded-xl px-4 py-2 text-xs font-bold cursor-pointer h-10 shadow-xs border-none select-none shrink-0 dark:bg-zinc-800! dark:text-white! dark:hover:bg-zinc-700!"
+              >
+                <Plus className="h-4 w-4" />
+                Book Reservation
+              </ShadcnButton>
+            </>
+          ) : activeTab === 'halls' ? (
             <ShadcnButton
-              onClick={() => setIsResDrawerOpen(true)}
-              className="flex items-center gap-2 bg-primary hover:bg-primary/90 text-primary-foreground rounded-xl px-4 py-2 text-xs font-bold cursor-pointer h-10 shadow-xs border-none select-none shrink-0 dark:bg-zinc-800! dark:text-white! dark:hover:bg-zinc-700!"
+              onClick={openNewQuotationModal}
+              variant="outline"
+              className="flex items-center gap-2 border-amber-500/50 bg-amber-500/10 hover:bg-amber-500/20 text-[#9b7a4f] dark:text-amber-300 rounded-xl px-4 py-2 text-xs font-bold cursor-pointer h-10 shadow-xs select-none shrink-0"
             >
-              <Plus className="h-4 w-4" />
-              Book Reservation
+              <FileText className="h-4 w-4" />
+              Create Quotation / Invoice
             </ShadcnButton>
-          ) : activeTab === 'halls' ? null : activeTab === 'events' ? (
+          ) : activeTab === 'events' ? (
             <ShadcnButton
               onClick={openCreateEventDrawer}
               className="flex items-center gap-2 bg-primary hover:bg-primary/90 text-primary-foreground rounded-xl px-4 py-2 text-xs font-bold cursor-pointer h-10 shadow-xs border-none select-none shrink-0 dark:bg-zinc-800! dark:text-white! dark:hover:bg-zinc-700!"
@@ -2171,6 +2489,202 @@ export const Conferences: React.FC<ConferencesProps> = ({
         })()
       ) : (
         <>
+          {/* Sub-navigation between Reservations and Saved Quotations */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="inline-flex items-center p-1 rounded-xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800">
+              <button
+                type="button"
+                onClick={() => setQuotesSubTab('reservations')}
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-all ${
+                  quotesSubTab === 'reservations'
+                    ? 'bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-50 shadow-xs'
+                    : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200'
+                }`}
+              >
+                Reservations &amp; Requests ({quotes.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setQuotesSubTab('quotations')}
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-all flex items-center gap-1.5 ${
+                  quotesSubTab === 'quotations'
+                    ? 'bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-50 shadow-xs'
+                    : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200'
+                }`}
+              >
+                <FileText className="h-3.5 w-3.5 text-[#C5A880]" />
+                Saved Quotations / Invoices ({savedQuotations.length})
+              </button>
+            </div>
+          </div>
+
+          {quotesSubTab === 'quotations' ? (
+            <div className="space-y-4">
+              <Card className="p-4 bg-card border border-border dark:border-zinc-800 rounded-2xl shadow-xs">
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+                  <div className="relative flex-1 max-w-md">
+                    <span className="absolute inset-y-0 left-0 flex items-center pl-3.5 text-zinc-400">
+                      <Search className="h-4 w-4" />
+                    </span>
+                    <ShadcnInput
+                      type="text"
+                      placeholder="Search saved quotations by person, quote #, company or hall..."
+                      value={quotationSearchTerm}
+                      onChange={(e) => setQuotationSearchTerm(e.target.value)}
+                      className="w-full rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 h-10 pl-10 pr-4 text-xs text-foreground placeholder-zinc-500 outline-hidden"
+                    />
+                  </div>
+                  <ShadcnButton
+                    type="button"
+                    onClick={openNewQuotationModal}
+                    className="flex items-center gap-2 bg-[#C5A880] hover:bg-[#b3976f] text-[#0A192F] rounded-xl px-4 py-2 text-xs font-extrabold cursor-pointer h-10 shadow-xs"
+                  >
+                    <Plus className="h-4 w-4" />
+                    New Quotation / Invoice
+                  </ShadcnButton>
+                </div>
+              </Card>
+
+              <div className="bg-white dark:bg-zinc-900 border border-zinc-150 dark:border-zinc-800 rounded-[20px] shadow-xs overflow-hidden">
+                {filteredSavedQuotations.length === 0 ? (
+                  <div className="text-center py-20 px-4">
+                    <FileText className="h-9 w-9 mx-auto text-[#C5A880] mb-3" />
+                    <h5 className="text-sm font-bold text-zinc-700 dark:text-zinc-350 uppercase tracking-wider">
+                      No saved quotations yet
+                    </h5>
+                    <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1 max-w-sm mx-auto">
+                      Create an itemized quotation / proforma invoice for any person to print, download as PDF, or share.
+                    </p>
+                    <ShadcnButton
+                      type="button"
+                      onClick={openNewQuotationModal}
+                      className="mt-4 rounded-xl px-5 h-10 text-xs font-extrabold bg-[#C5A880] hover:bg-[#b3976f] text-[#0A192F] cursor-pointer"
+                    >
+                      Create Quotation / Invoice
+                    </ShadcnButton>
+                  </div>
+                ) : (
+                  <Table>
+                    <TableHeader className="bg-zinc-50/70 dark:bg-zinc-950/40 border-b border-zinc-150 dark:border-zinc-800">
+                      <TableRow className="hover:bg-transparent border-zinc-100 dark:border-zinc-800">
+                        <TableHead className="text-zinc-500 dark:text-zinc-400 text-[10px] font-bold uppercase tracking-wider py-3.5 px-4">Quote #</TableHead>
+                        <TableHead className="text-zinc-500 dark:text-zinc-400 text-[10px] font-bold uppercase tracking-wider py-3.5 px-4">Prepared For</TableHead>
+                        <TableHead className="text-zinc-500 dark:text-zinc-400 text-[10px] font-bold uppercase tracking-wider py-3.5 px-4">Event / Hall</TableHead>
+                        <TableHead className="text-zinc-500 dark:text-zinc-400 text-[10px] font-bold uppercase tracking-wider py-3.5 px-4">Valid Until</TableHead>
+                        <TableHead className="text-zinc-500 dark:text-zinc-400 text-[10px] font-bold uppercase tracking-wider py-3.5 px-4">Total Quoted</TableHead>
+                        <TableHead className="text-zinc-500 dark:text-zinc-400 text-[10px] font-bold uppercase tracking-wider py-3.5 px-4 text-right">Actions</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {filteredSavedQuotations.map((sq) => {
+                        const sqTotals = computeQuotationTotals(sq);
+                        return (
+                          <TableRow
+                            key={sq.id}
+                            onClick={() => {
+                              setEditingQuotation(sq);
+                              setQuotationModalInitialTab('preview');
+                              setIsQuotationModalOpen(true);
+                            }}
+                            className="hover:bg-zinc-100/80 dark:hover:bg-zinc-800/70 cursor-pointer transition-colors border-zinc-100 dark:border-zinc-800"
+                          >
+                            <TableCell className="py-3 px-4 text-xs font-extrabold text-zinc-900 dark:text-zinc-100">
+                              <div>{sq.quoteNumber}</div>
+                              <div className="text-[10px] font-semibold text-zinc-400">{sq.issueDate}</div>
+                            </TableCell>
+                            <TableCell className="py-3 px-4 text-xs">
+                              <div className="font-bold text-zinc-900 dark:text-zinc-100">{sq.recipientName}</div>
+                              <div className="text-[10px] text-zinc-500 dark:text-zinc-400">
+                                {[sq.recipientCompany, sq.recipientEmail || sq.recipientPhone].filter(Boolean).join(' • ') || 'Individual'}
+                              </div>
+                            </TableCell>
+                            <TableCell className="py-3 px-4 text-xs text-zinc-700 dark:text-zinc-300 font-semibold">
+                              <div>{sq.eventTitle || sq.hallName || 'Custom Quotation'}</div>
+                              {sq.hallName && sq.eventTitle && (
+                                <div className="text-[10px] text-zinc-400">{sq.hallName}</div>
+                              )}
+                            </TableCell>
+                            <TableCell className="py-3 px-4 text-xs font-semibold text-zinc-600 dark:text-zinc-300">
+                              {sq.validUntil}
+                            </TableCell>
+                            <TableCell className="py-3 px-4 text-xs font-extrabold text-zinc-950 dark:text-zinc-100">
+                              {formatPrice(sqTotals.grandTotalUGX)}
+                            </TableCell>
+                            <TableCell className="py-3 px-4 text-right" onClick={(e) => e.stopPropagation()}>
+                              <div className="inline-flex items-center gap-1.5">
+                                <ShadcnButton
+                                  type="button"
+                                  variant="outline"
+                                  size="icon"
+                                  title="Preview & Share"
+                                  onClick={() => {
+                                    setEditingQuotation(sq);
+                                    setQuotationModalInitialTab('preview');
+                                    setIsQuotationModalOpen(true);
+                                  }}
+                                  className="h-7 w-7 rounded-lg border-zinc-200 dark:border-zinc-700 cursor-pointer"
+                                >
+                                  <Eye className="h-3.5 w-3.5" />
+                                </ShadcnButton>
+                                <ShadcnButton
+                                  type="button"
+                                  variant="outline"
+                                  size="icon"
+                                  title="Edit Quotation"
+                                  onClick={() => {
+                                    setEditingQuotation(sq);
+                                    setQuotationModalInitialTab('edit');
+                                    setIsQuotationModalOpen(true);
+                                  }}
+                                  className="h-7 w-7 rounded-lg border-zinc-200 dark:border-zinc-700 cursor-pointer"
+                                >
+                                  <Edit3 className="h-3.5 w-3.5" />
+                                </ShadcnButton>
+                                <ShadcnButton
+                                  type="button"
+                                  variant="outline"
+                                  size="icon"
+                                  title="Download PDF"
+                                  onClick={() => {
+                                    downloadQuotationPdf(sq, hotelBrand, (amt) => formatPrice(amt));
+                                    toast.success(`Downloaded Quotation_${sq.quoteNumber}.pdf`);
+                                  }}
+                                  className="h-7 w-7 rounded-lg border-zinc-200 dark:border-zinc-700 cursor-pointer"
+                                >
+                                  <Download className="h-3.5 w-3.5" />
+                                </ShadcnButton>
+                                <ShadcnButton
+                                  type="button"
+                                  variant="outline"
+                                  size="icon"
+                                  title="Print Quotation"
+                                  onClick={() => printQuotationDocument(sq, hotelBrand, (amt) => formatPrice(amt))}
+                                  className="h-7 w-7 rounded-lg border-zinc-200 dark:border-zinc-700 cursor-pointer"
+                                >
+                                  <Printer className="h-3.5 w-3.5" />
+                                </ShadcnButton>
+                                <ShadcnButton
+                                  type="button"
+                                  variant="outline"
+                                  size="icon"
+                                  title="Delete Quotation"
+                                  onClick={() => handleDeleteSavedQuotation(sq.id)}
+                                  className="h-7 w-7 rounded-lg border-red-200 dark:border-red-900/50 text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </ShadcnButton>
+                              </div>
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })}
+                    </TableBody>
+                  </Table>
+                )}
+              </div>
+            </div>
+          ) : (
+            <>
           {/* Quotes Filter Section */}
           <Card className="p-4 bg-card border border-border dark:border-zinc-800 rounded-2xl shadow-xs">
             <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-4">
@@ -2366,6 +2880,8 @@ export const Conferences: React.FC<ConferencesProps> = ({
               )
             )}
           </div>
+            </>
+          )}
         </>
       )}
 
@@ -3319,7 +3835,7 @@ export const Conferences: React.FC<ConferencesProps> = ({
               </div>
 
               {/* Drawer Footer Buttons */}
-              <div className="pt-4 border-t border-zinc-150 dark:border-zinc-800 flex items-center justify-end gap-3 bg-white dark:bg-zinc-900">
+              <div className="pt-4 border-t border-zinc-150 dark:border-zinc-800 flex flex-wrap items-center justify-end gap-3 bg-white dark:bg-zinc-900">
                 <ShadcnButton
                   type="button"
                   onClick={() => setIsResDrawerOpen(false)}
@@ -3327,6 +3843,15 @@ export const Conferences: React.FC<ConferencesProps> = ({
                   className="rounded-xl px-5 text-xs font-bold border border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 h-11 cursor-pointer"
                 >
                   Cancel
+                </ShadcnButton>
+                <ShadcnButton
+                  type="button"
+                  variant="outline"
+                  onClick={openQuotationFromBookingDraft}
+                  className="rounded-xl px-5 text-xs font-bold border-amber-500/50 bg-amber-500/10 hover:bg-amber-500/20 text-[#9b7a4f] dark:text-amber-300 h-11 cursor-pointer flex items-center gap-1.5"
+                >
+                  <FileText className="h-4 w-4" />
+                  Create as Quotation
                 </ShadcnButton>
                 <ShadcnButton
                   type="submit"
@@ -3457,7 +3982,17 @@ export const Conferences: React.FC<ConferencesProps> = ({
               <form onSubmit={handleUpdateReservationSubmit} className="space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-1 pb-2 border-b border-zinc-100 dark:border-zinc-800">
                   <h5 className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 dark:text-zinc-500">Quick Actions</h5>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <ShadcnButton
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => openQuotationFromReservation(selectedQuote, 'preview')}
+                      className="h-8 rounded-xl text-xs font-bold gap-1.5 cursor-pointer border-amber-500/50 bg-amber-500/10 text-[#9b7a4f] dark:text-amber-300 hover:bg-amber-500/20"
+                    >
+                      <FileText className="h-3.5 w-3.5" />
+                      Quotation / Invoice
+                    </ShadcnButton>
                     <ShadcnButton
                       type="button"
                       variant="outline"
@@ -4083,6 +4618,18 @@ export const Conferences: React.FC<ConferencesProps> = ({
           </div>
         </>
       )}
+
+      {/* Conference Quotation & Invoice Modal */}
+      <ConferenceQuotationModal
+        isOpen={isQuotationModalOpen}
+        onClose={() => setIsQuotationModalOpen(false)}
+        initialQuotation={editingQuotation}
+        initialTab={quotationModalInitialTab}
+        halls={halls}
+        facilities={facilities}
+        customers={customers}
+        onSaveQuotation={handleSaveQuotation}
+      />
     </div>
   );
 };

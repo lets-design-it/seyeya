@@ -10,7 +10,7 @@ from app.core.security import get_current_user
 from app.schemas import (
     AccommodationReservationCreate, AccommodationReservationResponse, AccommodationReservationUpdate,
     RoomResponse, GuestCheckInDetailCreate, RoomCategoryResponse, RoomCategoryCreate,
-    RoomCategoryUpdate, RoomCreate, RoomUpdate
+    RoomCategoryUpdate, RoomCreate, RoomUpdate, DiscountVerificationRequest
 )
 from app.services import AccommodationService
 from app.repositories import AccommodationRepository
@@ -55,6 +55,71 @@ async def get_all_rooms_list(
         .order_by(Room.room_number)
     )
     return result.scalars().all()
+
+
+@router.get("/rooms/checked-in")
+async def get_checked_in_rooms(
+    db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(get_current_user)
+):
+    """Retrieve all rooms with checked-in guests or occupied status"""
+    from app.models import Room, AccommodationReservation, Customer, RoomCategory
+    from sqlalchemy.orm import selectinload
+    
+    result = await db.execute(
+        select(Room)
+        .options(
+            selectinload(Room.category),
+            selectinload(Room.reservations).selectinload(AccommodationReservation.customer)
+        )
+        .order_by(Room.room_number)
+    )
+    all_rooms = result.scalars().all()
+    
+    checked_in = []
+    for r in all_rooms:
+        active_res = next(
+            (res for res in (r.reservations or []) if res.reservation_status in ('CheckedIn', 'Checked In')),
+            None
+        )
+        if active_res or r.room_status == 'Occupied':
+            guest_name = None
+            guest_phone = None
+            customer_id = None
+            res_id = None
+            if active_res:
+                res_id = active_res.reservation_id
+                customer_id = active_res.customer_id
+                if active_res.customer:
+                    guest_name = active_res.customer.full_name
+                    guest_phone = active_res.customer.phone_number
+                elif hasattr(active_res, 'guest_details') and active_res.guest_details:
+                    guest_name = active_res.guest_details[0].guest_name
+                    guest_phone = getattr(active_res.guest_details[0], 'phone_number', None)
+                else:
+                    guest_name = getattr(active_res, 'guest_name', None)
+                    
+            cat_name = r.category.category_name if (r.category and hasattr(r.category, 'category_name')) else None
+            label_parts = [f"Room {r.room_number}"]
+            if cat_name:
+                label_parts.append(f"({cat_name})")
+            if guest_name:
+                label_parts.append(f"- {guest_name}")
+                
+            checked_in.append({
+                "room_id": r.room_id,
+                "room_number": r.room_number,
+                "room_name": r.room_name,
+                "building": r.building,
+                "category_name": cat_name,
+                "reservation_id": res_id,
+                "customer_id": customer_id,
+                "guest_name": guest_name,
+                "guest_phone": guest_phone,
+                "display_label": " ".join(label_parts)
+            })
+            
+    return checked_in
 
 
 @router.get("/rooms/{room_id}", response_model=RoomResponse)
@@ -145,7 +210,10 @@ async def create_reservation(
                 raise ValueError(f"Room {room_num} is already reserved for the selected dates ({request.check_in_date} to {request.check_out_date}). Please select different dates or choose another room.")
         
         rate_per_night = getattr(category, 'base_rate', 0) if category else (getattr(room.category, 'base_rate', 0) if (room and hasattr(room, 'category') and room.category) else 0)
-        total_amount = rate_per_night * num_nights
+        gross_amount = rate_per_night * num_nights
+        from decimal import Decimal
+        discount_amt = max(Decimal("0.00"), min(gross_amount, Decimal(str(request.discount_amount or 0))))
+        total_amount = max(Decimal("0.00"), gross_amount - discount_amt)
         
         reservation = await service.create_reservation(
             customer_id=request.customer_id,
@@ -159,6 +227,16 @@ async def create_reservation(
         )
         
         # Set additional fields
+        reservation.check_in_time = request.check_in_time
+        reservation.check_out_time = request.check_out_time
+        reservation.discount_amount = discount_amt
+        reservation.balance_due = max(Decimal("0.00"), total_amount - (reservation.amount_paid or Decimal("0.00")))
+        if discount_amt > Decimal("0.00"):
+            reservation.discounted_by = request.discounted_by
+            reservation.discount_reason = request.discount_reason
+            reservation.discount_authorizer_id = request.discount_authorizer_id
+            reservation.discount_authorizer_name = request.discount_authorizer_name
+            reservation.discount_verification_status = "Pending"
         reservation.num_adults = adults_count
         reservation.num_children = children_count
         reservation.special_requests = request.special_requests
@@ -248,6 +326,46 @@ async def create_reservation(
                 reference_type="AccommodationReservation",
                 reference_id=str(reservation.reservation_id)
             )
+            if discount_amt > Decimal("0.00"):
+                guest_label = reservation.guest_name or f"Customer #{reservation.customer_id}"
+                disc_by_label = reservation.discounted_by or "Staff"
+                verify_title = f"Discount Verification Required - {reservation.reservation_code}"
+                verify_msg = (
+                    f"{disc_by_label} applied a discount of UGX {discount_amt:,.0f} on reservation "
+                    f"{reservation.reservation_code} for {guest_label}. Please verify to authorize."
+                )
+                if reservation.discount_authorizer_id:
+                    await notif_service.create_notification(
+                        recipient_id=reservation.discount_authorizer_id,
+                        title=verify_title,
+                        message=verify_msg,
+                        category="Reservation",
+                        notification_type="Discount Verification",
+                        priority="HIGH",
+                        channel="IN_APP",
+                        reference_type="AccommodationReservation",
+                        reference_id=str(reservation.reservation_id),
+                    )
+                else:
+                    await notif_service.broadcast_notification(
+                        title=verify_title,
+                        message=verify_msg,
+                        category="Reservation",
+                        priority="HIGH",
+                        channel="IN_APP",
+                        recipient_group="ROLE",
+                        role_name="Hotel Manager",
+                    )
+                    await notif_service.broadcast_notification(
+                        title=verify_title,
+                        message=verify_msg,
+                        category="Reservation",
+                        priority="HIGH",
+                        channel="IN_APP",
+                        recipient_group="ROLE",
+                        role_name="Super Admin",
+                    )
+                await db.commit()
         except Exception:
             pass
 
@@ -257,6 +375,90 @@ async def create_reservation(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(e)
         )
+
+
+@router.get("/authorizers")
+async def list_discount_authorizers(
+    db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(get_current_user)
+):
+    """List active staff members eligible to verify reservation discounts"""
+    from app.models import User, UserRole
+    from sqlalchemy.orm import selectinload
+
+    result = await db.execute(
+        select(User)
+        .options(selectinload(User.user_roles).selectinload(UserRole.role))
+        .where(User.is_active == True, User.is_staff == True)
+        .order_by(User.full_name)
+    )
+    users = result.scalars().all()
+    authorizers = []
+    for u in users:
+        roles = [ur.role.role_name for ur in (u.user_roles or []) if ur.role]
+        authorizers.append({
+            "user_id": u.user_id,
+            "full_name": u.full_name,
+            "email": u.email,
+            "roles": roles,
+        })
+    return authorizers
+
+
+@router.post("/reservations/{reservation_id}/verify-discount", response_model=AccommodationReservationResponse)
+async def verify_reservation_discount(
+    reservation_id: int,
+    request: DiscountVerificationRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(get_current_user)
+):
+    """Approve or reject a pending discount applied to an accommodation reservation"""
+    from datetime import datetime
+    from decimal import Decimal
+    from app.models import AccommodationReservation
+    from sqlalchemy.orm import selectinload
+
+    result = await db.execute(
+        select(AccommodationReservation)
+        .options(
+            selectinload(AccommodationReservation.customer),
+            selectinload(AccommodationReservation.guest_details)
+        )
+        .where(AccommodationReservation.reservation_id == reservation_id)
+    )
+    reservation = result.scalar_one_or_none()
+    if not reservation:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Reservation not found"
+        )
+
+    if request.approved:
+        reservation.discount_verification_status = "Verified"
+    else:
+        reservation.discount_verification_status = "Rejected"
+        discount_val = Decimal(str(reservation.discount_amount or 0))
+        if discount_val > Decimal("0.00"):
+            reservation.total_amount = (reservation.total_amount or Decimal("0.00")) + discount_val
+            reservation.balance_due = max(
+                Decimal("0.00"),
+                reservation.total_amount - (reservation.amount_paid or Decimal("0.00"))
+            )
+        if request.note:
+            existing_req = reservation.special_requests or ""
+            reservation.special_requests = f"{existing_req} [Discount Rejected: {request.note}]".strip()
+
+    reservation.discount_verified_by = current_user.get("user_id")
+    reservation.discount_verified_at = datetime.utcnow()
+    db.add(reservation)
+    await db.commit()
+    await db.refresh(reservation)
+
+    if reservation.customer:
+        reservation.guest_name = reservation.customer.full_name
+        reservation.guest_email = reservation.customer.email
+
+    return reservation
 
 
 @router.get("/reservations/{reservation_id}", response_model=AccommodationReservationResponse)
@@ -326,6 +528,11 @@ async def update_reservation(
     if request.amount_paid is not None:
         reservation.amount_paid = request.amount_paid
         reservation.balance_due = reservation.total_amount - request.amount_paid
+
+    if request.check_in_time is not None:
+        reservation.check_in_time = request.check_in_time
+    if request.check_out_time is not None:
+        reservation.check_out_time = request.check_out_time
     
     db.add(reservation)
     await db.commit()

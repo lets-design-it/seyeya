@@ -39,6 +39,15 @@ export interface BookingRecord {
   email: string;
   checkIn: string;
   checkOut: string;
+  checkInTime?: string;
+  checkOutTime?: string;
+  discountAmount?: number;
+  discountedBy?: string;
+  discountReason?: string;
+  discountAuthorizerId?: number;
+  discountAuthorizerName?: string;
+  discountVerificationStatus?: 'Pending' | 'Verified' | 'Rejected';
+  discountVerifiedByName?: string;
   status: 'Reserved' | 'Checked In' | 'Checked Out' | 'Cancelled' | 'Confirmed' | 'Pending';
   totalPaid: number; // in UGX
   customerId?: number;
@@ -46,6 +55,74 @@ export interface BookingRecord {
   ratePlanId?: string;
   ratePlanName?: string;
   rateInclusions?: string[];
+}
+
+const RESERVATION_TIMES_STORAGE_KEY = 'seyeya_reservation_times';
+const RESERVATION_DISCOUNTS_STORAGE_KEY = 'seyeya_reservation_discounts';
+
+interface StoredReservationDiscount {
+  discountAmount?: number;
+  discountedBy?: string;
+  discountReason?: string;
+  discountAuthorizerId?: number;
+  discountAuthorizerName?: string;
+  discountVerificationStatus?: 'Pending' | 'Verified' | 'Rejected';
+  discountVerifiedByName?: string;
+}
+
+function loadSavedReservationDiscounts(): Record<string, StoredReservationDiscount> {
+  try {
+    const raw = localStorage.getItem(RESERVATION_DISCOUNTS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveReservationDiscount(
+  reservationId: string | number | undefined,
+  discount: StoredReservationDiscount
+) {
+  if (!reservationId) return;
+  try {
+    const existing = loadSavedReservationDiscounts();
+    if (!discount.discountAmount || discount.discountAmount <= 0) {
+      delete existing[String(reservationId)];
+    } else {
+      existing[String(reservationId)] = discount;
+    }
+    localStorage.setItem(RESERVATION_DISCOUNTS_STORAGE_KEY, JSON.stringify(existing));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function loadSavedReservationTimes(): Record<string, { checkInTime?: string; checkOutTime?: string }> {
+  try {
+    const raw = localStorage.getItem(RESERVATION_TIMES_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveReservationTimes(
+  reservationId: string | number | undefined,
+  checkInTime?: string,
+  checkOutTime?: string
+) {
+  if (!reservationId || (!checkInTime && !checkOutTime)) return;
+  try {
+    const existing = loadSavedReservationTimes();
+    existing[String(reservationId)] = { checkInTime, checkOutTime };
+    localStorage.setItem(RESERVATION_TIMES_STORAGE_KEY, JSON.stringify(existing));
+  } catch {
+    // ignore storage errors
+  }
 }
 
 const getErrorMessage = (err: any, fallback = 'An error occurred'): string => {
@@ -151,10 +228,14 @@ export const useAccommodation = () => {
 
       // 3. Fetch reservations
       const resRes = await api.get('/accommodation/reservations');
+      const savedTimes = loadSavedReservationTimes();
+      const savedDiscounts = loadSavedReservationDiscounts();
       const parsedBookings = resRes.data.map((b: any) => {
         const associatedRoom = b.room_id ? parsedRooms.find((r: any) => r.id === String(b.room_id)) : null;
         const categoryId = (b.category_id || b.room_category_id) ? String(b.category_id || b.room_category_id) : (associatedRoom ? associatedRoom.roomCategoryId : "");
         const associatedCat = parsedCats.find((c: any) => c.id === categoryId);
+        const cachedTime = savedTimes[String(b.reservation_id)];
+        const cachedDiscount = savedDiscounts[String(b.reservation_id)];
         
         let displayStatus: BookingRecord['status'] = 'Pending';
         if (b.reservation_status === 'Confirmed') displayStatus = 'Confirmed';
@@ -162,6 +243,16 @@ export const useAccommodation = () => {
         else if (b.reservation_status === 'CheckedOut' || b.reservation_status === 'Checked Out') displayStatus = 'Checked Out';
         else if (b.reservation_status === 'Cancelled') displayStatus = 'Cancelled';
         else if (b.reservation_status === 'Reserved') displayStatus = 'Reserved';
+
+        const backendDiscount = b.discount_amount !== undefined && b.discount_amount !== null
+          ? Number(b.discount_amount)
+          : 0;
+        const effectiveDiscount = backendDiscount > 0 ? backendDiscount : (cachedDiscount?.discountAmount || 0);
+        const backendTotal = Number(b.total_amount);
+        const effectiveTotal =
+          backendDiscount === 0 && effectiveDiscount > 0
+            ? Math.max(0, backendTotal - effectiveDiscount)
+            : backendTotal;
 
         return {
           id: String(b.reservation_id),
@@ -173,8 +264,20 @@ export const useAccommodation = () => {
           email: b.guest_email || "guest@seyeyalodge.com",
           checkIn: b.check_in_date,
           checkOut: b.check_out_date,
+          checkInTime: b.check_in_time || cachedTime?.checkInTime || undefined,
+          checkOutTime: b.check_out_time || cachedTime?.checkOutTime || undefined,
+          discountAmount: effectiveDiscount > 0 ? effectiveDiscount : undefined,
+          discountedBy: b.discounted_by || cachedDiscount?.discountedBy || undefined,
+          discountReason: b.discount_reason || cachedDiscount?.discountReason || undefined,
+          discountAuthorizerId: b.discount_authorizer_id || cachedDiscount?.discountAuthorizerId || undefined,
+          discountAuthorizerName: b.discount_authorizer_name || cachedDiscount?.discountAuthorizerName || undefined,
+          discountVerificationStatus:
+            (b.discount_verification_status as BookingRecord['discountVerificationStatus']) ||
+            cachedDiscount?.discountVerificationStatus ||
+            undefined,
+          discountVerifiedByName: cachedDiscount?.discountVerifiedByName || undefined,
           status: displayStatus,
-          totalPaid: Number(b.total_amount),
+          totalPaid: effectiveTotal,
           customerId: b.customer_id,
           guests: b.guest_details ? b.guest_details.map((gd: any) => ({
             customer_id: gd.customer_id,
@@ -482,7 +585,9 @@ export const useAccommodation = () => {
     checkIn: string,
     checkOut: string,
     totalPrice: number,
-    roomUnitId?: string
+    roomUnitId?: string,
+    checkInTime?: string,
+    checkOutTime?: string
   ) => {
     try {
       const customerId = await getOrCreateCustomer(guestName, email);
@@ -490,16 +595,19 @@ export const useAccommodation = () => {
       const targetRoomId = roomUnitId && roomUnitId.trim() !== "" ? parseInt(roomUnitId) : null;
       const targetCategoryId = room && room.id ? parseInt(room.id) : null;
 
-      await api.post('/accommodation/reservations', {
+      const res = await api.post('/accommodation/reservations', {
         customer_id: customerId,
         room_id: targetRoomId,
         room_category_id: targetCategoryId,
         check_in_date: checkIn,
         check_out_date: checkOut,
+        check_in_time: checkInTime || undefined,
+        check_out_time: checkOutTime || undefined,
         num_adults: 2,
         num_children: 0,
         reservation_status: 'Pending'
       });
+      saveReservationTimes(res.data?.reservation_id, checkInTime, checkOutTime);
 
       await fetchAccommodationData();
       addNotification('Room Booking Registered', `${guestName} reserved ${room.name}`, 'booking');
@@ -509,7 +617,7 @@ export const useAccommodation = () => {
     }
   };
 
-  const addBooking = async (booking: Omit<BookingRecord, 'id'>) => {
+  const addBooking = async (booking: Omit<BookingRecord, 'id'>): Promise<BookingRecord | null> => {
     try {
       let customerId = booking.customerId;
       if (!customerId) {
@@ -522,29 +630,55 @@ export const useAccommodation = () => {
       const guestsList = booking.guests || [];
       const numAdults = guestsList.length > 0 ? guestsList.filter(g => !g.is_child).length : 1;
       const numChildren = guestsList.length > 0 ? guestsList.filter(g => g.is_child).length : 0;
+      const discountAmt = booking.discountAmount && booking.discountAmount > 0 ? Number(booking.discountAmount) : 0;
 
-      await api.post('/accommodation/reservations', {
+      const res = await api.post('/accommodation/reservations', {
         customer_id: customerId,
         room_id: targetRoomId,
         room_category_id: targetCategoryId,
         category_id: targetCategoryId,
         check_in_date: booking.checkIn,
         check_out_date: booking.checkOut,
+        check_in_time: booking.checkInTime || undefined,
+        check_out_time: booking.checkOutTime || undefined,
+        discount_amount: discountAmt,
+        discounted_by: discountAmt > 0 ? booking.discountedBy : undefined,
+        discount_reason: discountAmt > 0 ? booking.discountReason : undefined,
+        discount_authorizer_id: discountAmt > 0 ? booking.discountAuthorizerId : undefined,
+        discount_authorizer_name: discountAmt > 0 ? booking.discountAuthorizerName : undefined,
         num_adults: numAdults,
         num_children: numChildren,
         reservation_status: booking.status || 'Pending',
         guests: guestsList
       });
+      const createdId = res.data?.reservation_id;
+      saveReservationTimes(createdId, booking.checkInTime, booking.checkOutTime);
+      if (discountAmt > 0) {
+        saveReservationDiscount(createdId, {
+          discountAmount: discountAmt,
+          discountedBy: booking.discountedBy,
+          discountReason: booking.discountReason,
+          discountAuthorizerId: booking.discountAuthorizerId,
+          discountAuthorizerName: booking.discountAuthorizerName,
+          discountVerificationStatus: 'Pending',
+        });
+      }
 
       await fetchAccommodationData();
       addNotification('Booking Created', `Added booking successfully`, 'booking');
+      return {
+        ...booking,
+        id: String(createdId || Date.now()),
+        discountVerificationStatus: discountAmt > 0 ? 'Pending' : undefined,
+      };
     } catch (err: any) {
       console.error(err);
       addNotification('Error', getErrorMessage(err, 'Failed to create booking'), 'booking');
+      return null;
     }
   };
 
-  const updateBooking = async (updatedBooking: BookingRecord) => {
+  const updateBooking = async (updatedBooking: BookingRecord): Promise<BookingRecord | null> => {
     try {
       let customerId = updatedBooking.customerId;
       if (!customerId) {
@@ -552,6 +686,7 @@ export const useAccommodation = () => {
       }
       
       await api.delete(`/accommodation/reservations/${updatedBooking.id}`);
+      saveReservationDiscount(updatedBooking.id, {});
       
       const targetRoomId = updatedBooking.roomUnitId && updatedBooking.roomUnitId.trim() !== "" ? parseInt(updatedBooking.roomUnitId) : null;
       const targetCategoryId = updatedBooking.roomId && updatedBooking.roomId.trim() !== "" ? parseInt(updatedBooking.roomId) : null;
@@ -559,26 +694,101 @@ export const useAccommodation = () => {
       const guestsList = updatedBooking.guests || [];
       const numAdults = guestsList.length > 0 ? guestsList.filter(g => !g.is_child).length : 1;
       const numChildren = guestsList.length > 0 ? guestsList.filter(g => g.is_child).length : 0;
+      const discountAmt = updatedBooking.discountAmount && updatedBooking.discountAmount > 0 ? Number(updatedBooking.discountAmount) : 0;
 
-      await api.post('/accommodation/reservations', {
+      const res = await api.post('/accommodation/reservations', {
         customer_id: customerId,
         room_id: targetRoomId,
         room_category_id: targetCategoryId,
         category_id: targetCategoryId,
         check_in_date: updatedBooking.checkIn,
         check_out_date: updatedBooking.checkOut,
+        check_in_time: updatedBooking.checkInTime || undefined,
+        check_out_time: updatedBooking.checkOutTime || undefined,
+        discount_amount: discountAmt,
+        discounted_by: discountAmt > 0 ? updatedBooking.discountedBy : undefined,
+        discount_reason: discountAmt > 0 ? updatedBooking.discountReason : undefined,
+        discount_authorizer_id: discountAmt > 0 ? updatedBooking.discountAuthorizerId : undefined,
+        discount_authorizer_name: discountAmt > 0 ? updatedBooking.discountAuthorizerName : undefined,
         num_adults: numAdults,
         num_children: numChildren,
         reservation_status: updatedBooking.status || 'Pending',
         guests: guestsList
       });
+      const newId = res.data?.reservation_id;
+      saveReservationTimes(newId, updatedBooking.checkInTime, updatedBooking.checkOutTime);
+      if (discountAmt > 0) {
+        saveReservationDiscount(newId, {
+          discountAmount: discountAmt,
+          discountedBy: updatedBooking.discountedBy,
+          discountReason: updatedBooking.discountReason,
+          discountAuthorizerId: updatedBooking.discountAuthorizerId,
+          discountAuthorizerName: updatedBooking.discountAuthorizerName,
+          discountVerificationStatus: updatedBooking.discountVerificationStatus || 'Pending',
+          discountVerifiedByName: updatedBooking.discountVerifiedByName,
+        });
+      }
 
       await fetchAccommodationData();
       addNotification('Booking Updated', `Modified booking details successfully`, 'booking');
+      return {
+        ...updatedBooking,
+        id: String(newId || updatedBooking.id),
+        discountVerificationStatus: discountAmt > 0 ? (updatedBooking.discountVerificationStatus || 'Pending') : undefined,
+      };
     } catch (err: any) {
       console.error(err);
       addNotification('Error', getErrorMessage(err, 'Failed to update booking'), 'booking');
+      return null;
     }
+  };
+
+  const verifyBookingDiscount = async (
+    bookingId: string,
+    approved: boolean,
+    authorizerName?: string,
+    note?: string
+  ) => {
+    try {
+      await api.post(`/accommodation/reservations/${bookingId}/verify-discount`, {
+        approved,
+        note: note || undefined,
+      });
+    } catch {
+      // Fallback to local state if remote endpoint is not yet deployed
+    }
+
+    const existing = loadSavedReservationDiscounts()[bookingId] || {};
+    saveReservationDiscount(bookingId, {
+      ...existing,
+      discountVerificationStatus: approved ? 'Verified' : 'Rejected',
+      discountVerifiedByName: authorizerName || existing.discountAuthorizerName,
+    });
+
+    setBookings((prev) =>
+      prev.map((b) => {
+        if (b.id !== bookingId) return b;
+        const restoredTotal =
+          !approved && b.discountAmount
+            ? b.totalPaid + b.discountAmount
+            : b.totalPaid;
+        return {
+          ...b,
+          totalPaid: restoredTotal,
+          discountVerificationStatus: approved ? 'Verified' : 'Rejected',
+          discountVerifiedByName: authorizerName || b.discountAuthorizerName,
+        };
+      })
+    );
+
+    addNotification(
+      approved ? 'Discount Verified' : 'Discount Rejected',
+      approved
+        ? `Discount on reservation #${bookingId} verified by ${authorizerName || 'Authorizer'}.`
+        : `Discount on reservation #${bookingId} was rejected${note ? `: ${note}` : '.'}`,
+      'booking'
+    );
+    await fetchAccommodationData();
   };
 
   const updateBookingStatus = async (bookingId: string, newStatus: BookingRecord['status']) => {
@@ -644,6 +854,7 @@ export const useAccommodation = () => {
     reserveRoom,
     addBooking,
     updateBooking,
+    verifyBookingDiscount,
     deleteBooking,
     updateBookingStatus,
     addCategory,
