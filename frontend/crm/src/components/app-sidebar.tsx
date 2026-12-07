@@ -17,9 +17,6 @@ import {
   CalendarRange,
   Users,
   Utensils,
-  Shield,
-  Settings as SettingsIcon,
-  BarChart3,
 } from "lucide-react"
 
 interface AppSidebarProps extends React.ComponentProps<typeof Sidebar> {
@@ -29,20 +26,9 @@ interface AppSidebarProps extends React.ComponentProps<typeof Sidebar> {
 }
 
 export function AppSidebar({ activeTab, setActiveTab, onSwitchPortal, ...props }: AppSidebarProps) {
-  const { user, canAccessPage, hasPermission } = useAuth();
+  const { user, canAccessPage } = useAuth();
 
   if (!user) return null;
-
-  const isSuperAdmin = user.role === 'admin' || (user as any).roles?.includes('Super Admin');
-
-  // Define settings sub-items based on granular permissions
-  const settingsSubItems = [
-    { id: 'settings-profile', title: 'Profile' },
-    ...(user.role === 'admin' || user.role === 'manager' || hasPermission('roles.view') ? [{ id: 'settings-hotel', title: 'Hotel Details' }] : []),
-    ...(isSuperAdmin || hasPermission('roles.manage') ? [{ id: 'settings-permissions', title: 'Role Permissions' }] : []),
-    { id: 'settings-theme', title: 'Theme' },
-    { id: 'settings-notifications', title: 'Notifications' },
-  ];
 
   const menuItems = [
     {
@@ -98,32 +84,6 @@ export function AppSidebar({ activeTab, setActiveTab, onSwitchPortal, ...props }
       title: 'Menu',
       icon: Utensils,
       roles: ['admin', 'manager']
-    },
-    {
-      id: 'reports',
-      title: 'Reports',
-      icon: BarChart3,
-      roles: ['admin', 'manager', 'agent'],
-      items: [
-        { id: 'reports-executive', title: 'Executive Overview' },
-        { id: 'reports-staff', title: 'Staff Performance' },
-        { id: 'reports-guests', title: 'Guest 360 & Origins' },
-        { id: 'reports-channels', title: 'Sales Channels' },
-        { id: 'reports-vat', title: 'Financial & VAT' }
-      ]
-    },
-    {
-      id: 'users',
-      title: 'Staff',
-      icon: Shield,
-      roles: ['admin']
-    },
-    {
-      id: 'settings',
-      title: 'Settings',
-      icon: SettingsIcon,
-      roles: ['admin', 'manager', 'agent'],
-      items: settingsSubItems
     },
   ];
 

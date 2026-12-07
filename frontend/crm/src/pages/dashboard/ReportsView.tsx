@@ -63,11 +63,15 @@ import { Guest360DossierSheet } from '../../components/Guest360DossierSheet';
 interface ReportsViewProps {
   activeSubTab?: 'executive' | 'staff' | 'guests' | 'channels' | 'vat';
   setActiveSubTab?: (tab: string) => void;
+  hideSubTabs?: boolean;
+  hideDateFilter?: boolean;
 }
 
 export const ReportsView: React.FC<ReportsViewProps> = ({
   activeSubTab: externalSubTab,
-  setActiveSubTab: externalSetSubTab
+  setActiveSubTab: externalSetSubTab,
+  hideSubTabs = false,
+  hideDateFilter = false,
 }) => {
   const { formatPrice, currency, usdRate } = useCurrency();
   const [internalSubTab, setInternalSubTab] = useState<'executive' | 'staff' | 'guests' | 'channels' | 'vat'>('executive');
@@ -218,7 +222,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   const headerMeta = getHeaderMeta();
 
   return (
-    <div className="p-6 space-y-6 max-w-[1600px] mx-auto min-h-screen">
+    <div className="space-y-6 max-w-[1600px] mx-auto animate-fade-in">
       {/* Header Section */}
       <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 bg-card p-6 rounded-2xl border border-border shadow-sm">
         <div>
@@ -253,8 +257,34 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         </div>
       </div>
 
+      {/* Report Sub-tabs Bar */}
+      {!hideSubTabs && (
+        <div className="flex flex-wrap items-center gap-2 bg-card p-2 rounded-2xl border border-border shadow-xs">
+          {([
+            { id: 'executive', label: 'Executive Overview' },
+            { id: 'staff', label: 'Staff Performance' },
+            { id: 'guests', label: 'Guest 360 & Origins' },
+            { id: 'channels', label: 'Sales Channels' },
+            { id: 'vat', label: 'Financial & VAT' },
+          ] as const).map((tabItem) => (
+            <button
+              key={tabItem.id}
+              type="button"
+              onClick={() => setSubTab(tabItem.id)}
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                subTab === tabItem.id
+                  ? 'bg-[#0A2540] text-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#0A192F] shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground hover:bg-muted/60'
+              }`}
+            >
+              {tabItem.label}
+            </button>
+          ))}
+        </div>
+      )}
+
       {/* Date Range Filter Bar */}
-      {subTab !== 'guests' && (
+      {!hideDateFilter && subTab !== 'guests' && (
         <div className="bg-card p-4 rounded-xl border border-border flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-2">
             <Filter className="w-4 h-4 text-[#D4AF37]" />

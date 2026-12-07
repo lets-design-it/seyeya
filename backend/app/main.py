@@ -61,6 +61,20 @@ async def lifespan(app: FastAPI):
         else:
             for col_name, col_type in reservation_migrations:
                 await conn.execute(text(f"ALTER TABLE accommodation_reservations ADD COLUMN IF NOT EXISTS {col_name} {col_type}"))
+
+        order_migrations = [
+            ("order_made_by", "VARCHAR(150)"),
+            ("is_done", "BOOLEAN DEFAULT FALSE"),
+        ]
+        if conn.dialect.name == "sqlite":
+            ord_rows = (await conn.execute(text("PRAGMA table_info(restaurant_orders)"))).fetchall()
+            existing_ord_cols = {row[1] for row in ord_rows}
+            for col_name, col_type in order_migrations:
+                if col_name not in existing_ord_cols:
+                    await conn.execute(text(f"ALTER TABLE restaurant_orders ADD COLUMN {col_name} {col_type}"))
+        else:
+            for col_name, col_type in order_migrations:
+                await conn.execute(text(f"ALTER TABLE restaurant_orders ADD COLUMN IF NOT EXISTS {col_name} {col_type}"))
     
     # Seed default conference resources & meal packages if empty
     from sqlalchemy.orm import sessionmaker

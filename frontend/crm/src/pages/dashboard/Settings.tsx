@@ -105,7 +105,7 @@ export const Settings: React.FC<SettingsProps> = ({
   activeTab: propActiveTab, 
   setActiveTab: propSetActiveTab 
 }) => {
-  const { user, updateUserProfile } = useAuth();
+  const { user, updateUserProfile, hasPermission } = useAuth();
   const { theme, setTheme } = useTheme();
   const { setVatRate } = useVatRate();
   const { usdRate, setUsdRate, currency, setCurrency } = useCurrency();
@@ -516,6 +516,30 @@ export const Settings: React.FC<SettingsProps> = ({
       </div>
 
 
+
+      {/* Settings Section Sub-tabs Bar */}
+      <div className="flex flex-wrap items-center gap-2 bg-card p-2 rounded-2xl border border-border shadow-xs">
+        {([
+          { id: 'profile' as const, label: 'Profile', allowed: true },
+          { id: 'hotel' as const, label: 'Hotel Details', allowed: user?.role === 'admin' || user?.role === 'manager' || hasPermission('roles.view') },
+          { id: 'permissions' as const, label: 'Role Permissions', allowed: isSuperAdmin || hasPermission('roles.manage') },
+          { id: 'theme' as const, label: 'Theme', allowed: true },
+          { id: 'notifications' as const, label: 'Notifications', allowed: true },
+        ]).filter(t => t.allowed).map(tabItem => (
+          <button
+            key={tabItem.id}
+            type="button"
+            onClick={() => setActiveTab(tabItem.id)}
+            className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+              activeTab === tabItem.id
+                ? 'bg-[#0A2540] text-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#0A192F] shadow-xs'
+                : 'text-muted-foreground hover:text-foreground hover:bg-muted/60'
+            }`}
+          >
+            {tabItem.label}
+          </button>
+        ))}
+      </div>
 
       {/* Main Tab View Area */}
       {isLoading ? (

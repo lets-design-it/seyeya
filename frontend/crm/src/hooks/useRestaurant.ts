@@ -74,7 +74,41 @@ export interface RestaurantOrder {
   updatedAt?: string | null;
   cancelledAt?: string | null;
   cancelReason?: string | null;
+  orderMadeBy?: string | null;
+  isDone?: boolean;
   rawOrder?: any;
+}
+
+const ORDER_META_STORAGE_KEY = 'seyeya_order_metadata';
+
+interface StoredOrderMeta {
+  orderMadeBy?: string | null;
+  isDone?: boolean;
+}
+
+function loadOrderMetadataMap(): Record<string, StoredOrderMeta> {
+  try {
+    const raw = localStorage.getItem(ORDER_META_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveOrderMetadata(orderId: string | number | undefined, meta: StoredOrderMeta) {
+  if (!orderId) return;
+  try {
+    const existing = loadOrderMetadataMap();
+    existing[String(orderId)] = {
+      ...(existing[String(orderId)] || {}),
+      ...meta,
+    };
+    localStorage.setItem(ORDER_META_STORAGE_KEY, JSON.stringify(existing));
+  } catch {
+    // ignore storage errors
+  }
 }
 
 export const useRestaurant = () => {
@@ -139,6 +173,7 @@ export const useRestaurant = () => {
 
       // 3. Fetch orders
       const ordersRes = await api.get('/restaurant/orders');
+      const storedMetaMap = loadOrderMetadataMap();
       const mappedOrders = ordersRes.data.map((o: any) => {
         const itemsStr = o.items
           ? o.items
@@ -188,6 +223,16 @@ export const useRestaurant = () => {
           : Math.max(0, orderValue - amountPaid);
 
         const deliveryLoc = o.delivery_location || o.delivery_address || '';
+        const cachedMeta = storedMetaMap[String(o.order_id)];
+        let parsedMadeBy: string | null = null;
+        if (o.special_instr && typeof o.special_instr === 'string') {
+          const match = o.special_instr.match(/(?:Order Made By|Made By|Server):\s*([^|]+)/i);
+          if (match && match[1]) parsedMadeBy = match[1].trim();
+        }
+        const resolvedOrderMadeBy = o.order_made_by || cachedMeta?.orderMadeBy || parsedMadeBy || null;
+        const resolvedIsDone = Boolean(
+          o.is_done ?? cachedMeta?.isDone ?? (String(o.payment_status || '').toLowerCase() === 'paid')
+        );
 
         return {
           id: String(o.order_id),
@@ -218,6 +263,8 @@ export const useRestaurant = () => {
           updatedAt: o.updated_at || null,
           cancelledAt: o.cancelled_at || null,
           cancelReason: o.cancel_reason || null,
+          orderMadeBy: resolvedOrderMadeBy,
+          isDone: resolvedIsDone,
           rawOrder: o
         };
       });
@@ -549,6 +596,8 @@ export const useRestaurant = () => {
     special_instr?: string | null;
     allergy_info?: string | null;
     assigned_waiter?: number | null;
+    order_made_by?: string | null;
+    is_done?: boolean;
     payment_status?: string | null;
     amount_paid?: number | null;
     items: {
@@ -561,7 +610,14 @@ export const useRestaurant = () => {
     }[];
   }) => {
     try {
-      await api.post('/restaurant/orders', orderData);
+      const res = await api.post('/restaurant/orders', orderData);
+      const createdId = res.data?.order_id;
+      if (createdId) {
+        saveOrderMetadata(createdId, {
+          orderMadeBy: orderData.order_made_by || null,
+          isDone: Boolean(orderData.is_done),
+        });
+      }
       await fetchMenuAndOrders();
       addNotification('Order Created', `Order for ${orderData.seating_location || 'Delivery'} created successfully`, 'order');
     } catch (e: any) {
@@ -578,12 +634,71 @@ export const useRestaurant = () => {
       order_status?: string | null;
       payment_status?: string | null;
       amount_paid?: number | null;
+      seating_location?: string | null;
+      delivery_option?: string | null;
+      delivery_address?: string | null;
+      delivery_charge?: number | null;
+      preferred_time?: string | null;
+      special_instr?: string | null;
+      allergy_info?: string | null;
+      assigned_waiter?: number | null;
+      order_made_by?: string | null;
+      is_done?: boolean;
+      items?: {
+        menu_item_id: number;
+        quantity: number;
+        special_notes?: string | null;
+        choice_id?: number | null;
+        accompaniment_id?: number | null;
+        extras?: { extra_id: number; quantity: number }[] | null;
+      }[];
     }
   ) => {
     try {
-      await api.patch(`/restaurant/orders/${orderId}`, updateData);
+      const res = await api.patch(`/restaurant/orders/${orderId}`, updateData);
+      let finalOrderId = orderId;
+
+      // Fallback if remote backend ignores `items` on PATCH
+      if (updateData.items && Array.isArray(updateData.items) && res.data && Array.isArray(res.data.items)) {
+        const signature = (arr: any[]) =>
+          arr
+            .map((it) => `${it.menu_item_id}:${it.quantity}:${it.choice_id || ''}:${it.accompaniment_id || ''}`)
+            .sort()
+            .join('|');
+        const expectedSig = signature(updateData.items);
+        const returnedSig = signature(res.data.items);
+        if (expectedSig !== returnedSig) {
+          const replacementPayload = {
+            customer_id: res.data.customer_id ?? null,
+            seating_location: updateData.seating_location ?? res.data.seating_location ?? null,
+            delivery_option: updateData.delivery_option ?? res.data.delivery_option ?? 'Premises',
+            delivery_address: updateData.delivery_address ?? res.data.delivery_address ?? null,
+            delivery_charge: updateData.delivery_charge ?? res.data.delivery_charge ?? null,
+            preferred_time: updateData.preferred_time ?? res.data.preferred_time ?? null,
+            special_instr: updateData.special_instr ?? res.data.special_instr ?? null,
+            allergy_info: updateData.allergy_info ?? res.data.allergy_info ?? null,
+            assigned_waiter: updateData.assigned_waiter ?? res.data.assigned_waiter ?? null,
+            order_made_by: updateData.order_made_by ?? res.data.order_made_by ?? null,
+            is_done: updateData.is_done ?? false,
+            payment_status: updateData.payment_status ?? res.data.payment_status ?? 'Pending',
+            amount_paid: updateData.amount_paid ?? res.data.amount_paid ?? 0,
+            items: updateData.items,
+          };
+          const createdRes = await api.post('/restaurant/orders', replacementPayload);
+          if (createdRes.data?.order_id) {
+            finalOrderId = createdRes.data.order_id;
+            await api.delete(`/restaurant/orders/${orderId}/hard`).catch(() => {});
+          }
+        }
+      }
+
+      saveOrderMetadata(finalOrderId, {
+        ...(updateData.order_made_by !== undefined ? { orderMadeBy: updateData.order_made_by } : {}),
+        ...(updateData.is_done !== undefined ? { isDone: updateData.is_done } : {}),
+      });
+
       await fetchMenuAndOrders();
-      addNotification('Order Updated', `Order #${orderId} was updated successfully`, 'order');
+      addNotification('Order Updated', `Order #${finalOrderId} was updated successfully`, 'order');
     } catch (e: any) {
       console.error("Error updating order:", e);
       const errorMsg = e.response?.data?.detail || 'Failed to update order';

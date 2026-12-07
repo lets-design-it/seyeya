@@ -713,6 +713,131 @@ class RestaurantOrderService:
         self.order_repo = RestaurantOrderRepository(db)
         self.menu_repo = MenuRepository(db)
     
+    async def _apply_order_items_and_totals(
+        self,
+        order: RestaurantOrder,
+        items_data: list,
+        delivery_option: str,
+        delivery_charge: Optional[Decimal] = None
+    ) -> None:
+        """Build order items and recalculate subtotal, tax, total, and balance due."""
+        total = Decimal(0)
+        for item_data in items_data:
+            menu_item = await self.menu_repo.get_menu_item(item_data["menu_item_id"])
+            if not menu_item:
+                raise ValueError(f"Menu item {item_data['menu_item_id']} not found")
+
+            choice_id = item_data.get("choice_id")
+            choice_price = Decimal(0)
+            if choice_id:
+                result = await self.db.execute(
+                    select(MenuChoice).where(
+                        and_(
+                            MenuChoice.choice_id == choice_id,
+                            MenuChoice.menu_item_id == menu_item.menu_item_id
+                        )
+                    )
+                )
+                choice = result.scalar_one_or_none()
+                if not choice:
+                    raise ValueError(f"Choice {choice_id} not found or does not belong to menu item {menu_item.menu_item_id}")
+                if choice.price:
+                    choice_price = choice.price
+
+            accompaniment_id = item_data.get("accompaniment_id")
+            accompaniment_price = Decimal(0)
+            if accompaniment_id:
+                result = await self.db.execute(
+                    select(MenuAccompaniment).where(
+                        and_(
+                            MenuAccompaniment.accompaniment_id == accompaniment_id,
+                            MenuAccompaniment.menu_item_id == menu_item.menu_item_id
+                        )
+                    )
+                )
+                accompaniment = result.scalar_one_or_none()
+                if not accompaniment:
+                    raise ValueError(f"Accompaniment {accompaniment_id} not found or does not belong to menu item {menu_item.menu_item_id}")
+                if accompaniment.price:
+                    accompaniment_price = accompaniment.price
+
+            quantity = item_data.get("quantity", 1)
+            unit_price = menu_item.price + accompaniment_price + choice_price
+            total_price = unit_price * quantity
+
+            order_item = OrderItem(
+                order_id=order.order_id,
+                menu_item_id=menu_item.menu_item_id,
+                choice_id=choice_id,
+                accompaniment_id=accompaniment_id,
+                quantity=quantity,
+                unit_price=unit_price,
+                total_price=total_price,
+                special_notes=item_data.get("special_notes")
+            )
+
+            if item_data.get("extras") is not None:
+                for extra_data in item_data["extras"]:
+                    result = await self.db.execute(
+                        select(MenuExtra).where(MenuExtra.extra_id == extra_data["extra_id"])
+                    )
+                    extra = result.scalar_one_or_none()
+                    if extra:
+                        extra_qty = extra_data.get("quantity", 1)
+                        extra_total = extra.price * extra_qty
+                        total_price += extra_total
+
+                        from app.models import OrderItemExtra
+                        order_item_extra = OrderItemExtra(
+                            extra_id=extra.extra_id,
+                            quantity=extra_qty,
+                            unit_price=extra.price,
+                            total_price=extra_total
+                        )
+                        order_item.extras.append(order_item_extra)
+
+            order_item.total_price = total_price
+            self.db.add(order_item)
+            total += total_price
+
+        charge = Decimal(0)
+        if delivery_option in ("Delivery", "Room Service") and delivery_charge is not None:
+            charge = Decimal(str(delivery_charge))
+        order.delivery_charge = charge
+
+        vat_percent = Decimal("18.00")
+        try:
+            from app.services.hotel_details import HotelDetailsService
+            hotel_service = HotelDetailsService(self.db)
+            active_hotel = await hotel_service.get_active_profile()
+            if active_hotel and active_hotel.vat_rate is not None:
+                vat_percent = Decimal(str(active_hotel.vat_rate))
+        except Exception:
+            pass
+
+        if vat_percent > 0:
+            tax = round(total * (vat_percent / (Decimal("100.00") + vat_percent)), 2)
+        else:
+            tax = Decimal(0)
+
+        order.tax_amount = tax
+        order.sub_total = total - tax
+        order.total_amount = total + charge
+        order.balance_due = max(Decimal(0), order.total_amount - (order.amount_paid or Decimal(0)))
+
+    async def replace_order_items(
+        self,
+        order: RestaurantOrder,
+        items_data: list,
+        delivery_option: str,
+        delivery_charge: Optional[Decimal] = None
+    ) -> None:
+        """Replace existing order items on an unpaid order and recalculate totals."""
+        for existing_item in list(order.items or []):
+            await self.db.delete(existing_item)
+        await self.db.flush()
+        await self._apply_order_items_and_totals(order, items_data, delivery_option, delivery_charge)
+
     async def create_order(
         self,
         customer_id: Optional[int] = None,
@@ -727,11 +852,29 @@ class RestaurantOrderService:
         seating_location: Optional[str] = None,
         allergy_info: Optional[str] = None,
         assigned_waiter: Optional[int] = None,
+        order_made_by: Optional[str] = None,
+        is_done: Optional[bool] = None,
         payment_status: Optional[str] = "Pending",
         amount_paid: Optional[Decimal] = None,
         created_by: Optional[int] = None
     ) -> RestaurantOrder:
         """Create a new restaurant order"""
+        is_processing_payment = (
+            (payment_status in ("Paid", "Partially Paid", "Partial"))
+            or (amount_paid is not None and Decimal(str(amount_paid)) > Decimal(0))
+        )
+        if is_processing_payment and is_done is False:
+            raise ValueError("Please click Done to confirm the order before processing payment.")
+
+        # Resolve staff name for order_made_by (prefer explicit name, else assigned waiter, else creator)
+        resolved_staff_name = order_made_by.strip() if isinstance(order_made_by, str) and order_made_by.strip() else None
+        target_staff_id = assigned_waiter or created_by
+        if not resolved_staff_name and target_staff_id:
+            u_res = await self.db.execute(select(User).where(User.user_id == target_staff_id))
+            u_obj = u_res.scalar_one_or_none()
+            if u_obj and u_obj.full_name:
+                resolved_staff_name = u_obj.full_name
+
         # Generate unique order number
         order_number = f"ORD-{datetime.utcnow().strftime('%Y')}-{str(uuid.uuid4())[:8].upper()}"
         
@@ -745,6 +888,8 @@ class RestaurantOrderService:
         order.seating_location = seating_location
         order.allergy_info = allergy_info
         order.assigned_waiter = assigned_waiter
+        order.order_made_by = resolved_staff_name
+        order.is_done = bool(is_done) if is_done is not None else is_processing_payment
         if payment_status:
             order.payment_status = payment_status
         if amount_paid is not None:
@@ -752,118 +897,7 @@ class RestaurantOrderService:
         
         # Add items to order
         if items_data:
-            total = Decimal(0)
-            for item_data in items_data:
-                menu_item = await self.menu_repo.get_menu_item(item_data["menu_item_id"])
-                if not menu_item:
-                    raise ValueError(f"Menu item {item_data['menu_item_id']} not found")
-                
-                choice_id = item_data.get("choice_id")
-                choice_price = Decimal(0)
-                if choice_id:
-                    result = await self.db.execute(
-                        select(MenuChoice).where(
-                            and_(
-                                MenuChoice.choice_id == choice_id,
-                                MenuChoice.menu_item_id == menu_item.menu_item_id
-                            )
-                        )
-                    )
-                    choice = result.scalar_one_or_none()
-                    if not choice:
-                        raise ValueError(f"Choice {choice_id} not found or does not belong to menu item {menu_item.menu_item_id}")
-                    if choice.price:
-                        choice_price = choice.price
-
-                accompaniment_id = item_data.get("accompaniment_id")
-                accompaniment_price = Decimal(0)
-                if accompaniment_id:
-                    result = await self.db.execute(
-                        select(MenuAccompaniment).where(
-                            and_(
-                                MenuAccompaniment.accompaniment_id == accompaniment_id,
-                                MenuAccompaniment.menu_item_id == menu_item.menu_item_id
-                            )
-                        )
-                    )
-                    accompaniment = result.scalar_one_or_none()
-                    if not accompaniment:
-                        raise ValueError(f"Accompaniment {accompaniment_id} not found or does not belong to menu item {menu_item.menu_item_id}")
-                    if accompaniment.price:
-                        accompaniment_price = accompaniment.price
-
-                quantity = item_data.get("quantity", 1)
-                unit_price = menu_item.price + accompaniment_price + choice_price
-                total_price = unit_price * quantity
-                
-                order_item = OrderItem(
-                    order_id=order.order_id,
-                    menu_item_id=menu_item.menu_item_id,
-                    choice_id=choice_id,
-                    accompaniment_id=accompaniment_id,
-                    quantity=quantity,
-                    unit_price=unit_price,
-                    total_price=total_price,
-                    special_notes=item_data.get("special_notes")
-                )
-                
-                # Add extras if provided
-                if item_data.get("extras") is not None:
-                    for extra_data in item_data["extras"]:
-                        # Fetch extra price from database
-                        result = await self.db.execute(
-                            select(MenuExtra).where(MenuExtra.extra_id == extra_data["extra_id"])
-                        )
-                        extra = result.scalar_one_or_none()
-                        if extra:
-                            extra_qty = extra_data.get("quantity", 1)
-                            extra_total = extra.price * extra_qty
-                            total_price += extra_total
-                            
-                            # Also link to the order item
-                            from app.models import OrderItemExtra
-                            order_item_extra = OrderItemExtra(
-                                extra_id=extra.extra_id,
-                                quantity=extra_qty,
-                                unit_price=extra.price,
-                                total_price=extra_total
-                            )
-                            order_item.extras.append(order_item_extra)
-                
-                # Update total price of order item after adding extras
-                order_item.total_price = total_price
-                
-                self.db.add(order_item)
-                total += total_price
-            
-            # Delivery fee is handled directly from the request payload
-            charge = Decimal(0)
-            if delivery_option == "Delivery":
-                if delivery_charge is not None:
-                    charge = delivery_charge
-                
-                order.delivery_charge = charge
-                
-            # Get configured VAT rate from hotel details (fallback to 18.00% if missing or error)
-            vat_percent = Decimal("18.00")
-            try:
-                from app.services.hotel_details import HotelDetailsService
-                hotel_service = HotelDetailsService(self.db)
-                active_hotel = await hotel_service.get_active_profile()
-                if active_hotel and active_hotel.vat_rate is not None:
-                    vat_percent = Decimal(str(active_hotel.vat_rate))
-            except Exception:
-                pass
-            
-            if vat_percent > 0:
-                tax = round(total * (vat_percent / (Decimal("100.00") + vat_percent)), 2)
-            else:
-                tax = Decimal(0)
-            
-            order.tax_amount = tax
-            order.sub_total = total - tax
-            order.total_amount = total + charge
-            order.balance_due = order.total_amount - (order.amount_paid or Decimal(0))
+            await self._apply_order_items_and_totals(order, items_data, delivery_option, delivery_charge)
         
         self.db.add(order)
         await self.db.commit()

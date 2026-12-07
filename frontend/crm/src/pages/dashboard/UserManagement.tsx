@@ -110,6 +110,35 @@ export const UserManagement: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    const openAddStaff = () => {
+      sessionStorage.removeItem('seyeya_open_add_staff');
+      setFormName('');
+      setFormEmail('');
+      setFormPhone('');
+      setFormPassword('');
+      setFormConfirmPassword('');
+      setFormRoleId('');
+      setFormIsStaff(false);
+      setFormError('');
+      setIsModalOpen(true);
+    };
+
+    if (sessionStorage.getItem('seyeya_open_add_staff') === '1') {
+      const timer = window.setTimeout(openAddStaff, 0);
+      window.addEventListener('seyeya_open_add_staff', openAddStaff);
+      return () => {
+        window.clearTimeout(timer);
+        window.removeEventListener('seyeya_open_add_staff', openAddStaff);
+      };
+    }
+
+    window.addEventListener('seyeya_open_add_staff', openAddStaff);
+    return () => {
+      window.removeEventListener('seyeya_open_add_staff', openAddStaff);
+    };
+  }, []);
+
+  useEffect(() => {
     setCurrentPage(1);
   }, [searchTerm]);
 
