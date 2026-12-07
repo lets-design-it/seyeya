@@ -490,6 +490,8 @@ class RestaurantOrderCreate(BaseModel):
     special_instr: Optional[str] = None
     allergy_info: Optional[str] = None
     assigned_waiter: Optional[int] = None
+    order_made_by: Optional[str] = None
+    is_done: Optional[bool] = None
     payment_status: Optional[str] = "Pending"
     amount_paid: Optional[Decimal] = None
     items: List[OrderItemCreate]
@@ -509,7 +511,10 @@ class RestaurantOrderUpdate(BaseModel):
     special_instr: Optional[str] = None
     allergy_info: Optional[str] = None
     assigned_waiter: Optional[int] = None
+    order_made_by: Optional[str] = None
+    is_done: Optional[bool] = None
     tracking_number: Optional[str] = None
+    items: Optional[List[OrderItemCreate]] = None
 
 
 class OrderItemExtraResponse(BaseModel):
@@ -593,6 +598,8 @@ class RestaurantOrderResponse(BaseModel):
     order_status: Optional[str] = "Pending"
     payment_status: Optional[str] = "Pending"
     assigned_waiter: Optional[int] = None
+    order_made_by: Optional[str] = None
+    is_done: Optional[bool] = False
     tracking_number: Optional[str] = None
     items: List[OrderItemResponse]
     created_at: datetime

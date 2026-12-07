@@ -2,6 +2,7 @@
 Restaurant module routes
 """
 from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from typing import List, Optional
 from app.db.database import get_db
@@ -331,6 +332,8 @@ async def create_order(
             seating_location=request.seating_location,
             allergy_info=request.allergy_info,
             assigned_waiter=request.assigned_waiter,
+            order_made_by=request.order_made_by,
+            is_done=request.is_done,
             payment_status=request.payment_status,
             amount_paid=request.amount_paid,
             created_by=current_user.get("user_id")
@@ -399,6 +402,39 @@ async def update_order(
             )
         
         old_status = order.order_status
+        is_already_paid = (order.payment_status or "").strip().lower() == "paid"
+
+        editable_detail_fields = [
+            "seating_location", "delivery_option", "delivery_address",
+            "delivery_lat", "delivery_lng", "delivery_charge",
+            "preferred_time", "special_instr", "allergy_info",
+            "assigned_waiter", "order_made_by", "tracking_number"
+        ]
+        has_detail_or_item_edit = (
+            request.items is not None
+            or any(getattr(request, f, None) is not None for f in editable_detail_fields)
+            or request.amount_paid is not None
+            or request.payment_status is not None
+        )
+        if is_already_paid and has_detail_or_item_edit:
+            raise ValueError("Payment is already completed. Paid orders cannot be edited.")
+
+        is_processing_payment = (
+            (request.payment_status in ("Paid", "Partially Paid", "Partial"))
+            or (
+                request.amount_paid is not None
+                and request.amount_paid > (order.amount_paid or 0)
+            )
+        )
+        effective_done = request.is_done if request.is_done is not None else getattr(order, "is_done", False)
+        if is_processing_payment and request.is_done is False:
+            raise ValueError("Please click Done to confirm the order before processing payment.")
+        if is_processing_payment and request.is_done is None and not effective_done and getattr(order, "is_done", None) is False:
+            raise ValueError("Please click Done to confirm the order before processing payment.")
+
+        if request.is_done is not None:
+            order.is_done = request.is_done
+
         if request.order_status:
             order.order_status = request.order_status
         
@@ -407,18 +443,36 @@ async def update_order(
         
         if request.amount_paid is not None:
             order.amount_paid = request.amount_paid
-            order.balance_due = order.total_amount - request.amount_paid
+            order.balance_due = max(0, order.total_amount - request.amount_paid)
             
-        update_fields = [
-            "seating_location", "delivery_option", "delivery_address",
-            "delivery_lat", "delivery_lng", "delivery_charge",
-            "preferred_time", "special_instr", "allergy_info",
-            "assigned_waiter", "tracking_number"
-        ]
-        for field in update_fields:
+        for field in editable_detail_fields:
             val = getattr(request, field, None)
             if val is not None:
                 setattr(order, field, val)
+
+        # Keep order_made_by in sync when assigned_waiter changes without explicit order_made_by
+        if request.assigned_waiter is not None and request.order_made_by is None:
+            from app.models import User
+            w_res = await db.execute(select(User).where(User.user_id == request.assigned_waiter))
+            w_obj = w_res.scalar_one_or_none()
+            if w_obj and w_obj.full_name:
+                order.order_made_by = w_obj.full_name
+
+        if request.items is not None:
+            await service.replace_order_items(
+                order=order,
+                items_data=[item.model_dump() for item in request.items],
+                delivery_option=order.delivery_option or "Premises",
+                delivery_charge=order.delivery_charge
+            )
+            if not request.payment_status:
+                paid_val = order.amount_paid or 0
+                if paid_val >= order.total_amount and order.total_amount > 0:
+                    order.payment_status = "Paid"
+                elif paid_val > 0:
+                    order.payment_status = "Partially Paid"
+                else:
+                    order.payment_status = "Pending"
         
         db.add(order)
         await db.commit()

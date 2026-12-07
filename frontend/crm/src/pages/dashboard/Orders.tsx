@@ -2,8 +2,10 @@ import React, { useState, useEffect } from 'react';
 import { useRestaurant, RestaurantOrder, MenuItem, MenuChoice, MenuAccompaniment, MenuExtra } from '../../hooks/useRestaurant';
 import { useVatRate } from '../../context/VatContext';
 import { useCurrency } from '../../context/CurrencyContext';
+import { useAuth } from '../../hooks/useAuth';
 import { Card } from '../../components/Card';
 import { Button } from '../../components/Button';
+import { DatePicker } from '@/components/ui/date-picker';
 import { api } from '../../services/api';
 import {
   ShoppingBag,
@@ -39,7 +41,9 @@ import {
   Timer,
   RotateCcw,
   Settings2,
-  RefreshCw
+  RefreshCw,
+  Lock,
+  CheckCircle2
 } from 'lucide-react';
 
 const getImageUrl = (url?: string) => {
@@ -102,6 +106,7 @@ export interface HeldOrderSession {
   guestPhone: string;
   assignedWaiterId: string;
   customWaiterName: string;
+  orderMadeBy?: string;
   orderTiming: 'asap' | 'scheduled';
   scheduledTime: string;
   allergyTags: string[];
@@ -168,6 +173,7 @@ export const Orders: React.FC<OrdersProps> = ({
 }) => {
   const { vatRate } = useVatRate();
   const { formatPrice } = useCurrency();
+  const { user } = useAuth();
   const {
     orders,
     updateOrderStatus,
@@ -180,6 +186,12 @@ export const Orders: React.FC<OrdersProps> = ({
   // Dynamic age evaluation states
   const [now, setNow] = useState(new Date());
   const [archiveSearch, setArchiveSearch] = useState('');
+  const [historyDatePreset, setHistoryDatePreset] = useState<'all' | 'today' | 'yesterday' | 'last7' | 'last30' | 'custom'>('all');
+  const [historyDateFrom, setHistoryDateFrom] = useState<string>('');
+  const [historyDateTo, setHistoryDateTo] = useState<string>('');
+  const [historySortBy, setHistorySortBy] = useState<'date-desc' | 'date-asc' | 'amount-desc' | 'amount-asc'>('date-desc');
+  const [historyPaymentFilter, setHistoryPaymentFilter] = useState<string>('ALL');
+  const [historyTypeFilter, setHistoryTypeFilter] = useState<string>('ALL');
 
   // History view mode: 'list' (table) or 'grid' (cards)
   const [historyViewMode, setHistoryViewMode] = useState<'list' | 'grid'>(() => {
@@ -261,20 +273,182 @@ export const Orders: React.FC<OrdersProps> = ({
     return completedTime < thirtyMinutesAgo;
   };
 
+  const parseOrderTimestampMs = (raw?: string | null): number => {
+    if (!raw) return 0;
+    const rawStr = String(raw).trim();
+    const isoStr = (rawStr.endsWith('Z') || rawStr.includes('+'))
+      ? rawStr
+      : `${rawStr.replace(' ', 'T')}Z`;
+    const d = new Date(isoStr);
+    return isNaN(d.getTime()) ? 0 : d.getTime();
+  };
+
+  const getHistoryOrderDateMs = (order: RestaurantOrder): number => {
+    return (
+      parseOrderTimestampMs(order.updatedAt) ||
+      parseOrderTimestampMs(order.createdAt) ||
+      (order.orderId ? Number(order.orderId) : 0)
+    );
+  };
+
+  const getHistoryOrderYmd = (order: RestaurantOrder): string => {
+    const ms = getHistoryOrderDateMs(order);
+    if (!ms) return '';
+    try {
+      return new Date(ms).toLocaleDateString('en-CA', { timeZone: 'Africa/Nairobi' });
+    } catch {
+      return new Date(ms).toISOString().split('T')[0];
+    }
+  };
+
+  const getEatYmdOffset = (daysOffset = 0): string => {
+    const d = new Date(Date.now() + daysOffset * 86400000);
+    try {
+      return d.toLocaleDateString('en-CA', { timeZone: 'Africa/Nairobi' });
+    } catch {
+      return d.toISOString().split('T')[0];
+    }
+  };
+
+  const handleHistoryDatePresetChange = (preset: 'all' | 'today' | 'yesterday' | 'last7' | 'last30' | 'custom') => {
+    setHistoryDatePreset(preset);
+    const today = getEatYmdOffset(0);
+    if (preset === 'all') {
+      setHistoryDateFrom('');
+      setHistoryDateTo('');
+    } else if (preset === 'today') {
+      setHistoryDateFrom(today);
+      setHistoryDateTo(today);
+    } else if (preset === 'yesterday') {
+      const yest = getEatYmdOffset(-1);
+      setHistoryDateFrom(yest);
+      setHistoryDateTo(yest);
+    } else if (preset === 'last7') {
+      setHistoryDateFrom(getEatYmdOffset(-6));
+      setHistoryDateTo(today);
+    } else if (preset === 'last30') {
+      setHistoryDateFrom(getEatYmdOffset(-29));
+      setHistoryDateTo(today);
+    }
+  };
+
+  const resetHistoryFilters = () => {
+    setArchiveSearch('');
+    setHistoryDatePreset('all');
+    setHistoryDateFrom('');
+    setHistoryDateTo('');
+    setHistorySortBy('date-desc');
+    setHistoryPaymentFilter('ALL');
+    setHistoryTypeFilter('ALL');
+  };
+
+  const hasActiveHistoryFilters = Boolean(
+    archiveSearch ||
+    historyDateFrom ||
+    historyDateTo ||
+    historyPaymentFilter !== 'ALL' ||
+    historyTypeFilter !== 'ALL' ||
+    historySortBy !== 'date-desc'
+  );
+
   const archivedOrders = orders
     .filter(o => o.status === 'Completed' && isCompletedOlderThan30Mins(o))
     .filter(o => {
-      if (!archiveSearch) return true;
-      const term = archiveSearch.toLowerCase();
-      return o.orderNumber.toLowerCase().includes(term) ||
-        o.table.toLowerCase().includes(term) ||
-        o.items.toLowerCase().includes(term);
+      if (archiveSearch) {
+        const term = archiveSearch.toLowerCase();
+        const matchesText =
+          o.orderNumber.toLowerCase().includes(term) ||
+          o.table.toLowerCase().includes(term) ||
+          o.items.toLowerCase().includes(term) ||
+          (o.deliveryOption || '').toLowerCase().includes(term);
+        if (!matchesText) return false;
+      }
+
+      if (historyPaymentFilter !== 'ALL') {
+        const pStatus = (o.paymentStatus || '').toLowerCase();
+        if (historyPaymentFilter === 'Paid' && pStatus !== 'paid') return false;
+        if (historyPaymentFilter === 'Partially Paid' && !pStatus.includes('partial')) return false;
+        if (historyPaymentFilter === 'Pending' && (pStatus === 'paid' || pStatus.includes('partial'))) return false;
+      }
+
+      if (historyTypeFilter !== 'ALL') {
+        const dOpt = (o.deliveryOption || 'Premises').toLowerCase();
+        if (dOpt !== historyTypeFilter.toLowerCase()) return false;
+      }
+
+      if (historyDateFrom || historyDateTo) {
+        const orderYmd = getHistoryOrderYmd(o);
+        if (!orderYmd) return false;
+        if (historyDateFrom && orderYmd < historyDateFrom) return false;
+        if (historyDateTo && orderYmd > historyDateTo) return false;
+      }
+
+      return true;
     })
     .sort((a, b) => {
-      const aTime = a.updatedAt ? new Date(a.updatedAt).getTime() : 0;
-      const bTime = b.updatedAt ? new Date(b.updatedAt).getTime() : 0;
-      return bTime - aTime; // descending
+      if (historySortBy === 'amount-desc') return (b.value || 0) - (a.value || 0);
+      if (historySortBy === 'amount-asc') return (a.value || 0) - (b.value || 0);
+      const aTime = getHistoryOrderDateMs(a);
+      const bTime = getHistoryOrderDateMs(b);
+      return historySortBy === 'date-asc' ? aTime - bTime : bTime - aTime;
     });
+
+  const historySummary = React.useMemo(() => {
+    let totalRevenue = 0;
+    let totalCollected = 0;
+    let totalBalance = 0;
+    let totalItemsSold = 0;
+    let paidCount = 0;
+    let partialCount = 0;
+    let pendingCount = 0;
+    const byType: Record<string, { count: number; total: number }> = {
+      Premises: { count: 0, total: 0 },
+      'Room Service': { count: 0, total: 0 },
+      Takeaway: { count: 0, total: 0 },
+      Delivery: { count: 0, total: 0 },
+    };
+
+    for (const o of archivedOrders) {
+      const val = Number(o.value || 0);
+      const paid = Number(o.amountPaid || 0);
+      const bal = Number(o.balanceDue || 0);
+      totalRevenue += val;
+      totalCollected += (o.paymentStatus || '').toLowerCase() === 'paid' && paid === 0 ? val : paid;
+      totalBalance += bal;
+
+      if (Array.isArray(o.rawItems)) {
+        for (const it of o.rawItems) {
+          totalItemsSold += Number(it.quantity || 1);
+        }
+      }
+
+      const pStatus = (o.paymentStatus || '').toLowerCase();
+      if (pStatus === 'paid') paidCount += 1;
+      else if (pStatus.includes('partial')) partialCount += 1;
+      else pendingCount += 1;
+
+      const opt = o.deliveryOption || 'Premises';
+      if (!byType[opt]) byType[opt] = { count: 0, total: 0 };
+      byType[opt].count += 1;
+      byType[opt].total += val;
+    }
+
+    const count = archivedOrders.length;
+    const avgOrderValue = count > 0 ? Math.round(totalRevenue / count) : 0;
+
+    return {
+      count,
+      totalRevenue,
+      totalCollected,
+      totalBalance,
+      totalItemsSold,
+      avgOrderValue,
+      paidCount,
+      partialCount,
+      pendingCount,
+      byType,
+    };
+  }, [archivedOrders]);
 
   // Modal & Drawer states
   const [isCreateOpen, setIsCreateOpen] = useState(false);
@@ -305,6 +479,12 @@ export const Orders: React.FC<OrdersProps> = ({
   const [customWaiterName, setCustomWaiterName] = useState('');
   const [orderTiming, setOrderTiming] = useState<'asap' | 'scheduled'>('asap');
   const [scheduledTime, setScheduledTime] = useState('');
+
+  // Edit & Done-before-payment condition states
+  const [editingOrder, setEditingOrder] = useState<RestaurantOrder | null>(null);
+  const [isOrderDone, setIsOrderDone] = useState<boolean>(false);
+  const [doneConditionError, setDoneConditionError] = useState<string | null>(null);
+  const [isTicketPaymentDone, setIsTicketPaymentDone] = useState<boolean>(false);
 
   // Allergies & Special Notes
   const [allergyTags, setAllergyTags] = useState<string[]>([]);
@@ -571,10 +751,26 @@ export const Orders: React.FC<OrdersProps> = ({
     }
   };
 
+  const findMatchingWaiterId = (staffList: any[]) => {
+    if (!user || staffList.length === 0) return '';
+    const matched = staffList.find((w: any) =>
+      String(w.user_id) === String(user.id) ||
+      (w.full_name && user.name && w.full_name.trim().toLowerCase() === user.name.trim().toLowerCase())
+    );
+    return matched ? String(matched.user_id) : '';
+  };
+
   // Fetch customers, waiters, tables & checked-in rooms on mount
   useEffect(() => {
     api.get('/crm/customers').then(res => setCustomersList(res.data || [])).catch(() => { });
-    api.get('/auth/users').then(res => setWaitersList(res.data || [])).catch(() => { });
+    api.get('/auth/users').then(res => {
+      const list = res.data || [];
+      setWaitersList(list);
+      const defaultId = findMatchingWaiterId(list);
+      if (defaultId) {
+        setAssignedWaiterId(prev => prev || defaultId);
+      }
+    }).catch(() => { });
     fetchTables();
     fetchCheckedInRooms();
   }, []);
@@ -642,7 +838,13 @@ export const Orders: React.FC<OrdersProps> = ({
   };
 
   // Cart & Customization Operations
+  const invalidateOrderDone = () => {
+    setIsOrderDone(false);
+    setDoneConditionError(null);
+  };
+
   const removeExtraFromCartItem = (cartId: string, extraId: number) => {
+    invalidateOrderDone();
     setCartItems(prev => prev.map(c => {
       if (c.cart_id === cartId) {
         return { ...c, extras: c.extras.filter(e => e.extra_id !== extraId) };
@@ -652,6 +854,7 @@ export const Orders: React.FC<OrdersProps> = ({
   };
 
   const removeAccompanimentFromCartItem = (cartId: string) => {
+    invalidateOrderDone();
     setCartItems(prev => prev.map(c => {
       if (c.cart_id === cartId) {
         return { ...c, accompaniment: null };
@@ -722,6 +925,7 @@ export const Orders: React.FC<OrdersProps> = ({
       setCartItems(prev => [...prev, newCartItem]);
     }
     setCustomizingItem(null);
+    invalidateOrderDone();
   };
 
   const handleQuickAdd = (item: MenuItem) => {
@@ -732,6 +936,7 @@ export const Orders: React.FC<OrdersProps> = ({
     if (hasCustomizations) {
       startCustomizing(item);
     } else {
+      invalidateOrderDone();
       const existing = cartItems.find(c => c.menu_item_id === parseInt(item.id) && !c.choice && !c.accompaniment && c.extras.length === 0 && !c.special_notes);
       if (existing) {
         setCartItems(cartItems.map(c => c.cart_id === existing.cart_id ? { ...c, quantity: c.quantity + 1 } : c));
@@ -754,6 +959,7 @@ export const Orders: React.FC<OrdersProps> = ({
   };
 
   const updateCartQuantity = (cartId: string, delta: number) => {
+    invalidateOrderDone();
     setCartItems(prev => prev.map(c => {
       if (c.cart_id === cartId) {
         const newQty = c.quantity + delta;
@@ -764,15 +970,20 @@ export const Orders: React.FC<OrdersProps> = ({
   };
 
   const removeFromCart = (cartId: string) => {
+    invalidateOrderDone();
     setCartItems(prev => prev.filter(c => c.cart_id !== cartId));
   };
 
   const clearCart = () => {
+    invalidateOrderDone();
     setCartItems([]);
     setCustomizingItem(null);
   };
 
   const resetCreateOrderForm = () => {
+    setEditingOrder(null);
+    setIsOrderDone(false);
+    setDoneConditionError(null);
     setOrderType('Premises');
     setSeatingArea(tablesList[0]?.location || 'Main Restaurant');
     setTable(tablesList[0]?.table_number || 'Table 1');
@@ -788,7 +999,7 @@ export const Orders: React.FC<OrdersProps> = ({
     setSelectedCustomerId(null);
     setGuestName('');
     setGuestPhone('');
-    setAssignedWaiterId('');
+    setAssignedWaiterId(findMatchingWaiterId(waitersList));
     setCustomWaiterName('');
     setOrderTiming('asap');
     setScheduledTime('');
@@ -803,6 +1014,152 @@ export const Orders: React.FC<OrdersProps> = ({
     setCartItems([]);
     setCustomizingItem(null);
     setCreateError(null);
+  };
+
+  const openEditOrderModal = (order: RestaurantOrder) => {
+    if ((order.paymentStatus || '').toLowerCase() === 'paid') {
+      setEditError('This order has already been paid and is locked from editing.');
+      return;
+    }
+
+    setCreateError(null);
+    setDoneConditionError(null);
+    setEditingOrder(order);
+
+    const mode: 'Premises' | 'Room Service' | 'Takeaway' | 'Delivery' =
+      order.deliveryOption === 'Delivery'
+        ? 'Delivery'
+        : order.deliveryOption === 'Room Service'
+          ? 'Room Service'
+          : order.deliveryOption === 'Takeaway'
+            ? 'Takeaway'
+            : 'Premises';
+    setOrderType(mode);
+
+    const loc = order.seatingLocation || order.table || '';
+    if (mode === 'Premises') {
+      const dashIdx = loc.indexOf(' - ');
+      if (dashIdx > -1) {
+        const areaPart = loc.slice(0, dashIdx).trim();
+        const tablePart = loc.slice(dashIdx + 3).trim();
+        setSeatingArea(areaPart || 'Main Restaurant');
+        const knownTable = tablesList.find(t => t.table_number === tablePart);
+        if (knownTable) {
+          setTable(knownTable.table_number);
+          setCustomTable('');
+        } else {
+          setTable('Other');
+          setCustomTable(tablePart);
+        }
+      } else {
+        setSeatingArea(tablesList[0]?.location || 'Main Restaurant');
+        setTable('Other');
+        setCustomTable(loc);
+      }
+    } else if (mode === 'Room Service') {
+      const roomLabel = (order.deliveryAddress || loc.replace(/^Room Service:\s*/i, '')).trim();
+      setCottageRoom(roomLabel || 'Other');
+      setCustomRoom(roomLabel);
+      setDeliveryCharge(order.deliveryCharge ? String(order.deliveryCharge) : '');
+    } else if (mode === 'Delivery') {
+      setDeliveryAddress(order.deliveryAddress || loc.replace(/^Delivery:\s*/i, '').trim());
+      setDeliveryCharge(order.deliveryCharge ? String(order.deliveryCharge) : '');
+    }
+
+    if (order.customerId) {
+      setCustomerSource('crm');
+      setSelectedCustomerId(Number(order.customerId));
+      const matchedCust = customersList.find(c => Number(c.customer_id) === Number(order.customerId));
+      setGuestName(matchedCust?.full_name || '');
+      setGuestPhone(matchedCust?.phone_number || '');
+    } else {
+      setCustomerSource('walkin');
+      setSelectedCustomerId(null);
+      setGuestName('');
+      setGuestPhone('');
+    }
+
+    const rawAssigned = order.rawOrder?.assigned_waiter;
+    if (rawAssigned) {
+      setAssignedWaiterId(String(rawAssigned));
+    } else if (order.orderMadeBy) {
+      const matchedByName = waitersList.find(
+        w => w.full_name && w.full_name.trim().toLowerCase() === order.orderMadeBy!.trim().toLowerCase()
+      );
+      setAssignedWaiterId(matchedByName ? String(matchedByName.user_id) : findMatchingWaiterId(waitersList));
+    } else {
+      setAssignedWaiterId(findMatchingWaiterId(waitersList));
+    }
+
+    const rawAllergy = order.rawOrder?.allergy_info || '';
+    const presetAllergies = ['No Peanuts', 'Gluten-Free', 'Dairy-Free', 'Halal', 'Vegetarian', 'Vegan', 'No Seafood'];
+    const parsedAllergies = String(rawAllergy).split(',').map(s => s.trim()).filter(Boolean);
+    setAllergyTags(parsedAllergies.filter(a => presetAllergies.includes(a)));
+    setCustomAllergy(parsedAllergies.filter(a => !presetAllergies.includes(a)).join(', '));
+
+    setSpecialInstr(order.specialInstr || '');
+
+    const pStatus: 'Pending' | 'Paid' | 'Partially Paid' =
+      (order.paymentStatus || '').toLowerCase().includes('partial')
+        ? 'Partially Paid'
+        : 'Pending';
+    setPaymentStatus(pStatus);
+    setAmountPaid(order.amountPaid > 0 ? String(order.amountPaid) : '');
+
+    const reconstructedItems: DetailedCartItem[] = (order.rawItems || []).map((it: any, idx: number) => {
+      const menuObj = menu.find(m => Number(m.id) === Number(it.menu_item_id));
+      const baseUnit = menuObj?.priceUGX ?? Number(it.unit_price || it.menu_item?.price || 0);
+      return {
+        cart_id: `edit-cart-${it.order_item_id || idx}-${Date.now()}`,
+        menu_item_id: Number(it.menu_item_id),
+        name: it.menu_item?.name || menuObj?.name || `Item #${it.menu_item_id}`,
+        category: menuObj?.category || 'Menu',
+        image: menuObj?.image,
+        base_price: baseUnit,
+        quantity: Number(it.quantity || 1),
+        special_notes: it.special_notes || undefined,
+        choice: it.choice
+          ? {
+              choice_id: Number(it.choice_id || it.choice.choice_id),
+              choice_name: it.choice.choice_name || it.choice.name,
+              price: Number(it.choice.price || 0),
+            }
+          : null,
+        accompaniment: it.accompaniment
+          ? {
+              accompaniment_id: Number(it.accompaniment_id || it.accompaniment.accompaniment_id),
+              accompaniment_name: it.accompaniment.accompaniment_name || it.accompaniment.name,
+              price: Number(it.accompaniment.price || 0),
+            }
+          : null,
+        extras: (it.extras || []).map((ex: any) => ({
+          extra_id: Number(ex.extra_id || ex.extra?.extra_id),
+          extra_name: ex.extra?.extra_name || ex.extra_name || `Extra #${ex.extra_id}`,
+          price: Number(ex.unit_price || ex.extra?.price || 0),
+          quantity: Number(ex.quantity || 1),
+        })),
+      };
+    });
+
+    setCartItems(reconstructedItems);
+    setCustomizingItem(null);
+    setIsOrderDone(Boolean(order.isDone));
+    setSelectedOrder(null);
+    setIsCreateOpen(true);
+  };
+
+  const handleMarkOrderDone = () => {
+    setCreateError(null);
+    setDoneConditionError(null);
+    if (cartItems.length === 0) {
+      setDoneConditionError('Add at least one menu item before clicking Done.');
+      return;
+    }
+    if (!assignedWaiterId) {
+      setDoneConditionError('Please assign a Waiter / Server before clicking Done.');
+      return;
+    }
+    setIsOrderDone(true);
   };
 
   const handleHoldCurrentSession = () => {
@@ -851,6 +1208,7 @@ export const Orders: React.FC<OrdersProps> = ({
       guestPhone,
       assignedWaiterId,
       customWaiterName,
+      orderMadeBy: waitersList.find(w => String(w.user_id) === assignedWaiterId)?.full_name || '',
       orderTiming,
       scheduledTime,
       allergyTags,
@@ -895,6 +1253,7 @@ export const Orders: React.FC<OrdersProps> = ({
         guestPhone,
         assignedWaiterId,
         customWaiterName,
+        orderMadeBy: waitersList.find(w => String(w.user_id) === assignedWaiterId)?.full_name || '',
         orderTiming,
         scheduledTime,
         allergyTags,
@@ -922,7 +1281,7 @@ export const Orders: React.FC<OrdersProps> = ({
     setSelectedCustomerId(session.selectedCustomerId);
     setGuestName(session.guestName);
     setGuestPhone(session.guestPhone);
-    setAssignedWaiterId(session.assignedWaiterId);
+    setAssignedWaiterId(session.assignedWaiterId || findMatchingWaiterId(waitersList));
     setCustomWaiterName(session.customWaiterName);
     setOrderTiming(session.orderTiming);
     setScheduledTime(session.scheduledTime);
@@ -1000,9 +1359,23 @@ export const Orders: React.FC<OrdersProps> = ({
   const handleCreateOrder = async (e: React.FormEvent) => {
     e.preventDefault();
     setCreateError(null);
+    setDoneConditionError(null);
 
     if (cartItems.length === 0) {
       setCreateError("Please select and add at least one menu item to the order ticket.");
+      return;
+    }
+
+    if (!assignedWaiterId) {
+      setCreateError('Please select a Waiter / Server for this order.');
+      return;
+    }
+
+    // Condition: must click Done before processing payment
+    if (paymentStatus !== 'Pending' && !isOrderDone) {
+      const msg = 'Condition not met: Please click "Done" to confirm the order before processing payments.';
+      setDoneConditionError(msg);
+      setCreateError(msg);
       return;
     }
 
@@ -1072,6 +1445,9 @@ export const Orders: React.FC<OrdersProps> = ({
     const deliveryFee = (orderType === 'Delivery' || orderType === 'Room Service') ? Number(deliveryCharge || 0) : 0;
     const grandTotal = itemsSubtotal + deliveryFee;
 
+    const selectedWaiterObj = waitersList.find(w => String(w.user_id) === assignedWaiterId);
+    const resolvedWaiterName = selectedWaiterObj?.full_name || customWaiterName.trim() || user?.name || 'Staff';
+
     const payload = {
       customer_id: selectedCustomerId || null,
       seating_location: finalLocation,
@@ -1082,6 +1458,8 @@ export const Orders: React.FC<OrdersProps> = ({
       special_instr: specialParts.length > 0 ? specialParts.join(' | ') : null,
       allergy_info: combinedAllergies || null,
       assigned_waiter: assignedWaiterId ? Number(assignedWaiterId) : null,
+      order_made_by: resolvedWaiterName,
+      is_done: isOrderDone,
       payment_status: paymentStatus,
       amount_paid: paymentStatus === 'Paid' ? grandTotal : (paymentStatus === 'Partially Paid' ? Number(amountPaid || 0) : 0),
       items: itemsPayload
@@ -1089,11 +1467,15 @@ export const Orders: React.FC<OrdersProps> = ({
 
     setIsSubmittingOrder(true);
     try {
-      await createRestaurantOrder(payload);
+      if (editingOrder) {
+        await updateRestaurantOrder(editingOrder.id, payload);
+      } else {
+        await createRestaurantOrder(payload);
+      }
       setIsCreateOpen(false);
       resetCreateOrderForm();
     } catch (err: any) {
-      setCreateError(err.message || 'Failed to create order');
+      setCreateError(err.message || (editingOrder ? 'Failed to update order' : 'Failed to create order'));
     } finally {
       setIsSubmittingOrder(false);
     }
@@ -1105,6 +1487,7 @@ export const Orders: React.FC<OrdersProps> = ({
     setEditError(null);
 
     try {
+      const isAlreadyPaid = (selectedOrder.paymentStatus || '').toLowerCase() === 'paid';
       const total = selectedOrder.totalAmount ?? selectedOrder.value ?? 0;
       const finalPaid = Number(editAmountPaid);
       const remaining = Math.max(0, total - finalPaid);
@@ -1116,11 +1499,27 @@ export const Orders: React.FC<OrdersProps> = ({
         finalStatus = 'Partially Paid';
       }
 
-      await updateRestaurantOrder(selectedOrder.id, {
-        order_status: editStatus,
-        payment_status: finalStatus,
-        amount_paid: finalPaid
-      });
+      const isProcessingNewPayment =
+        !isAlreadyPaid &&
+        (finalStatus !== 'Pending' || finalPaid > Number(selectedOrder.amountPaid || 0));
+
+      if (isProcessingNewPayment && !isTicketPaymentDone) {
+        setEditError('Condition not met: Please click "Done" to confirm the order before processing payment.');
+        return;
+      }
+
+      if (isAlreadyPaid) {
+        await updateRestaurantOrder(selectedOrder.id, {
+          order_status: editStatus,
+        });
+      } else {
+        await updateRestaurantOrder(selectedOrder.id, {
+          order_status: editStatus,
+          payment_status: finalStatus,
+          amount_paid: finalPaid,
+          is_done: isTicketPaymentDone || selectedOrder.isDone,
+        });
+      }
       setSelectedOrder(null);
     } catch (err: any) {
       setEditError(err.message || 'Failed to update order');
@@ -1133,6 +1532,7 @@ export const Orders: React.FC<OrdersProps> = ({
     setEditPaymentStatus(order.paymentStatus);
     setEditAmountPaid(order.amountPaid);
     setAddBalanceAmount('');
+    setIsTicketPaymentDone(Boolean(order.isDone));
     setEditError(null);
   };
 
@@ -1166,7 +1566,10 @@ export const Orders: React.FC<OrdersProps> = ({
             </button>
           )}
           <Button
-            onClick={() => setIsCreateOpen(true)}
+            onClick={() => {
+              resetCreateOrderForm();
+              setIsCreateOpen(true);
+            }}
             className="flex items-center gap-2 bg-[#0A2540]! text-[#D4AF37]! hover:bg-[#07192C]! border border-[#D4AF37]/30 dark:bg-[#D4AF37]! dark:text-[#0A192F]! dark:hover:bg-[#B89320]! rounded-full px-5 py-2.5 text-xs font-bold shadow-sm cursor-pointer animate-in fade-in"
           >
             <Plus className="h-4 w-4" />
@@ -1299,29 +1702,65 @@ export const Orders: React.FC<OrdersProps> = ({
                             <p className="text-xs text-zinc-700 dark:text-zinc-300 leading-normal font-semibold line-clamp-2">
                               {order.items}
                             </p>
+                            <div className="flex items-center justify-between gap-2 text-[10px]">
+                              <span className="text-zinc-500 dark:text-zinc-400 font-medium truncate">
+                                Waiter: {order.orderMadeBy || waitersList.find(w => String(w.user_id) === String(order.rawOrder?.assigned_waiter))?.full_name || 'Unassigned'}
+                              </span>
+                              <span
+                                className={`px-1.5 py-0.5 rounded border font-bold shrink-0 ${
+                                  (order.paymentStatus || '').toLowerCase() === 'paid'
+                                    ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20'
+                                    : (order.paymentStatus || '').toLowerCase() === 'partially paid'
+                                    ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20'
+                                    : 'bg-zinc-500/10 text-zinc-600 dark:text-zinc-400 border-zinc-500/20'
+                                }`}
+                              >
+                                {(order.paymentStatus || '').toLowerCase() === 'paid'
+                                  ? 'Paid'
+                                  : (order.paymentStatus || '').toLowerCase() === 'partially paid'
+                                  ? 'Partial'
+                                  : 'Unpaid'}
+                              </span>
+                            </div>
 
                             {/* Footer with actions */}
-                            <div className="flex items-center justify-between pt-2.5 mt-0.5 shrink-0 border-t border-zinc-100/50 dark:border-zinc-800/40">
+                            <div className="flex items-center justify-between gap-2 pt-2.5 mt-0.5 shrink-0 border-t border-zinc-100/50 dark:border-zinc-800/40">
                               <div className="flex items-center gap-1 text-xs text-zinc-500 dark:text-zinc-400 font-semibold">
                                 <Clock className="h-3 w-3 text-zinc-450" />
                                 <span>{order.timestamp}</span>
                               </div>
 
-                              {/* Ticket Shift Button */}
-                              {next && (
-                                <button
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    updateOrderStatus(order.id, next);
-                                  }}
-                                  className="flex items-center gap-1 rounded-lg bg-violet-600/10 dark:bg-violet-500/10 border border-violet-500/20 dark:border-violet-900/50 hover:bg-violet-650 dark:hover:bg-violet-600 hover:text-white dark:hover:text-white! px-2 py-1 text-[10px] font-bold text-violet-555 dark:text-violet-400 transition-colors focus:outline-none cursor-pointer"
-                                >
-                                  <span>
-                                    {next === 'Preparing' ? 'Start Preparing' : next === 'Ready' ? 'Mark Ready' : next === 'Completed' ? 'Complete' : next}
-                                  </span>
-                                  <ChevronRight className="h-3 w-3" />
-                                </button>
-                              )}
+                              <div className="flex items-center gap-1.5">
+                                {(order.paymentStatus || '').toLowerCase() !== 'paid' && order.status !== 'Cancelled' && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      openEditOrderModal(order);
+                                    }}
+                                    className="rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white/80 dark:bg-zinc-900/80 hover:border-amber-500/50 hover:text-amber-600 dark:hover:text-amber-400 px-2 py-1 text-[10px] font-bold text-zinc-600 dark:text-zinc-300 transition-colors cursor-pointer"
+                                    title="Edit order (allowed until payment is completed)"
+                                  >
+                                    Edit
+                                  </button>
+                                )}
+
+                                {/* Ticket Shift Button */}
+                                {next && (
+                                  <button
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      updateOrderStatus(order.id, next);
+                                    }}
+                                    className="flex items-center gap-1 rounded-lg bg-violet-600/10 dark:bg-violet-500/10 border border-violet-500/20 dark:border-violet-900/50 hover:bg-violet-650 dark:hover:bg-violet-600 hover:text-white dark:hover:text-white! px-2 py-1 text-[10px] font-bold text-violet-555 dark:text-violet-400 transition-colors focus:outline-none cursor-pointer"
+                                  >
+                                    <span>
+                                      {next === 'Preparing' ? 'Start Preparing' : next === 'Ready' ? 'Mark Ready' : next === 'Completed' ? 'Complete' : next}
+                                    </span>
+                                    <ChevronRight className="h-3 w-3" />
+                                  </button>
+                                )}
+                              </div>
 
                               {order.status === 'Completed' && (
                                 <CheckSquare className="h-3.5 w-3.5 text-zinc-450 dark:text-zinc-400" />
@@ -1409,6 +1848,221 @@ export const Orders: React.FC<OrdersProps> = ({
             </div>
           </div>
 
+          {/* Order History Summary Cards */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 mb-5">
+            <Card className="p-4 bg-white dark:bg-zinc-900 border border-zinc-200/70 dark:border-zinc-800 rounded-2xl shadow-xs">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] uppercase font-bold tracking-wider text-zinc-500 dark:text-zinc-400">
+                  Total Orders
+                </span>
+                <ShoppingBag className="h-4 w-4 text-violet-500" />
+              </div>
+              <div className="mt-1.5 text-xl font-extrabold text-zinc-900 dark:text-zinc-50">
+                {historySummary.count}
+              </div>
+              <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5 font-medium">
+                {historySummary.totalItemsSold} item{historySummary.totalItemsSold === 1 ? '' : 's'} sold
+              </p>
+            </Card>
+
+            <Card className="p-4 bg-white dark:bg-zinc-900 border border-zinc-200/70 dark:border-zinc-800 rounded-2xl shadow-xs">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] uppercase font-bold tracking-wider text-zinc-500 dark:text-zinc-400">
+                  Total Order Value
+                </span>
+                <DollarSign className="h-4 w-4 text-[#D4AF37]" />
+              </div>
+              <div className="mt-1.5 text-xl font-extrabold text-zinc-900 dark:text-zinc-50 truncate">
+                {formatPrice(historySummary.totalRevenue)}
+              </div>
+              <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5 font-medium">
+                Avg: {formatPrice(historySummary.avgOrderValue)} / order
+              </p>
+            </Card>
+
+            <Card className="p-4 bg-white dark:bg-zinc-900 border border-zinc-200/70 dark:border-zinc-800 rounded-2xl shadow-xs">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] uppercase font-bold tracking-wider text-zinc-500 dark:text-zinc-400">
+                  Amount Collected
+                </span>
+                <Check className="h-4 w-4 text-emerald-500" />
+              </div>
+              <div className="mt-1.5 text-xl font-extrabold text-emerald-600 dark:text-emerald-400 truncate">
+                {formatPrice(historySummary.totalCollected)}
+              </div>
+              <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5 font-medium">
+                {historySummary.paidCount} Paid{historySummary.partialCount > 0 ? ` • ${historySummary.partialCount} Partial` : ''}
+              </p>
+            </Card>
+
+            <Card className="p-4 bg-white dark:bg-zinc-900 border border-zinc-200/70 dark:border-zinc-800 rounded-2xl shadow-xs">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] uppercase font-bold tracking-wider text-zinc-500 dark:text-zinc-400">
+                  Balance Due
+                </span>
+                <AlertCircle className="h-4 w-4 text-amber-500" />
+              </div>
+              <div className={`mt-1.5 text-xl font-extrabold truncate ${historySummary.totalBalance > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-zinc-900 dark:text-zinc-50'}`}>
+                {formatPrice(historySummary.totalBalance)}
+              </div>
+              <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5 font-medium">
+                {historySummary.pendingCount > 0 ? `${historySummary.pendingCount} unpaid ticket${historySummary.pendingCount === 1 ? '' : 's'}` : 'All tickets settled'}
+              </p>
+            </Card>
+          </div>
+
+          {/* Service Type Breakdown Strip */}
+          {historySummary.count > 0 && (
+            <div className="flex flex-wrap items-center gap-2 mb-4 px-3.5 py-2.5 rounded-2xl bg-zinc-50/80 dark:bg-zinc-900/50 border border-zinc-200/60 dark:border-zinc-800 text-[11px]">
+              <span className="font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 mr-1">
+                Breakdown:
+              </span>
+              {Object.entries(historySummary.byType)
+                .filter(([, stats]) => stats.count > 0)
+                .map(([typeLabel, stats]) => (
+                  <span
+                    key={typeLabel}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200/70 dark:border-zinc-800 font-semibold text-zinc-700 dark:text-zinc-200"
+                  >
+                    <span>{typeLabel}:</span>
+                    <span className="font-bold text-zinc-900 dark:text-zinc-50">{stats.count}</span>
+                    <span className="text-zinc-400">({formatPrice(stats.total)})</span>
+                  </span>
+                ))}
+            </div>
+          )}
+
+          {/* Filters & Order by Date Toolbar */}
+          <Card className="p-4 mb-5 bg-white dark:bg-zinc-900 border border-zinc-200/70 dark:border-zinc-800 rounded-2xl shadow-xs space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              {/* Date Quick Presets */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 flex items-center gap-1 mr-1">
+                  <Calendar className="h-3.5 w-3.5 text-[#D4AF37]" />
+                  Date:
+                </span>
+                {(
+                  [
+                    { id: 'all', label: 'All Dates' },
+                    { id: 'today', label: 'Today' },
+                    { id: 'yesterday', label: 'Yesterday' },
+                    { id: 'last7', label: 'Last 7 Days' },
+                    { id: 'last30', label: 'Last 30 Days' },
+                  ] as const
+                ).map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => handleHistoryDatePresetChange(preset.id)}
+                    className={`px-2.5 py-1 rounded-xl text-[11px] font-bold border transition-all cursor-pointer ${
+                      historyDatePreset === preset.id
+                        ? 'bg-[#0A2540] text-[#D4AF37] border-[#0A2540] dark:bg-[#D4AF37] dark:text-[#0A192F] dark:border-[#D4AF37]'
+                        : 'bg-zinc-50 dark:bg-zinc-950 border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-300 hover:border-zinc-400'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* Order By Date / Sort Selector */}
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 flex items-center gap-1">
+                  <ArrowUpDown className="h-3.5 w-3.5 text-[#D4AF37]" />
+                  Order By:
+                </span>
+                <select
+                  value={historySortBy}
+                  onChange={(e) => setHistorySortBy(e.target.value as any)}
+                  className="h-9 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 px-3 text-xs font-bold text-foreground dark:text-zinc-100 outline-hidden focus:border-[#D4AF37] cursor-pointer"
+                >
+                  <option value="date-desc">Date: Newest First</option>
+                  <option value="date-asc">Date: Oldest First</option>
+                  <option value="amount-desc">Amount: Highest First</option>
+                  <option value="amount-asc">Amount: Lowest First</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 pt-2 border-t border-zinc-100 dark:border-zinc-800/80 items-end">
+              <div>
+                <label className="block text-[10px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 mb-1">
+                  From Date
+                </label>
+                <DatePicker
+                  value={historyDateFrom}
+                  onChange={(val) => {
+                    setHistoryDateFrom(val);
+                    setHistoryDatePreset(val || historyDateTo ? 'custom' : 'all');
+                  }}
+                  placeholder="Start date..."
+                  max={historyDateTo || undefined}
+                />
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 mb-1">
+                  To Date
+                </label>
+                <DatePicker
+                  value={historyDateTo}
+                  onChange={(val) => {
+                    setHistoryDateTo(val);
+                    setHistoryDatePreset(historyDateFrom || val ? 'custom' : 'all');
+                  }}
+                  placeholder="End date..."
+                  min={historyDateFrom || undefined}
+                />
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 mb-1">
+                  Service Type
+                </label>
+                <select
+                  value={historyTypeFilter}
+                  onChange={(e) => setHistoryTypeFilter(e.target.value)}
+                  className="w-full h-10 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-3 text-xs font-semibold text-foreground dark:text-zinc-100 outline-hidden focus:border-[#D4AF37] cursor-pointer"
+                >
+                  <option value="ALL">All Service Types</option>
+                  <option value="Premises">Premises</option>
+                  <option value="Room Service">Room Service</option>
+                  <option value="Takeaway">Takeaway</option>
+                  <option value="Delivery">Delivery</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 mb-1">
+                  Payment Status
+                </label>
+                <select
+                  value={historyPaymentFilter}
+                  onChange={(e) => setHistoryPaymentFilter(e.target.value)}
+                  className="w-full h-10 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-3 text-xs font-semibold text-foreground dark:text-zinc-100 outline-hidden focus:border-[#D4AF37] cursor-pointer"
+                >
+                  <option value="ALL">All Payments</option>
+                  <option value="Paid">Paid</option>
+                  <option value="Partially Paid">Partially Paid</option>
+                  <option value="Pending">Pending / Unpaid</option>
+                </select>
+              </div>
+
+              <div className="flex items-center justify-end">
+                {hasActiveHistoryFilters && (
+                  <button
+                    type="button"
+                    onClick={resetHistoryFilters}
+                    className="w-full h-10 inline-flex items-center justify-center gap-1.5 px-3 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-xs font-bold text-zinc-600 dark:text-zinc-300 transition-colors cursor-pointer"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    Reset Filters
+                  </button>
+                )}
+              </div>
+            </div>
+          </Card>
+
           {/* List (Table) View */}
           {historyViewMode === 'list' && (
             <div className="border border-zinc-150/40 dark:border-zinc-800 rounded-2xl overflow-hidden bg-card text-card-foreground shadow-sm">
@@ -1418,6 +2072,7 @@ export const Orders: React.FC<OrdersProps> = ({
                     <tr className="border-b border-zinc-150/40 dark:border-zinc-800 bg-zinc-50/50 dark:bg-zinc-900/40 text-[10px] uppercase font-bold tracking-wider text-zinc-450 dark:text-zinc-550">
                       <th className="py-3.5 px-4">Order #</th>
                       <th className="py-3.5 px-4">Seating / Table</th>
+                      <th className="py-3.5 px-4">Waiter / Server</th>
                       <th className="py-3.5 px-4">Items</th>
                       <th className="py-3.5 px-4">Completed At</th>
                       <th className="py-3.5 px-4">Payment</th>
@@ -1428,8 +2083,8 @@ export const Orders: React.FC<OrdersProps> = ({
                   <tbody className="divide-y divide-zinc-150/30 dark:divide-zinc-800/40">
                     {archivedOrders.length === 0 ? (
                       <tr>
-                        <td colSpan={7} className="py-12 text-center text-xs text-zinc-405 dark:text-zinc-500 font-medium">
-                          {archiveSearch ? 'No archived orders matching your search.' : 'No completed orders in archive history.'}
+                        <td colSpan={8} className="py-12 text-center text-xs text-zinc-405 dark:text-zinc-500 font-medium">
+                          {hasActiveHistoryFilters ? 'No archived orders matching your selected filters.' : 'No completed orders in archive history.'}
                         </td>
                       </tr>
                     ) : (
@@ -1446,6 +2101,9 @@ export const Orders: React.FC<OrdersProps> = ({
                             </td>
                             <td className="py-3.5 px-4 font-bold text-violet-600 dark:text-violet-400">
                               {order.table}
+                            </td>
+                            <td className="py-3.5 px-4 font-semibold text-zinc-600 dark:text-zinc-300">
+                              {order.orderMadeBy || waitersList.find(w => String(w.user_id) === String(order.rawOrder?.assigned_waiter))?.full_name || 'Unassigned'}
                             </td>
                             <td className="py-3.5 px-4 font-semibold text-zinc-700 dark:text-zinc-300 max-w-[280px] truncate" title={order.items}>
                               {order.items}
@@ -1474,6 +2132,24 @@ export const Orders: React.FC<OrdersProps> = ({
                       })
                     )}
                   </tbody>
+                  {archivedOrders.length > 0 && (
+                    <tfoot>
+                      <tr className="border-t border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-950/40 text-xs font-extrabold">
+                        <td colSpan={5} className="py-3 px-4 text-zinc-600 dark:text-zinc-300 uppercase tracking-wider text-[10px]">
+                          Summary ({historySummary.count} Order{historySummary.count === 1 ? '' : 's'} • {historySummary.totalItemsSold} Items)
+                        </td>
+                        <td className="py-3 px-4 text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
+                          Paid: {formatPrice(historySummary.totalCollected)}
+                        </td>
+                        <td className="py-3 px-4 text-zinc-950 dark:text-zinc-50">
+                          {formatPrice(historySummary.totalRevenue)}
+                        </td>
+                        <td className="py-3 px-4 text-right text-[10px] font-semibold text-zinc-500 dark:text-zinc-400">
+                          {historySummary.totalBalance > 0 ? `Bal: ${formatPrice(historySummary.totalBalance)}` : 'Settled'}
+                        </td>
+                      </tr>
+                    </tfoot>
+                  )}
                 </table>
               </div>
             </div>
@@ -1491,15 +2167,15 @@ export const Orders: React.FC<OrdersProps> = ({
                     No completed orders found
                   </h5>
                   <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1 max-w-sm">
-                    {archiveSearch ? 'No archived orders match your search criteria.' : 'Completed orders will appear here once archived.'}
+                    {hasActiveHistoryFilters ? 'No archived orders match your selected filters.' : 'Completed orders will appear here once archived.'}
                   </p>
-                  {archiveSearch && (
+                  {hasActiveHistoryFilters && (
                     <button
                       type="button"
-                      onClick={() => setArchiveSearch('')}
+                      onClick={resetHistoryFilters}
                       className="mt-3.5 px-3.5 py-1.5 text-xs font-bold rounded-xl border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-700 dark:text-zinc-300 transition-all cursor-pointer"
                     >
-                      Clear search
+                      Reset filters
                     </button>
                   )}
                 </div>
@@ -1550,6 +2226,11 @@ export const Orders: React.FC<OrdersProps> = ({
 
                         {/* Bottom Metadata & Action Button */}
                         <div className="pt-3 mt-3 border-t border-zinc-100/60 dark:border-zinc-800/60 flex flex-col gap-2.5">
+                          <div className="flex items-center justify-between text-[11px] text-zinc-500 dark:text-zinc-400 font-medium">
+                            <span className="truncate">
+                              Waiter: {order.orderMadeBy || waitersList.find(w => String(w.user_id) === String(order.rawOrder?.assigned_waiter))?.full_name || 'Unassigned'}
+                            </span>
+                          </div>
                           <div className="flex items-center justify-between text-xs">
                             <div className="flex items-center gap-1 text-zinc-500 dark:text-zinc-400 font-medium text-[11px]">
                               <Clock className="h-3 w-3 text-zinc-400 shrink-0" />
@@ -1597,14 +2278,20 @@ export const Orders: React.FC<OrdersProps> = ({
                 <div>
                   <div className="flex items-center gap-2">
                     <h3 className="text-base font-extrabold text-zinc-900 dark:text-zinc-50 tracking-tight">
-                      New Restaurant Order
+                      {editingOrder ? `Edit Order ${editingOrder.orderNumber}` : 'New Restaurant Order'}
                     </h3>
-                    <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
-                      Active POS Ticket
+                    <span className={`px-2 py-0.5 text-[10px] font-bold rounded-full border ${
+                      editingOrder
+                        ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20'
+                        : 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20'
+                    }`}>
+                      {editingOrder ? 'Editing Unpaid Order' : 'Active POS Ticket'}
                     </span>
                   </div>
                   <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                    Configure service destination, guest details, culinary customizations, and add-ons.
+                    {editingOrder
+                      ? 'Modify items, destination, or staff details before finalizing payment.'
+                      : 'Configure service destination, guest details, culinary customizations, and add-ons.'}
                   </p>
                 </div>
               </div>
@@ -2251,7 +2938,10 @@ export const Orders: React.FC<OrdersProps> = ({
                         min="0"
                         placeholder="e.g. 5000"
                         value={deliveryCharge}
-                        onChange={(e) => setDeliveryCharge(e.target.value)}
+                        onChange={(e) => {
+                          setDeliveryCharge(e.target.value);
+                          invalidateOrderDone();
+                        }}
                         className="w-full rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 px-3 py-1.5 text-xs text-foreground font-semibold outline-none focus:border-[#D4AF37]"
                       />
                     </div>
@@ -2283,7 +2973,10 @@ export const Orders: React.FC<OrdersProps> = ({
                         min="0"
                         placeholder="e.g. 10000"
                         value={deliveryCharge}
-                        onChange={(e) => setDeliveryCharge(e.target.value)}
+                        onChange={(e) => {
+                          setDeliveryCharge(e.target.value);
+                          invalidateOrderDone();
+                        }}
                         className="w-full rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 px-3 py-2 text-xs text-foreground font-semibold outline-none focus:border-[#D4AF37]"
                       />
                     </div>
@@ -2385,14 +3078,15 @@ export const Orders: React.FC<OrdersProps> = ({
                   <div className="grid grid-cols-2 gap-2">
                     <div>
                       <label className="block text-[10px] font-bold uppercase tracking-wider text-zinc-500 mb-1">
-                        Assigned Waiter / Server
+                        Assigned Waiter / Order By *
                       </label>
                       <select
+                        required
                         value={assignedWaiterId}
                         onChange={(e) => setAssignedWaiterId(e.target.value)}
-                        className="w-full rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 px-2.5 py-1.5 text-xs text-foreground font-medium outline-none focus:border-[#D4AF37] cursor-pointer"
+                        className="w-full rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 px-2.5 py-1.5 text-xs text-foreground font-semibold outline-none focus:border-[#D4AF37] cursor-pointer"
                       >
-                        <option value="">-- Unassigned Server --</option>
+                        <option value="">-- Select Waiter / Server --</option>
                         {waitersList.map(w => (
                           <option key={w.user_id} value={w.user_id}>
                             {w.full_name}
@@ -2491,24 +3185,46 @@ export const Orders: React.FC<OrdersProps> = ({
 
                 {/* Payment Option Setup */}
                 <div className="space-y-2 pt-2 border-t border-zinc-150 dark:border-zinc-800">
-                  <label className="text-[11px] font-extrabold text-foreground uppercase tracking-wider flex items-center gap-1.5">
-                    <DollarSign className="h-3.5 w-3.5 text-emerald-500" />
-                    Payment Preference
-                  </label>
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-[11px] font-extrabold text-foreground uppercase tracking-wider flex items-center gap-1.5">
+                      <DollarSign className="h-3.5 w-3.5 text-emerald-500" />
+                      Payment Preference
+                    </label>
+                    {!isOrderDone && (
+                      <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-600 dark:text-amber-400">
+                        <Lock className="h-3 w-3" />
+                        Click Done first
+                      </span>
+                    )}
+                  </div>
                   <div className="grid grid-cols-3 gap-1.5">
                     {(['Pending', 'Paid', 'Partially Paid'] as const).map(p => {
                       const isSel = paymentStatus === p;
+                      const isBlocked = p !== 'Pending' && !isOrderDone;
                       return (
                         <button
                           key={p}
                           type="button"
-                          onClick={() => setPaymentStatus(p)}
-                          className={`py-1 rounded-xl text-[10px] font-bold border transition-colors cursor-pointer text-center ${isSel
+                          aria-disabled={isBlocked}
+                          onClick={() => {
+                            if (isBlocked) {
+                              setDoneConditionError('Please click "Done" in the Order Cart panel to confirm the order before processing payments.');
+                              setPaymentStatus('Pending');
+                              return;
+                            }
+                            setDoneConditionError(null);
+                            setPaymentStatus(p);
+                          }}
+                          className={`py-1 rounded-xl text-[10px] font-bold border transition-colors cursor-pointer text-center flex items-center justify-center gap-1 ${isSel
                             ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                            : isBlocked
+                            ? 'bg-zinc-100/70 dark:bg-zinc-900/60 border-zinc-200/70 dark:border-zinc-800/70 text-zinc-400 dark:text-zinc-500'
                             : 'bg-zinc-50 dark:bg-zinc-950 border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400'
                             }`}
+                          title={isBlocked ? 'Click Done in the Order Cart panel before processing payment' : undefined}
                         >
-                          {p === 'Pending' ? 'Pay Later' : p}
+                          {isBlocked && <Lock className="h-2.5 w-2.5" />}
+                          <span>{p === 'Pending' ? 'Pay Later' : p}</span>
                         </button>
                       );
                     })}
@@ -3310,6 +4026,43 @@ export const Orders: React.FC<OrdersProps> = ({
                           </span>
                         </div>
 
+                        {/* Done Condition Gate Before Payment */}
+                        {doneConditionError && (
+                          <div className="p-2.5 rounded-xl bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/50 text-[11px] font-semibold text-red-700 dark:text-red-300">
+                            {doneConditionError}
+                          </div>
+                        )}
+
+                        <div className={`p-2.5 rounded-2xl border flex items-center justify-between gap-2 transition-colors ${
+                          isOrderDone
+                            ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
+                            : 'bg-amber-500/10 border-amber-500/30 text-amber-800 dark:text-amber-300'
+                        }`}>
+                          <div className="min-w-0">
+                            <p className="text-[11px] font-extrabold flex items-center gap-1.5">
+                              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                              <span>{isOrderDone ? 'Order Confirmed (Done)' : 'Confirm Order Before Payment'}</span>
+                            </p>
+                            <p className="text-[10px] opacity-85 leading-tight mt-0.5">
+                              {isOrderDone
+                                ? 'Payment options unlocked. Editing items will require clicking Done again.'
+                                : 'Click Done once order items are final to unlock Paid / Partial Payment.'}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={cartItems.length === 0}
+                            onClick={handleMarkOrderDone}
+                            className={`shrink-0 px-3 py-1.5 rounded-xl text-[11px] font-extrabold transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                              isOrderDone
+                                ? 'bg-emerald-600 text-white shadow-xs'
+                                : 'bg-[#0A2540] text-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#0A192F] hover:opacity-90 shadow-xs'
+                            }`}
+                          >
+                            {isOrderDone ? 'Done ✓' : 'Done'}
+                          </button>
+                        </div>
+
                         {/* Place Order Primary Action Button */}
                         <Button
                           type="button"
@@ -3320,12 +4073,20 @@ export const Orders: React.FC<OrdersProps> = ({
                           {isSubmittingOrder ? (
                             <>
                               <div className="h-4 w-4 animate-spin rounded-full border-2 border-[#D4AF37] dark:border-[#0A192F] border-t-transparent" />
-                              <span>Submitting Ticket...</span>
+                              <span>{editingOrder ? 'Saving Order Changes...' : 'Submitting Ticket...'}</span>
                             </>
                           ) : (
                             <>
                               <Utensils className="h-4 w-4" />
-                              <span>Place Order • UGX {grandTotal.toLocaleString()}</span>
+                              <span>
+                                {editingOrder
+                                  ? paymentStatus !== 'Pending'
+                                    ? `Save & Process Payment • UGX ${grandTotal.toLocaleString()}`
+                                    : `Save Order Changes • UGX ${grandTotal.toLocaleString()}`
+                                  : paymentStatus !== 'Pending'
+                                  ? `Place Order & Process Payment • UGX ${grandTotal.toLocaleString()}`
+                                  : `Place Order (Pay Later) • UGX ${grandTotal.toLocaleString()}`}
+                              </span>
                             </>
                           )}
                         </Button>
@@ -3433,6 +4194,13 @@ export const Orders: React.FC<OrdersProps> = ({
                   </div>
 
                   <div>
+                    <span className="block text-[10px] uppercase font-bold tracking-wider text-zinc-400 dark:text-zinc-500 mb-0.5">Waiter / Order By</span>
+                    <span className="font-bold text-zinc-900 dark:text-zinc-100">
+                      {selectedOrder.orderMadeBy || waitersList.find(w => String(w.user_id) === String(selectedOrder.rawOrder?.assigned_waiter))?.full_name || 'Unassigned'}
+                    </span>
+                  </div>
+
+                  <div>
                     <span className="block text-[10px] uppercase font-bold tracking-wider text-zinc-400 dark:text-zinc-500 mb-0.5">Created At</span>
                     <span className="font-medium text-zinc-700 dark:text-zinc-300">
                       {selectedOrder.createdAt ? new Date(selectedOrder.createdAt).toLocaleString() : 'N/A'}
@@ -3456,6 +4224,31 @@ export const Orders: React.FC<OrdersProps> = ({
                     </div>
                   )}
                 </div>
+
+                {/* Editability / Payment Lock Status Banner */}
+                {(selectedOrder.paymentStatus || '').toLowerCase() === 'paid' ? (
+                  <div className="flex items-center gap-2.5 p-3 rounded-2xl bg-emerald-500/10 border border-emerald-500/25 text-xs text-emerald-800 dark:text-emerald-300">
+                    <Lock className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                    <div>
+                      <p className="font-bold">Payment Completed — Order Locked</p>
+                      <p className="text-[11px] opacity-85">Order items and payment amounts are locked now that full payment has been completed.</p>
+                    </div>
+                  </div>
+                ) : selectedOrder.status !== 'Cancelled' && (
+                  <div className="flex items-center justify-between gap-3 p-3 rounded-2xl bg-amber-500/10 border border-amber-500/25 text-xs">
+                    <div className="min-w-0">
+                      <p className="font-bold text-amber-800 dark:text-amber-300">Order Editable Until Paid</p>
+                      <p className="text-[11px] text-amber-700/85 dark:text-amber-400/85">Add or update dishes, customizations, or details before full payment.</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => openEditOrderModal(selectedOrder)}
+                      className="shrink-0 px-3 py-1.5 rounded-xl bg-[#0A2540] text-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#0A192F] text-xs font-extrabold cursor-pointer hover:opacity-90 transition-opacity shadow-xs"
+                    >
+                      Edit Order
+                    </button>
+                  </div>
+                )}
 
                 {selectedOrder.specialInstr && (
                   <div>
@@ -3595,101 +4388,145 @@ export const Orders: React.FC<OrdersProps> = ({
                 </div>
 
                 {/* Status & Payment Adjustments */}
-                <div className="border-t border-zinc-100/60 dark:border-zinc-800 pt-4 space-y-3">
-                  <h4 className="text-[11px] font-bold text-zinc-900 dark:text-zinc-100 uppercase tracking-wider">Status & Payment Adjustments</h4>
+                {(() => {
+                  const isPaidLocked = (selectedOrder.paymentStatus || '').toLowerCase() === 'paid';
+                  const paymentInputsDisabled = isPaidLocked || !isTicketPaymentDone;
+                  return (
+                    <div className="border-t border-zinc-100/60 dark:border-zinc-800 pt-4 space-y-3">
+                      <h4 className="text-[11px] font-bold text-zinc-900 dark:text-zinc-100 uppercase tracking-wider">Status & Payment Adjustments</h4>
 
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-[10px] uppercase font-bold tracking-wider text-zinc-400 dark:text-zinc-500 mb-1">Ticket Status</label>
-                      <select
-                        value={editStatus}
-                        onChange={(e) => setEditStatus(e.target.value as any)}
-                        className="w-full rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 px-3 py-2 text-xs text-foreground dark:text-zinc-100 outline-none focus:border-violet-500 dark:focus:border-violet-500 cursor-pointer font-bold"
-                      >
-                        <option value="Pending" className="bg-white dark:bg-zinc-900 text-foreground dark:text-zinc-50">Pending</option>
-                        <option value="Preparing" className="bg-white dark:bg-zinc-900 text-foreground dark:text-zinc-50">Preparing</option>
-                        <option value="Ready" className="bg-white dark:bg-zinc-900 text-foreground dark:text-zinc-50">Ready</option>
-                        <option value="Completed" className="bg-white dark:bg-zinc-900 text-foreground dark:text-zinc-50">Completed</option>
-                        <option value="Cancelled" className="bg-white dark:bg-zinc-900 text-foreground dark:text-zinc-50">Cancelled</option>
-                      </select>
-                    </div>
+                      {!isPaidLocked && (
+                        <div className={`p-3 rounded-xl border flex items-center justify-between gap-3 ${
+                          isTicketPaymentDone
+                            ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
+                            : 'bg-amber-500/10 border-amber-500/30 text-amber-800 dark:text-amber-300'
+                        }`}>
+                          <div className="text-xs min-w-0">
+                            <p className="font-bold flex items-center gap-1.5">
+                              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                              <span>{isTicketPaymentDone ? 'Done Confirmed — Payment Processing Unlocked' : 'Click "Done" to Process Payment'}</span>
+                            </p>
+                            <p className="text-[11px] opacity-85 mt-0.5">
+                              {isTicketPaymentDone
+                                ? 'You can now record partial or full payment below.'
+                                : 'Confirm the order is complete before processing any payment.'}
+                            </p>
+                          </div>
+                          {!isTicketPaymentDone && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setIsTicketPaymentDone(true);
+                                setEditError(null);
+                              }}
+                              className="shrink-0 px-3 py-1.5 rounded-xl bg-[#0A2540] text-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#0A192F] text-xs font-extrabold cursor-pointer hover:opacity-90 shadow-xs"
+                            >
+                              Done
+                            </button>
+                          )}
+                        </div>
+                      )}
 
-                    <div>
-                      <label className="block text-[10px] uppercase font-bold tracking-wider text-zinc-400 dark:text-zinc-500 mb-1">Payment Status</label>
-                      <select
-                        value={editPaymentStatus}
-                        onChange={(e) => setEditPaymentStatus(e.target.value)}
-                        className="w-full rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 px-3 py-2 text-xs text-foreground dark:text-zinc-100 outline-none focus:border-violet-500 dark:focus:border-violet-500 cursor-pointer font-bold"
-                      >
-                        <option value="Pending" className="bg-white dark:bg-zinc-900 text-foreground dark:text-zinc-50">Pending</option>
-                        <option value="Partially Paid" className="bg-white dark:bg-zinc-900 text-foreground dark:text-zinc-50">Partially Paid</option>
-                        <option value="Paid" className="bg-white dark:bg-zinc-900 text-foreground dark:text-zinc-50">Paid</option>
-                      </select>
-                    </div>
-                  </div>
-
-                  {/* Add Balance Payment / New Payment Extra Field */}
-                  {selectedOrder && (
-                    <div className="p-3 bg-zinc-50/90 dark:bg-zinc-950/60 rounded-xl border border-zinc-200/80 dark:border-zinc-800 space-y-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <label className="block text-[10px] uppercase font-bold tracking-wider text-amber-600 dark:text-amber-400 font-sans">
-                          Add Balance Payment / New Payment (UGX)
-                        </label>
-                        {Math.max(0, (selectedOrder.totalAmount || selectedOrder.value) - selectedOrder.amountPaid) > 0 && (
-                          <button
-                            type="button"
-                            onClick={handleSettleFullBalance}
-                            className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer bg-emerald-500/10 px-2 py-0.5 rounded-lg border border-emerald-500/20"
+                      <div className="grid grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-[10px] uppercase font-bold tracking-wider text-zinc-400 dark:text-zinc-500 mb-1">Ticket Status</label>
+                          <select
+                            value={editStatus}
+                            onChange={(e) => setEditStatus(e.target.value as any)}
+                            className="w-full rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 px-3 py-2 text-xs text-foreground dark:text-zinc-100 outline-none focus:border-violet-500 dark:focus:border-violet-500 cursor-pointer font-bold"
                           >
-                            Pay Full Balance (UGX {Math.max(0, (selectedOrder.totalAmount || selectedOrder.value) - selectedOrder.amountPaid).toLocaleString()})
-                          </button>
-                        )}
+                            <option value="Pending" className="bg-white dark:bg-zinc-900 text-foreground dark:text-zinc-50">Pending</option>
+                            <option value="Preparing" className="bg-white dark:bg-zinc-900 text-foreground dark:text-zinc-50">Preparing</option>
+                            <option value="Ready" className="bg-white dark:bg-zinc-900 text-foreground dark:text-zinc-50">Ready</option>
+                            <option value="Completed" className="bg-white dark:bg-zinc-900 text-foreground dark:text-zinc-50">Completed</option>
+                            <option value="Cancelled" className="bg-white dark:bg-zinc-900 text-foreground dark:text-zinc-50">Cancelled</option>
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="block text-[10px] uppercase font-bold tracking-wider text-zinc-400 dark:text-zinc-500 mb-1">Payment Status</label>
+                          <select
+                            value={editPaymentStatus}
+                            disabled={paymentInputsDisabled}
+                            onChange={(e) => setEditPaymentStatus(e.target.value)}
+                            className="w-full rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 px-3 py-2 text-xs text-foreground dark:text-zinc-100 outline-none focus:border-violet-500 dark:focus:border-violet-500 cursor-pointer font-bold disabled:opacity-50 disabled:cursor-not-allowed"
+                          >
+                            <option value="Pending" className="bg-white dark:bg-zinc-900 text-foreground dark:text-zinc-50">Pending</option>
+                            <option value="Partially Paid" className="bg-white dark:bg-zinc-900 text-foreground dark:text-zinc-50">Partially Paid</option>
+                            <option value="Paid" className="bg-white dark:bg-zinc-900 text-foreground dark:text-zinc-50">Paid</option>
+                          </select>
+                        </div>
                       </div>
 
-                      <input
-                        type="number"
-                        step="0.01"
-                        placeholder={`Enter newly added balance payment (e.g. ${(Math.max(0, (selectedOrder.totalAmount || selectedOrder.value) - selectedOrder.amountPaid)).toFixed(2)})`}
-                        value={addBalanceAmount}
-                        onChange={(e) => handleAddBalanceChange(e.target.value)}
-                        className="w-full rounded-xl bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 px-3 py-2 text-xs text-foreground dark:text-zinc-100 outline-none focus:border-amber-500 dark:focus:border-amber-500 font-bold"
-                      />
-                    </div>
-                  )}
+                      {/* Add Balance Payment / New Payment Extra Field */}
+                      {selectedOrder && !isPaidLocked && (
+                        <div className="p-3 bg-zinc-50/90 dark:bg-zinc-950/60 rounded-xl border border-zinc-200/80 dark:border-zinc-800 space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <label className="block text-[10px] uppercase font-bold tracking-wider text-amber-600 dark:text-amber-400 font-sans">
+                              Add Balance Payment / New Payment (UGX)
+                            </label>
+                            {Math.max(0, (selectedOrder.totalAmount || selectedOrder.value) - selectedOrder.amountPaid) > 0 && (
+                              <button
+                                type="button"
+                                disabled={!isTicketPaymentDone}
+                                onClick={handleSettleFullBalance}
+                                className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer bg-emerald-500/10 px-2 py-0.5 rounded-lg border border-emerald-500/20 disabled:opacity-40 disabled:cursor-not-allowed disabled:no-underline"
+                              >
+                                Pay Full Balance (UGX {Math.max(0, (selectedOrder.totalAmount || selectedOrder.value) - selectedOrder.amountPaid).toLocaleString()})
+                              </button>
+                            )}
+                          </div>
 
-                  <div>
-                    <label className="block text-[10px] uppercase font-bold tracking-wider text-zinc-400 dark:text-zinc-500 mb-1">Total Amount Paid (UGX)</label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      placeholder="e.g. 110157.43"
-                      value={editAmountPaid}
-                      onChange={(e) => {
-                        const val = Number(e.target.value);
-                        setEditAmountPaid(val);
-                        if (selectedOrder) {
-                          const total = selectedOrder.totalAmount ?? selectedOrder.value ?? 0;
-                          const remaining = Math.max(0, total - val);
-                          if (remaining <= 0.01 && val > 0) {
-                            setEditPaymentStatus('Paid');
-                          } else if (val > 0 && remaining > 0.01) {
-                            setEditPaymentStatus('Partially Paid');
-                          } else {
-                            setEditPaymentStatus('Pending');
-                          }
-                        }
-                      }}
-                      className="w-full rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 px-3 py-2 text-xs text-foreground dark:text-zinc-100 outline-none focus:border-violet-500 dark:focus:border-violet-500 font-bold"
-                    />
-                    {selectedOrder && (
-                      <p className="text-[10px] text-zinc-500 dark:text-zinc-400 mt-1 font-bold">
-                        Recalculated Balance Due: <span className={Math.max(0, (selectedOrder.totalAmount || selectedOrder.value) - editAmountPaid) <= 0.01 ? "text-emerald-600 dark:text-emerald-400 font-extrabold" : "text-amber-600 dark:text-amber-400"}>
-                          UGX {Math.max(0, (selectedOrder.totalAmount || selectedOrder.value) - editAmountPaid).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                        </span>
-                      </p>
-                    )}
-                  </div>
-                </div>
+                          <input
+                            type="number"
+                            step="0.01"
+                            disabled={!isTicketPaymentDone}
+                            placeholder={isTicketPaymentDone
+                              ? `Enter newly added balance payment (e.g. ${(Math.max(0, (selectedOrder.totalAmount || selectedOrder.value) - selectedOrder.amountPaid)).toFixed(2)})`
+                              : 'Click "Done" above to unlock payment entry'}
+                            value={addBalanceAmount}
+                            onChange={(e) => handleAddBalanceChange(e.target.value)}
+                            className="w-full rounded-xl bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 px-3 py-2 text-xs text-foreground dark:text-zinc-100 outline-none focus:border-amber-500 dark:focus:border-amber-500 font-bold disabled:opacity-50 disabled:cursor-not-allowed"
+                          />
+                        </div>
+                      )}
+
+                      <div>
+                        <label className="block text-[10px] uppercase font-bold tracking-wider text-zinc-400 dark:text-zinc-500 mb-1">Total Amount Paid (UGX)</label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          disabled={paymentInputsDisabled}
+                          placeholder="e.g. 110157.43"
+                          value={editAmountPaid}
+                          onChange={(e) => {
+                            const val = Number(e.target.value);
+                            setEditAmountPaid(val);
+                            if (selectedOrder) {
+                              const total = selectedOrder.totalAmount ?? selectedOrder.value ?? 0;
+                              const remaining = Math.max(0, total - val);
+                              if (remaining <= 0.01 && val > 0) {
+                                setEditPaymentStatus('Paid');
+                              } else if (val > 0 && remaining > 0.01) {
+                                setEditPaymentStatus('Partially Paid');
+                              } else {
+                                setEditPaymentStatus('Pending');
+                              }
+                            }
+                          }}
+                          className="w-full rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 px-3 py-2 text-xs text-foreground dark:text-zinc-100 outline-none focus:border-violet-500 dark:focus:border-violet-500 font-bold disabled:opacity-50 disabled:cursor-not-allowed"
+                        />
+                        {selectedOrder && (
+                          <p className="text-[10px] text-zinc-500 dark:text-zinc-400 mt-1 font-bold">
+                            Recalculated Balance Due: <span className={Math.max(0, (selectedOrder.totalAmount || selectedOrder.value) - editAmountPaid) <= 0.01 ? "text-emerald-600 dark:text-emerald-400 font-extrabold" : "text-amber-600 dark:text-amber-400"}>
+                              UGX {Math.max(0, (selectedOrder.totalAmount || selectedOrder.value) - editAmountPaid).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            </span>
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
             </div>
 

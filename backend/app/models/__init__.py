@@ -407,6 +407,8 @@ class RestaurantOrder(Base):
     payment_status = Column(String(50), default="Pending")
     # Pending | Partial | Paid | Failed | Refunded
     assigned_waiter = Column(Integer, ForeignKey("users.user_id"))
+    order_made_by = Column(String(150), nullable=True)
+    is_done = Column(Boolean, default=False)
     tracking_number = Column(String(50), unique=True)
     cancelled_at = Column(DateTime)
     cancel_reason = Column(String(300))
