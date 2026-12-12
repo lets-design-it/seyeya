@@ -1,5 +1,4 @@
 import 'dart:ui' as ui;
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../state/app_state.dart';
@@ -163,26 +162,11 @@ class _SignInSheetState extends State<SignInSheet> {
 
   Future<void> _submitSocialSignIn(String provider) async {
     if (_busy) return;
-    if (!kDebugMode) {
-      ErrorDialog.show(
-        context,
-        'Social sign-in is not yet available. Please use email.',
-        title: 'Coming Soon',
-      );
-      return;
-    }
-    FocusScope.of(context).unfocus();
-    _setBusy(true, 'Connecting with $provider…');
-    try {
-      final state = AppStateProvider.of(context);
-      await state.login('alexandra.sterling@royalgrand.com', 'password');
-      if (!mounted) return;
-      _closeAndGoHome();
-    } catch (e) {
-      if (!mounted) return;
-      _setBusy(false);
-      ErrorDialog.show(context, _clean(e), title: 'Social Login Failed');
-    }
+    ErrorDialog.show(
+      context,
+      'Social sign-in is not yet available. Please use email.',
+      title: 'Coming Soon',
+    );
   }
 
   // ---------------- register ----------------
@@ -283,30 +267,11 @@ class _SignInSheetState extends State<SignInSheet> {
 
   Future<void> _submitSocialRegister(String provider) async {
     if (_busy) return;
-    if (!kDebugMode) {
-      ErrorDialog.show(
-        context,
-        'Social sign-up is not yet available. Please use email.',
-        title: 'Coming Soon',
-      );
-      return;
-    }
-    _setBusy(true, 'Continuing with $provider…');
-    try {
-      final state = AppStateProvider.of(context);
-      await state.register(
-        'Social User',
-        'social@royalgrand.com',
-        '+1 (555) 019-9999',
-        'password',
-      );
-      if (!mounted) return;
-      _closeAndGoHome();
-    } catch (e) {
-      if (!mounted) return;
-      _setBusy(false);
-      ErrorDialog.show(context, _clean(e), title: 'Social Signup Failed');
-    }
+    ErrorDialog.show(
+      context,
+      'Social sign-up is not yet available. Please use email.',
+      title: 'Coming Soon',
+    );
   }
 
   // ---------------- forgot ----------------

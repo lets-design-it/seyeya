@@ -4,6 +4,7 @@ import 'package:flutter_staggered_animations/flutter_staggered_animations.dart';
 import '../../theme/hotel_theme.dart';
 import '../../widgets/glass_widgets.dart';
 import '../../widgets/booking_success_dialog.dart';
+import '../../widgets/card_selection_section.dart';
 import '../../widgets/checkout_payment_sheet.dart';
 import '../../widgets/gateway_payment_dialogs.dart';
 import '../../widgets/guest_auth_sheet.dart';
@@ -43,7 +44,9 @@ class _RoomsListScreenState extends State<RoomsListScreen> with SingleTickerProv
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      AppStateProvider.of(context).fetchRooms();
+      if (!mounted) return;
+      final state = AppStateProvider.of(context);
+      state.fetchRooms(showLoadingSpinner: state.rooms.isEmpty);
     });
   }
 
@@ -99,7 +102,7 @@ class _RoomsListScreenState extends State<RoomsListScreen> with SingleTickerProv
           )).toList();
 
     final filteredCategories = categoryRooms.where((cat) {
-      final matchesPrice = cat.pricePerNight <= _maxPrice;
+      final matchesPrice = _maxPrice >= 5000000.0 || cat.pricePerNight <= _maxPrice;
       final matchesSearch = cat.name.toLowerCase().contains(_searchQuery.toLowerCase()) ||
           cat.description.toLowerCase().contains(_searchQuery.toLowerCase());
 
@@ -1870,6 +1873,7 @@ class _RoomDetailScreenState extends State<RoomDetailScreen> {
                       image: DecorationImage(
                         image: NetworkImage(images[idx]),
                         fit: BoxFit.cover,
+                        onError: (_, __) {},
                       ),
                     ),
                   ),
@@ -4454,7 +4458,7 @@ class _RoomPaymentScreenState extends State<RoomPaymentScreen> {
         final meta = PaymentGatewayMethod.fromProviderCode(_selectedMobileCode);
         return "${meta.displayName} (${normalizeUgandaPhone(_phoneController.text.trim())})";
       case 1:
-        return "Credit / Debit Card (Gateway)";
+        return "Credit / Debit Card";
       case 2:
         return "Pay at Hotel Front Desk";
       default:
@@ -4497,11 +4501,14 @@ class _RoomPaymentScreenState extends State<RoomPaymentScreen> {
         );
         return;
       }
-      if (_billingCityController.text.trim().isEmpty ||
-          _billingStateController.text.trim().isEmpty ||
-          _billingCountryController.text.trim().isEmpty) {
+      final billingError = validateHostedCardBillingInputs(
+        billingCity: _billingCityController.text,
+        billingState: _billingStateController.text,
+        billingCountry: _billingCountryController.text,
+      );
+      if (billingError != null) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text("Please complete billing city, region/state, and country for card payment."), backgroundColor: Colors.redAccent),
+          SnackBar(content: Text(billingError), backgroundColor: Colors.redAccent),
         );
         return;
       }
@@ -4522,21 +4529,21 @@ class _RoomPaymentScreenState extends State<RoomPaymentScreen> {
     try {
       GatewayCollectResult? gatewayResult;
       if (_selectedMethodIndex == 0 || _selectedMethodIndex == 1) {
-        final String providerCode = _selectedMethodIndex == 0
-            ? _selectedMobileCode
-            : 'card_collections';
+        final String providerCode = _selectedMethodIndex == 1
+            ? 'card_collections'
+            : _selectedMobileCode;
         final int amountUgx = widget.totalPrice.round() > 0 ? widget.totalPrice.round() : 1;
-        final String firstName = widget.firstName.trim().isNotEmpty
-            ? widget.firstName.trim()
-            : splitCustomerFullName(state.userProfile.name).$1;
-        final String secondName = widget.lastName.trim().isNotEmpty
-            ? widget.lastName.trim()
-            : splitCustomerFullName(state.userProfile.name).$2;
+        final String fallbackFullName = "${widget.firstName.trim()} ${widget.lastName.trim()}".trim();
+        final String holderSource =
+            fallbackFullName.isNotEmpty ? fallbackFullName : state.userProfile.name;
+        final (firstName, secondName) = splitCustomerFullName(holderSource);
 
-        gatewayResult = await state.collectPaymentWithGateway(
+        final initialGatewayResult = await state.collectPaymentWithGateway(
           providerCode: providerCode,
           amount: amountUgx,
-          externalId: generateGatewayExternalId('ROOM'),
+          externalId: generateGatewayExternalId(
+            _selectedMethodIndex == 1 ? 'ROOM-CARD' : 'ROOM',
+          ),
           customerPhone: _selectedMethodIndex == 0
               ? _phoneController.text.trim()
               : (widget.phone.trim().isNotEmpty ? widget.phone.trim() : _phoneController.text.trim()),
@@ -4549,7 +4556,41 @@ class _RoomPaymentScreenState extends State<RoomPaymentScreen> {
           currency: 'UGX',
           description: 'Suite reservation for ${widget.room.name}',
         );
+
+        gatewayResult = initialGatewayResult;
+        if (mounted &&
+            (initialGatewayResult.hasActionUrl ||
+                (initialGatewayResult.isPending && initialGatewayResult.paymentId != null))) {
+          final checked = await GatewayPaymentStatusDialog.show(
+            context,
+            initialResult: initialGatewayResult,
+          );
+          if (!mounted) return;
+          if (checked == null) {
+            setState(() => _isProcessing = false);
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text("Payment was not confirmed. Your reservation was not submitted."),
+                backgroundColor: Colors.redAccent,
+              ),
+            );
+            return;
+          }
+          gatewayResult = checked;
+        }
+
+        if (!gatewayResult.isSuccess) {
+          throw Exception(
+            gatewayResult.isFailed
+                ? (gatewayResult.message ?? "Payment transaction failed. Your reservation was not submitted.")
+                : "Payment has not been completed yet. Your reservation was not submitted.",
+          );
+        }
       }
+
+      final bool paidOnline =
+          (_selectedMethodIndex == 0 || _selectedMethodIndex == 1) &&
+          gatewayResult?.isSuccess == true;
 
       final reservation = await state.bookRoom(
         widget.room,
@@ -4560,17 +4601,26 @@ class _RoomPaymentScreenState extends State<RoomPaymentScreen> {
         specialRequests: widget.specialRequests,
         guestDetails: widget.guestDetails,
         totalPrice: widget.totalPrice,
+        paidOnline: paidOnline,
+        amountPaid: paidOnline ? widget.totalPrice : 0.0,
+        paymentMethod: _selectedMethodName,
+        gatewayPaymentId: gatewayResult?.paymentId,
       );
 
       if (!mounted) return;
       setState(() => _isProcessing = false);
 
-      if (gatewayResult != null && gatewayResult.hasActionUrl) {
+      if (gatewayResult != null && gatewayResult.hasActionUrl && !gatewayResult.isSuccess) {
         await GatewayActionUrlDialog.show(context, gatewayResult);
         if (!mounted) return;
       }
 
       final String guestFullName = "${widget.firstName.trim()} ${widget.lastName.trim()}".trim();
+      final double resolvedTotal =
+          reservation.totalPrice > 0 ? reservation.totalPrice : widget.totalPrice;
+      final double resolvedPaid = paidOnline
+          ? (reservation.amountPaid > 0 ? reservation.amountPaid : resolvedTotal)
+          : 0.0;
 
       Navigator.pushReplacement(
         context,
@@ -4581,7 +4631,9 @@ class _RoomPaymentScreenState extends State<RoomPaymentScreen> {
             checkOutDate: reservation.checkOut,
             adults: widget.adults,
             children: widget.children,
-            totalPrice: reservation.totalPrice > 0 ? reservation.totalPrice : widget.totalPrice,
+            totalPrice: resolvedTotal,
+            amountPaid: resolvedPaid,
+            paymentStatus: paidOnline ? reservation.paymentStatus : 'Pending (Pay at Front Desk)',
             guestName: guestFullName.isNotEmpty ? guestFullName : "Guest User",
             paymentMethod: _selectedMethodName,
             phoneNumber: _selectedMethodIndex == 0 ? normalizeUgandaPhone(_phoneController.text) : null,
@@ -4805,7 +4857,7 @@ class _RoomPaymentScreenState extends State<RoomPaymentScreen> {
             : const SizedBox.shrink();
       case 1:
         return state.gatewayCardMethod != null
-            ? _buildCardDetails()
+            ? _buildCardDetails(state)
             : const SizedBox.shrink();
       case 2:
         return _buildPayAtHotelDetails();
@@ -4871,7 +4923,7 @@ class _RoomPaymentScreenState extends State<RoomPaymentScreen> {
     );
   }
 
-  Widget _buildCardDetails() {
+  Widget _buildCardDetails(AppState state) {
     return Container(
       margin: const EdgeInsets.only(top: 16),
       padding: const EdgeInsets.all(16),
@@ -4886,51 +4938,16 @@ class _RoomPaymentScreenState extends State<RoomPaymentScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: const [
-              Text("Gateway Card Billing Details", style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold)),
+              Text("Hosted Card Checkout", style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold)),
               Icon(Icons.lock_rounded, color: LuxuryTheme.accentEmerald, size: 16),
             ],
           ),
           const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: _buildPaymentInputField(
-                  label: "Billing City",
-                  hint: "Kampala",
-                  controller: _billingCityController,
-                  icon: Icons.location_city_rounded,
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: _buildPaymentInputField(
-                  label: "Region / State",
-                  hint: "Central",
-                  controller: _billingStateController,
-                  icon: Icons.map_outlined,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          _buildPaymentInputField(
-            label: "Country (ISO Code or Name)",
-            hint: "UG or Uganda",
-            controller: _billingCountryController,
-            icon: Icons.public_rounded,
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: const [
-              Icon(Icons.shield_outlined, color: LuxuryTheme.accentEmerald, size: 14),
-              SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  "Card details are collected securely on the Seyeya Pay hosted checkout page.",
-                  style: TextStyle(color: LuxuryTheme.textMuted, fontSize: 10),
-                ),
-              ),
-            ],
+          HostedCardCheckoutSection(
+            billingCityController: _billingCityController,
+            billingStateController: _billingStateController,
+            billingCountryController: _billingCountryController,
+            enableFormValidation: false,
           ),
         ],
       ),
@@ -5065,6 +5082,8 @@ class RoomBookingConfirmationScreen extends StatelessWidget {
   final int adults;
   final int children;
   final double totalPrice;
+  final double amountPaid;
+  final String paymentStatus;
   final String guestName;
   final String? paymentMethod;
   final String? phoneNumber;
@@ -5080,6 +5099,8 @@ class RoomBookingConfirmationScreen extends StatelessWidget {
     required this.adults,
     required this.children,
     required this.totalPrice,
+    this.amountPaid = 0.0,
+    this.paymentStatus = 'Pending',
     required this.guestName,
     this.paymentMethod,
     this.phoneNumber,
@@ -5139,7 +5160,15 @@ class RoomBookingConfirmationScreen extends StatelessWidget {
                       _buildRow("Gateway Status", gatewayStatus!.toUpperCase()),
                     ],
                     const SizedBox(height: 8),
-                    _buildRow("Total Paid", state.formatPrice(totalPrice), highlight: true),
+                    _buildRow("Payment Status", paymentStatus),
+                    const SizedBox(height: 8),
+                    _buildRow("Total Amount", state.formatPrice(totalPrice), highlight: amountPaid <= 0),
+                    const SizedBox(height: 8),
+                    _buildRow("Amount Paid", state.formatPrice(amountPaid), highlight: amountPaid > 0),
+                    if ((totalPrice - amountPaid) > 0.01) ...[
+                      const SizedBox(height: 8),
+                      _buildRow("Balance Due", state.formatPrice((totalPrice - amountPaid).clamp(0.0, double.infinity))),
+                    ],
                   ],
                 ),
               ),

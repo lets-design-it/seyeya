@@ -113,8 +113,8 @@ class _LocationPickerSheetState extends State<LocationPickerSheet> {
         });
         return;
       }
-    } catch (e) {
-      print('Geocoding API error: $e');
+    } catch (_) {
+      // Fall back to curated local landmarks below
     }
 
     setState(() {

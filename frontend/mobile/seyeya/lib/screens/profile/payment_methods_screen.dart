@@ -34,6 +34,9 @@ class _PaymentMethodsScreenState extends State<PaymentMethodsScreen> {
       if (state.gatewayPaymentMethods.isEmpty && !state.isLoadingGatewayMethods) {
         state.fetchGatewayPaymentMethods(showLoadingSpinner: true);
       }
+      if (state.isLoggedIn) {
+        state.fetchSavedPaymentCards(showLoading: state.paymentCards.isEmpty);
+      }
     }
   }
 
@@ -213,28 +216,55 @@ class _PaymentMethodsScreenState extends State<PaymentMethodsScreen> {
                           width: double.infinity,
                           height: 50,
                           child: ElevatedButton(
-                            onPressed: () {
+                            onPressed: () async {
                               if (_formKey.currentState!.validate()) {
-                                final numberRaw = _numberController.text.replaceAll(RegExp(r'\s+'), '');
-                                final lastFour = numberRaw.substring(numberRaw.length - 4);
+                                final numberRaw = _numberController.text.replaceAll(RegExp(r'\D'), '');
+                                if (!isValidLuhnCardNumber(numberRaw)) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                      content: Text("Please enter a valid Visa or Mastercard number."),
+                                      backgroundColor: Colors.redAccent,
+                                    ),
+                                  );
+                                  return;
+                                }
+                                final parsedExp = parseCardExpiry(_expiryController.text);
+                                if (parsedExp == null) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                      content: Text("Please enter a valid future expiry date (MM/YY)."),
+                                      backgroundColor: Colors.redAccent,
+                                    ),
+                                  );
+                                  return;
+                                }
 
-                                final newCard = PaymentCard(
-                                  id: "card_${DateTime.now().millisecondsSinceEpoch}",
-                                  cardholderName: _holderController.text,
-                                  cardNumber: "**** **** **** $lastFour",
-                                  expiryDate: _expiryController.text,
-                                  cardType: _selectedCardType,
-                                );
-
-                                state.addPaymentCard(newCard);
-                                Navigator.of(context).pop();
-
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(
-                                    content: Text("Payment card added securely!"),
-                                    backgroundColor: LuxuryTheme.accentEmerald,
-                                  ),
-                                );
+                                try {
+                                  await state.savePaymentCard(
+                                    cardholderName: _holderController.text.trim(),
+                                    cardNumber: numberRaw,
+                                    expiryMonth: parsedExp.$1,
+                                    expiryYear: parsedExp.$2,
+                                    cvv: _cvvController.text.trim(),
+                                    provider: _selectedCardType,
+                                  );
+                                  if (!context.mounted) return;
+                                  Navigator.of(context).pop();
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                      content: Text("Payment card saved securely!"),
+                                      backgroundColor: LuxuryTheme.accentEmerald,
+                                    ),
+                                  );
+                                } catch (e) {
+                                  if (!context.mounted) return;
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text(e.toString().replaceAll('Exception: ', '')),
+                                      backgroundColor: Colors.redAccent,
+                                    ),
+                                  );
+                                }
                               }
                             },
                             style: ElevatedButton.styleFrom(
@@ -388,9 +418,9 @@ class _PaymentMethodsScreenState extends State<PaymentMethodsScreen> {
       children: [
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            const Text(
-              "GATEWAY PAYMENT METHODS",
+          children: const [
+            Text(
+              "AVAILABLE PAYMENT METHODS",
               style: TextStyle(
                 color: LuxuryTheme.primaryGold,
                 fontSize: 11,
@@ -398,24 +428,6 @@ class _PaymentMethodsScreenState extends State<PaymentMethodsScreen> {
                 letterSpacing: 1.2,
               ),
             ),
-            if (state.gatewayEnvironment.isNotEmpty)
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: LuxuryTheme.primaryGold.withOpacity(0.15),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: LuxuryTheme.primaryGold.withOpacity(0.4)),
-                ),
-                child: Text(
-                  state.gatewayEnvironment.toUpperCase(),
-                  style: const TextStyle(
-                    color: LuxuryTheme.primaryGold,
-                    fontSize: 9,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 0.8,
-                  ),
-                ),
-              ),
           ],
         ),
         const SizedBox(height: 10),
@@ -437,7 +449,7 @@ class _PaymentMethodsScreenState extends State<PaymentMethodsScreen> {
                 ),
                 SizedBox(width: 10),
                 Text(
-                  "Loading supported gateway methods...",
+                  "Loading available payment methods...",
                   style: TextStyle(color: LuxuryTheme.textMuted, fontSize: 12),
                 ),
               ],

@@ -29,8 +29,6 @@ class NotificationCenterSheet extends StatefulWidget {
 }
 
 class _NotificationCenterSheetState extends State<NotificationCenterSheet> {
-  String _selectedFilter = 'ALL';
-
   @override
   void initState() {
     super.initState();
@@ -38,23 +36,6 @@ class _NotificationCenterSheetState extends State<NotificationCenterSheet> {
       final state = AppStateProvider.of(context);
       state.fetchNotifications();
     });
-  }
-
-  List<AppNotification> _filterNotifications(List<AppNotification> list) {
-    if (_selectedFilter == 'ALL') return list;
-    if (_selectedFilter == 'DINING') {
-      return list.where((n) => n.category.contains('DINING') || n.category.contains('ORDER') || n.category.contains('RESTAURANT')).toList();
-    }
-    if (_selectedFilter == 'RESIDENCE') {
-      return list.where((n) => n.category.contains('ROOM') || n.category.contains('BOOKING') || n.category.contains('SUITE')).toList();
-    }
-    if (_selectedFilter == 'CONFERENCE') {
-      return list.where((n) => n.category.contains('CONFERENCE') || n.category.contains('MEETING')).toList();
-    }
-    if (_selectedFilter == 'PRIVILEGES') {
-      return list.where((n) => n.category.contains('OFFER') || n.category.contains('PROMO') || n.category.contains('SPA')).toList();
-    }
-    return list;
   }
 
   void _showNotificationDetail(BuildContext context, AppNotification notif, AppState state) {
@@ -118,12 +99,16 @@ class _NotificationCenterSheetState extends State<NotificationCenterSheet> {
                   ),
                 ),
                 const SizedBox(height: 10),
-                Text(
-                  notif.message,
-                  style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.85),
-                    fontSize: 13,
-                    height: 1.5,
+                Flexible(
+                  child: SingleChildScrollView(
+                    child: Text(
+                      AppNotification.sanitizeText(notif.message),
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.85),
+                        fontSize: 13,
+                        height: 1.5,
+                      ),
+                    ),
                   ),
                 ),
                 const SizedBox(height: 20),
@@ -173,7 +158,6 @@ class _NotificationCenterSheetState extends State<NotificationCenterSheet> {
   Widget build(BuildContext context) {
     final state = AppStateProvider.of(context);
     final allNotifs = state.notifications;
-    final filtered = _filterNotifications(allNotifs);
     final unreadCount = state.unreadNotificationsCount;
     final maxHeight = MediaQuery.of(context).size.height * 0.85;
 
@@ -292,37 +276,20 @@ class _NotificationCenterSheetState extends State<NotificationCenterSheet> {
             ),
           ),
           const SizedBox(height: 14),
-
-          // Horizontal Filter Chips
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            physics: const BouncingScrollPhysics(),
-            padding: const EdgeInsets.symmetric(horizontal: 18),
-            child: Row(
-              children: [
-                _buildFilterChip('ALL', 'All (${allNotifs.length})'),
-                _buildFilterChip('DINING', 'Dining & Orders'),
-                _buildFilterChip('RESIDENCE', 'Suites & Stays'),
-                _buildFilterChip('CONFERENCE', 'Conferences'),
-                _buildFilterChip('PRIVILEGES', 'Privileges & Offers'),
-              ],
-            ),
-          ),
-          const SizedBox(height: 12),
           const Divider(color: Colors.white10, height: 1),
 
-          // Notifications List
+          // Unified Notifications List (no category tabs)
           Flexible(
-            child: filtered.isEmpty
+            child: allNotifs.isEmpty
                 ? _buildEmptyState()
                 : ListView.separated(
                     shrinkWrap: true,
                     physics: const BouncingScrollPhysics(),
                     padding: const EdgeInsets.fromLTRB(18, 14, 18, 14),
-                    itemCount: filtered.length,
+                    itemCount: allNotifs.length,
                     separatorBuilder: (context, index) => const SizedBox(height: 10),
                     itemBuilder: (context, index) {
-                      final item = filtered[index];
+                      final item = allNotifs[index];
                       return Dismissible(
                         key: ValueKey('notif_item_${item.id}'),
                         direction: DismissDirection.endToStart,
@@ -391,41 +358,6 @@ class _NotificationCenterSheetState extends State<NotificationCenterSheet> {
             ),
           ),
         ],
-      ),
-    );
-  }
-
-  Widget _buildFilterChip(String key, String label) {
-    final isSelected = _selectedFilter == key;
-    return Padding(
-      padding: const EdgeInsets.only(right: 8.0),
-      child: InkWell(
-        onTap: () {
-          HapticFeedback.selectionClick();
-          setState(() {
-            _selectedFilter = key;
-          });
-        },
-        borderRadius: BorderRadius.circular(20),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-          decoration: BoxDecoration(
-            color: isSelected ? LuxuryTheme.primaryGold.withValues(alpha: 0.18) : Colors.white.withValues(alpha: 0.05),
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(
-              color: isSelected ? LuxuryTheme.primaryGold : Colors.white12,
-              width: 1,
-            ),
-          ),
-          child: Text(
-            label,
-            style: TextStyle(
-              color: isSelected ? LuxuryTheme.primaryGold : Colors.white70,
-              fontSize: 11,
-              fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
-            ),
-          ),
-        ),
       ),
     );
   }
@@ -504,7 +436,7 @@ class _NotificationCenterSheetState extends State<NotificationCenterSheet> {
                   ),
                   const SizedBox(height: 5),
                   Text(
-                    item.message,
+                    AppNotification.sanitizeText(item.message),
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(

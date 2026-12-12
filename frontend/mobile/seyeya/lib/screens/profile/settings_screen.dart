@@ -410,7 +410,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       children: const [
                         Text("Application Version", style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 13)),
                         SizedBox(height: 2),
-                        Text("Build 2026.4.1 (Production)", style: LuxuryTheme.bodySmall),
+                        Text("Version 1.0.0", style: LuxuryTheme.bodySmall),
                       ],
                     ),
                   ],

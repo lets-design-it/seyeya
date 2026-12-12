@@ -383,37 +383,12 @@ class _RegisterScreenState extends State<RegisterScreen> {
     }
   }
 
-  void _handleSocialRegister(String provider) async {
-    setState(() {
-      _loadingMessage = "Continue with $provider...";
-      _isLoading = true;
-    });
-
-    try {
-      final state = AppStateProvider.of(context);
-      await state.register(
-        "Social User",
-        "social@royalgrand.com",
-        "+1 (555) 019-9999",
-        "password",
-      );
-      if (mounted) {
-        setState(() => _isLoading = false);
-        await Navigator.of(context).pushAndRemoveUntil(
-          MaterialPageRoute(builder: (context) => const MainNavigation()),
-          (route) => false,
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() => _isLoading = false);
-        ErrorDialog.show(
-          context,
-          e.toString().replaceAll('Exception: ', ''),
-          title: "Social Signup Failed",
-        );
-      }
-    }
+  void _handleSocialRegister(String provider) {
+    ErrorDialog.show(
+      context,
+      "Social sign-up is not yet available. Please register with your email.",
+      title: "Coming Soon",
+    );
   }
 
   Widget _buildDecorativeOverlay() {

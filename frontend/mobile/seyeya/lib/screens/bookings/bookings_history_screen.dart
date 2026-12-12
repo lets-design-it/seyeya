@@ -35,10 +35,11 @@ class _BookingsHistoryScreenState extends State<BookingsHistoryScreen>
 
   String _formatTimestamp(DateTime? dt) {
     if (dt == null) return "Recently";
-    final hour = dt.hour % 12 == 0 ? 12 : dt.hour % 12;
-    final period = dt.hour >= 12 ? 'PM' : 'AM';
-    final minute = dt.minute.toString().padLeft(2, '0');
-    return "${_formatDate(dt)} at $hour:$minute $period";
+    final local = dt.toLocal();
+    final hour = local.hour % 12 == 0 ? 12 : local.hour % 12;
+    final period = local.hour >= 12 ? 'PM' : 'AM';
+    final minute = local.minute.toString().padLeft(2, '0');
+    return "${_formatDate(local)} at $hour:$minute $period";
   }
 
   @override
@@ -399,7 +400,7 @@ class _BookingsHistoryScreenState extends State<BookingsHistoryScreen>
                       Column(
                         crossAxisAlignment: CrossAxisAlignment.end,
                         children: [
-                          if (order.amountPaid > 0 || order.balanceDue != 0) ...[
+                          if (order.amountPaid > 0) ...[
                             Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
@@ -411,6 +412,8 @@ class _BookingsHistoryScreenState extends State<BookingsHistoryScreen>
                               ],
                             ),
                             const SizedBox(height: 2),
+                          ],
+                          if (order.balanceDue != 0) ...[
                             Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
@@ -855,7 +858,7 @@ class _BookingsHistoryScreenState extends State<BookingsHistoryScreen>
     final result = await GatewayBalancePaymentSheet.show(context, order);
     if (result == null || !mounted) return;
 
-    if (result.hasActionUrl) {
+    if (result.hasActionUrl && !result.isSuccess) {
       await GatewayActionUrlDialog.show(context, result);
       if (!mounted) return;
     }

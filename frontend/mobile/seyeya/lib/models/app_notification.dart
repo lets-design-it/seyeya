@@ -69,6 +69,72 @@ class AppNotification {
     );
   }
 
+  /// Strips HTML documents (e.g. `<!DOCTYPE html>`, `<style>`, `<script>`, tags)
+  /// and decodes common HTML entities into clean readable plain text.
+  static String sanitizeText(String raw) {
+    if (raw.isEmpty) return '';
+    final looksLikeHtml = RegExp(
+      r'<!doctype\s+html|<html\b|<head\b|<body\b|<style\b|<script\b|<div\b|<p\b|<br\b|<table\b|<span\b|<h[1-6]\b',
+      caseSensitive: false,
+    ).hasMatch(raw);
+
+    if (!looksLikeHtml && !raw.contains('&')) {
+      return raw.trim();
+    }
+
+    String text = raw;
+    // Remove DOCTYPE, comments, head, style, and script blocks completely
+    text = text.replaceAll(RegExp(r'<!DOCTYPE[^>]*>', caseSensitive: false), '');
+    text = text.replaceAll(RegExp(r'<!--[\s\S]*?-->'), '');
+    text = text.replaceAll(RegExp(r'<head\b[^>]*>[\s\S]*?</head>', caseSensitive: false), '');
+    text = text.replaceAll(RegExp(r'<style\b[^>]*>[\s\S]*?</style>', caseSensitive: false), '');
+    text = text.replaceAll(RegExp(r'<script\b[^>]*>[\s\S]*?</script>', caseSensitive: false), '');
+
+    // Preserve logical breaks before removing remaining tags
+    text = text.replaceAll(RegExp(r'<br\s*/?>', caseSensitive: false), '\n');
+    text = text.replaceAll(
+      RegExp(r'</(p|div|tr|li|h[1-6]|section|article|header|footer|table)>', caseSensitive: false),
+      '\n',
+    );
+    text = text.replaceAll(RegExp(r'</(td|th)>', caseSensitive: false), ' ');
+    text = text.replaceAll(RegExp(r'<[^>]+>'), '');
+
+    // Decode common HTML entities
+    const namedEntities = {
+      '&nbsp;': ' ',
+      '&amp;': '&',
+      '&lt;': '<',
+      '&gt;': '>',
+      '&quot;': '"',
+      '&#39;': "'",
+      '&apos;': "'",
+      '&mdash;': '—',
+      '&ndash;': '–',
+      '&bull;': '•',
+      '&copy;': '©',
+    };
+    namedEntities.forEach((entity, replacement) {
+      text = text.replaceAll(entity, replacement);
+    });
+    text = text.replaceAllMapped(RegExp(r'&#(\d+);'), (m) {
+      final code = int.tryParse(m.group(1) ?? '');
+      return code != null ? String.fromCharCode(code) : m.group(0)!;
+    });
+    text = text.replaceAllMapped(RegExp(r'&#x([0-9a-fA-F]+);'), (m) {
+      final code = int.tryParse(m.group(1) ?? '', radix: 16);
+      return code != null ? String.fromCharCode(code) : m.group(0)!;
+    });
+
+    // Collapse whitespace cleanly while preserving single line breaks
+    final lines = text
+        .split('\n')
+        .map((line) => line.replaceAll(RegExp(r'[ \t\r]+'), ' ').trim())
+        .where((line) => line.isNotEmpty)
+        .toList();
+
+    return lines.join('\n').trim();
+  }
+
   factory AppNotification.fromJson(Map<String, dynamic> json) {
     DateTime parseDate(dynamic val) {
       if (val is String && val.isNotEmpty) {
@@ -84,10 +150,13 @@ class AppNotification {
         ? rawIsRead
         : (json['status'] == 'READ');
 
+    final cleanedTitle = sanitizeText(json['title']?.toString() ?? 'Notification');
+    final cleanedMessage = sanitizeText(json['message']?.toString() ?? '');
+
     return AppNotification(
       id: json['id']?.toString() ?? UniqueKey().toString(),
-      title: json['title']?.toString() ?? 'Notification',
-      message: json['message']?.toString() ?? '',
+      title: cleanedTitle.isNotEmpty ? cleanedTitle : 'Notification',
+      message: cleanedMessage,
       category: (json['category'] ?? json['notification_type'] ?? 'SYSTEM').toString().toUpperCase(),
       priority: (json['priority'] ?? 'NORMAL').toString().toUpperCase(),
       channel: (json['channel'] ?? 'IN_APP').toString().toUpperCase(),

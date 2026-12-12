@@ -1082,6 +1082,20 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
                                       compiledAmenities.add("Client: Individual");
                                     }
 
+                                    final bool paidOnline = paymentDetails['gateway_collected'] == true &&
+                                        (paymentMethod == 'mobile_money' || paymentMethod == 'card_collections');
+                                    final double verifiedPaidAmt = paidOnline
+                                        ? ((paymentDetails['gateway_amount_collected'] is num)
+                                            ? (paymentDetails['gateway_amount_collected'] as num).toDouble()
+                                            : grandTotal)
+                                        : 0.0;
+
+                                    if (paidOnline && paymentDetails['gateway_payment_id'] != null) {
+                                      compiledAmenities.add("Gateway Ref: ${paymentDetails['gateway_payment_id']}");
+                                    } else if (!paidOnline && !isCompany) {
+                                      compiledAmenities.add("Payment: ${paymentMethod.toUpperCase()} (Pending)");
+                                    }
+
                                     final reservation = await state.bookConference(
                                       widget.room,
                                       _selectedDate,
@@ -1093,6 +1107,9 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
                                       totalPriceOverride: grandTotal,
                                       eventName: eventNameStr,
                                       numParticipants: _mealParticipants,
+                                      paidOnline: paidOnline,
+                                      amountPaid: verifiedPaidAmt,
+                                      paymentResponsibility: isCompany ? "Corporate" : "Individual",
                                     );
 
                                     // Dismiss progress spinner
@@ -1103,7 +1120,7 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
                                     if (!mounted) return;
 
                                     final gwResult = paymentDetails['gateway_result'];
-                                    if (gwResult is GatewayCollectResult && gwResult.hasActionUrl) {
+                                    if (gwResult is GatewayCollectResult && gwResult.hasActionUrl && !gwResult.isSuccess) {
                                       await GatewayActionUrlDialog.show(context, gwResult);
                                       if (!mounted) return;
                                     }
@@ -1135,7 +1152,15 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
                                           if (paymentDetails['gateway_status'] != null)
                                             "Gateway Status": paymentDetails['gateway_status'].toString().toUpperCase(),
                                           "Reservation Status": reservation.status.toUpperCase(),
+                                          "Payment Status": paidOnline ? reservation.paymentStatus.toUpperCase() : "PENDING",
                                           "Total Charges": state.formatPrice(reservation.totalPrice),
+                                          "Amount Paid": state.formatPrice(paidOnline ? (reservation.amountPaid > 0 ? reservation.amountPaid : verifiedPaidAmt) : 0.0),
+                                          if (!paidOnline || reservation.balanceDue > 0.01)
+                                            "Balance Due": state.formatPrice(
+                                              paidOnline
+                                                  ? reservation.balanceDue
+                                                  : reservation.totalPrice,
+                                            ),
                                         });
 
                                         return BookingSuccessDialog(

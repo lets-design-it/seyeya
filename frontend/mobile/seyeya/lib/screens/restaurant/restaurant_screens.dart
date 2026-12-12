@@ -1088,15 +1088,11 @@ class _RestaurantMenuScreenState extends State<RestaurantMenuScreen>
   late final _DebouncedSearch _searchDebouncer;
   Timer? _pollingTimer;
 
-  bool _isProgrammaticScroll = false;
-  double _lastScrollOffset = 0.0;
   final GlobalKey _stickyHeaderKey = GlobalKey();
-  final Map<int, GlobalKey> _categoryKeys = {};
 
   @override
   void initState() {
     super.initState();
-    _scrollController.addListener(_onScroll);
     _searchDebouncer = _DebouncedSearch(
       onSearch: (query) {
         if (mounted) {
@@ -1121,7 +1117,6 @@ class _RestaurantMenuScreenState extends State<RestaurantMenuScreen>
 
   @override
   void dispose() {
-    _scrollController.removeListener(_onScroll);
     _pollingTimer?.cancel();
     _searchDebouncer.dispose();
     _searchController.dispose();
@@ -1130,145 +1125,16 @@ class _RestaurantMenuScreenState extends State<RestaurantMenuScreen>
     super.dispose();
   }
 
-  void _onScroll() {
-    if (_isProgrammaticScroll) return;
-    if (!_scrollController.hasClients) return;
-
-    final currentOffset = _scrollController.offset;
-
-    // Reset to "All Dishes" (null) when scrolled near the top banner
-    if (currentOffset < 60) {
-      if (_selectedCategoryNotifier.value != null) {
-        _selectedCategoryNotifier.value = null;
-      }
-      return;
-    }
-
-    final state = AppStateProvider.of(context);
-    final activeCategories = state.categories.where((cat) {
-      final items = state.menu.where((m) => m.categoryId == cat.id);
-      return items.isNotEmpty;
-    }).toList();
-
-    if (activeCategories.isEmpty) return;
-
-    final stickyBox = _stickyHeaderKey.currentContext?.findRenderObject() as RenderBox?;
-    final double stickyBottom = (stickyBox != null && stickyBox.attached)
-        ? stickyBox.localToGlobal(Offset.zero).dy + stickyBox.size.height
-        : 140.0;
-
-    MenuCategory? newlyActiveCategory;
-
-    // Evaluate category position by checking attached header render boxes
-    for (int i = 0; i < activeCategories.length; i++) {
-      final cat = activeCategories[i];
-      final key = _categoryKeys[cat.id];
-      final box = key?.currentContext?.findRenderObject() as RenderBox?;
-
-      if (box != null && box.attached) {
-        final catTop = box.localToGlobal(Offset.zero).dy;
-        if (catTop <= stickyBottom + 30) {
-          // This category header has reached or passed above the sticky category bar
-          newlyActiveCategory = cat;
-        } else {
-          // This category header is still below the sticky bar.
-          // If no later header was marked active, the active section is the preceding category.
-          if (newlyActiveCategory == null && i > 0) {
-            newlyActiveCategory = activeCategories[i - 1];
-          }
-          break;
-        }
-      }
-    }
-
-    // Fallback if headers are off-screen or unmounted
-    if (newlyActiveCategory == null) {
-      double headerOffset = _showFilters ? 380.0 : 200.0;
-      double accumulated = headerOffset;
-      for (final cat in activeCategories) {
-        final itemsCount = state.menu.where((m) => m.categoryId == cat.id).length;
-        double catHeight = 40.0 + (itemsCount * 125.0);
-        if (currentOffset >= accumulated - 40) {
-          newlyActiveCategory = cat;
-        }
-        accumulated += catHeight;
-      }
-    }
-
-    newlyActiveCategory ??= activeCategories.first;
-
-    if (_selectedCategoryNotifier.value?.id != newlyActiveCategory.id) {
-      _selectedCategoryNotifier.value = newlyActiveCategory;
-    }
-  }
-
-  void _scrollToCategory(MenuCategory? category, List<MenuCategory> activeCategories, Map<int, List<FoodItem>> itemsByCategory) {
-    if (!_scrollController.hasClients) return;
-
-    _isProgrammaticScroll = true;
-
-    if (category == null) {
-      _scrollController.animateTo(
-        0.0,
-        duration: const Duration(milliseconds: 350),
-        curve: Curves.easeInOut,
-      ).then((_) {
-        Future.delayed(const Duration(milliseconds: 100), () {
-          if (mounted) _isProgrammaticScroll = false;
-        });
-      });
-      return;
-    }
-
-    final key = _categoryKeys[category.id];
-    final box = key?.currentContext?.findRenderObject() as RenderBox?;
-    final stickyBox = _stickyHeaderKey.currentContext?.findRenderObject() as RenderBox?;
-
-    double targetOffset;
-
-    if (box != null && box.attached && stickyBox != null && stickyBox.attached) {
-      final categoryTop = box.localToGlobal(Offset.zero).dy;
-      final stickyBottom = stickyBox.localToGlobal(Offset.zero).dy + stickyBox.size.height;
-      final delta = categoryTop - stickyBottom;
-      targetOffset = _scrollController.offset + delta;
-    } else {
-      double headerOffset = _showFilters ? 380.0 : 200.0;
-      double accumulated = 0.0;
-
-      for (final cat in activeCategories) {
-        if (cat.id == category.id) break;
-        final items = itemsByCategory[cat.id] ?? [];
-        if (items.isNotEmpty) {
-          accumulated += 40.0;
-          accumulated += items.length * 110.0;
-        }
-      }
-
-      targetOffset = headerOffset + accumulated;
-    }
-
-    _scrollController.animateTo(
-      targetOffset.clamp(0.0, _scrollController.position.maxScrollExtent),
-      duration: const Duration(milliseconds: 350),
-      curve: Curves.easeInOut,
-    ).then((_) {
-      Future.delayed(const Duration(milliseconds: 100), () {
-        if (mounted) _isProgrammaticScroll = false;
-      });
-    });
-  }
-
-  List<Widget> _buildCategorizedMenuSlivers(AppState state, List<MenuCategory> activeCategories, Map<int, List<FoodItem>> itemsByCategory) {
+  List<Widget> _buildCategorizedMenuSlivers(AppState state, List<MenuCategory> visibleCategories, Map<int, List<FoodItem>> itemsByCategory) {
     final List<Widget> slivers = [];
 
-    for (final category in activeCategories) {
+    for (final category in visibleCategories) {
       final items = itemsByCategory[category.id] ?? [];
       if (items.isEmpty) continue;
 
       slivers.add(
         SliverToBoxAdapter(
           child: Container(
-            key: _categoryKeys.putIfAbsent(category.id, () => GlobalKey()),
             padding: const EdgeInsets.fromLTRB(20, 18, 20, 8),
             child: Row(
               children: [
@@ -1384,8 +1250,13 @@ class _RestaurantMenuScreenState extends State<RestaurantMenuScreen>
     }).toList();
 
     if (_selectedCategoryNotifier.value != null && !activeCategories.any((cat) => cat.id == _selectedCategoryNotifier.value!.id)) {
-      _selectedCategoryNotifier.value = activeCategories.isNotEmpty ? activeCategories.first : null;
+      _selectedCategoryNotifier.value = null;
     }
+
+    final selectedCategory = _selectedCategoryNotifier.value;
+    final visibleCategories = selectedCategory == null
+        ? activeCategories
+        : activeCategories.where((cat) => cat.id == selectedCategory.id).toList();
 
     return Scaffold(
       backgroundColor: DiningTheme.background,
@@ -1431,10 +1302,18 @@ class _RestaurantMenuScreenState extends State<RestaurantMenuScreen>
                       selectedCategoryNotifier: _selectedCategoryNotifier,
                       onCategorySelected: (cat) {
                         HapticFeedback.selectionClick();
-                        _selectedCategoryNotifier.value = cat;
+                        setState(() {
+                          _selectedCategoryNotifier.value = cat;
+                        });
                         WidgetsBinding.instance.addPostFrameCallback((_) {
-                          if (mounted) {
-                            _scrollToCategory(cat, activeCategories, itemsByCategory);
+                          if (!mounted || !_scrollController.hasClients) return;
+                          final maxExtent = _scrollController.position.maxScrollExtent;
+                          if (_scrollController.offset > 180.0) {
+                            _scrollController.animateTo(
+                              180.0.clamp(0.0, maxExtent),
+                              duration: const Duration(milliseconds: 220),
+                              curve: Curves.easeOut,
+                            );
                           }
                         });
                       },
@@ -1449,7 +1328,7 @@ class _RestaurantMenuScreenState extends State<RestaurantMenuScreen>
                     child: _buildEmptyState("No culinary creations found.", "🍽️", state),
                   )
                 else
-                  ..._buildCategorizedMenuSlivers(state, activeCategories, itemsByCategory),
+                  ..._buildCategorizedMenuSlivers(state, visibleCategories, itemsByCategory),
                 const SliverToBoxAdapter(
                   child: SizedBox(height: 140),
                 ),
@@ -1734,7 +1613,11 @@ class _RestaurantMenuScreenState extends State<RestaurantMenuScreen>
         margin: const EdgeInsets.symmetric(horizontal: 4),
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(16),
-          image: DecorationImage(image: NetworkImage(package.imageUrl), fit: BoxFit.cover),
+          image: DecorationImage(
+            image: NetworkImage(package.imageUrl),
+            fit: BoxFit.cover,
+            onError: (_, __) {},
+          ),
         ),
         child: Container(
           decoration: BoxDecoration(
@@ -2238,7 +2121,7 @@ class _RestaurantMenuScreenState extends State<RestaurantMenuScreen>
                   _onlySpicy = false;
                   _selectedDietaryPref = DietaryPreference.all;
                   _priceRangeValues = const RangeValues(0, 1000000);
-                  _selectedCategoryNotifier.value = state.categories.isNotEmpty ? state.categories.first : null;
+                  _selectedCategoryNotifier.value = null;
                 });
               },
               style: ElevatedButton.styleFrom(
@@ -3066,7 +2949,7 @@ class _FoodCartScreenState extends State<FoodCartScreen> {
     }
     
     if (_isCalculatingDelivery) {
-      return '⏳ Calculating delivery fee with backend...';
+      return '⏳ Calculating delivery fee...';
     }
     
     if (_backendDeliveryCalculation != null) {
@@ -3653,11 +3536,17 @@ class _FoodCartScreenState extends State<FoodCartScreen> {
                                           );
 
                                            try {
-                                             double? paidAmt;
-                                             String? payStatus;
-                                             final prepPct = paymentDetails['prepayment_percent'] ?? 50;
+                                             final bool paidOnline = paymentDetails['gateway_collected'] == true &&
+                                                 (paymentMethod == 'mobile_money' || paymentMethod == 'card_collections');
+                                             double paidAmt;
+                                             String payStatus;
 
-                                             if (_deliveryMethod == "For Delivery") {
+                                             if (!paidOnline) {
+                                               // Cash on Delivery / Room Charge / Invoice has not been paid online yet
+                                               paidAmt = 0.0;
+                                               payStatus = "Pending";
+                                             } else if (_deliveryMethod == "For Delivery") {
+                                               final prepPct = paymentDetails['prepayment_percent'] ?? 50;
                                                if (paymentDetails['prepayment_amount'] is num) {
                                                  paidAmt = double.parse((paymentDetails['prepayment_amount'] as num).toDouble().toStringAsFixed(2));
                                                } else {
@@ -3669,14 +3558,35 @@ class _FoodCartScreenState extends State<FoodCartScreen> {
                                                payStatus = "Paid";
                                              }
 
+                                             final String paymentNote;
+                                             if (paidOnline) {
+                                               final gwName = paymentDetails['gateway_provider_name']?.toString() ?? paymentMethod;
+                                               final gwRef = paymentDetails['gateway_payment_id']?.toString() ?? '';
+                                               paymentNote = gwRef.isNotEmpty
+                                                   ? 'Paid via $gwName (Ref: $gwRef)'
+                                                   : 'Paid via $gwName';
+                                             } else if (paymentMethod == 'cash') {
+                                               paymentNote = 'Cash on Delivery / Premises (Pending)';
+                                             } else if (paymentMethod == 'room_charge') {
+                                               final rm = paymentDetails['room_number']?.toString().trim() ?? '';
+                                               paymentNote = rm.isNotEmpty
+                                                   ? 'Charge to Suite/Room $rm (Pending)'
+                                                   : 'Charge to Suite/Room (Pending)';
+                                             } else {
+                                               paymentNote = '${paymentMethod.toUpperCase()} (Pending)';
+                                             }
+
                                              final order = await state.placeFoodOrder(
                                                _deliveryMethod,
                                                finalDest,
                                                deliveryLat: _deliveryLatitude,
                                                deliveryLng: _deliveryLongitude,
+                                               deliveryCharge: deliveryFee,
                                                amountPaid: paidAmt,
                                                paymentMethod: paymentMethod,
                                                paymentStatus: payStatus,
+                                               orderMadeBy: ordererName,
+                                               specialInstructions: paymentNote,
                                              );
 
                                              // Unconditionally dismiss progress spinner
@@ -3711,6 +3621,8 @@ class _FoodCartScreenState extends State<FoodCartScreen> {
                                                foodSummaryMap["Payment"] = "$provider ($phone)";
                                              } else if (paymentMethod == 'card_collections') {
                                                foodSummaryMap["Payment"] = paymentDetails['gateway_provider_name']?.toString() ?? 'Credit / Debit Card';
+                                             } else if (paymentMethod == 'cash') {
+                                               foodSummaryMap["Payment"] = "Cash on Delivery / Premises";
                                              } else {
                                                foodSummaryMap["Payment"] = paymentMethod.toUpperCase();
                                              }
@@ -3722,9 +3634,9 @@ class _FoodCartScreenState extends State<FoodCartScreen> {
                                              }
                                              foodSummaryMap["Grand Total"] =
                                                  state.formatPrice(order.totalPrice);
-                                             final double paidForReceipt = order.amountPaid > 0
-                                                 ? order.amountPaid
-                                                 : (paidAmt ?? 0.0);
+                                             final double paidForReceipt = paidOnline
+                                                 ? (order.amountPaid > 0 ? order.amountPaid : paidAmt)
+                                                 : order.amountPaid;
                                              final double remBalForReceipt = order.balanceDue > 0
                                                  ? order.balanceDue
                                                  : (order.totalPrice - paidForReceipt).clamp(0.0, double.infinity);
@@ -3732,12 +3644,12 @@ class _FoodCartScreenState extends State<FoodCartScreen> {
                                              if (remBalForReceipt > 0.01) {
                                                foodSummaryMap["Balance Due"] = state.formatPrice(remBalForReceipt);
                                              }
-                                             foodSummaryMap["Payment Status"] = order.paymentStatus;
+                                             foodSummaryMap["Payment Status"] = paidOnline ? order.paymentStatus : "Pending";
 
                                              if (!mounted) return;
 
                                              final gwResult = paymentDetails['gateway_result'];
-                                             if (gwResult is GatewayCollectResult && gwResult.hasActionUrl) {
+                                             if (gwResult is GatewayCollectResult && gwResult.hasActionUrl && !gwResult.isSuccess) {
                                                await GatewayActionUrlDialog.show(context, gwResult);
                                                if (!mounted) return;
                                              }

@@ -1,7 +1,7 @@
+import 'dart:async';
 import 'dart:math';
 import 'dart:convert';
-import 'dart:io' show Platform;
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform, kDebugMode, kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:http/http.dart' as http;
@@ -12,48 +12,82 @@ import '../models/event.dart';
 import '../models/app_notification.dart';
 import '../models/payment_gateway.dart';
 import '../services/notification_service.dart';
+import '../services/session_storage.dart';
+import '../services/booking_payload_builder.dart';
 import '../widgets/notification_center_sheet.dart';
 import '../theme/hotel_theme.dart';
 
-const String defaultLiveBackendUrl = 'http://139.59.134.181';
-String _overrideBaseUrl = '';
+const String _configuredApiBaseUrl = String.fromEnvironment(
+  'API_BASE_URL',
+  defaultValue: 'http://139.59.134.181',
+);
+String _activeApiBaseUrl = '';
 
-void setCustomBaseUrl(String url) {
-  _overrideBaseUrl = url.trim().replaceAll(RegExp(r'/$'), '');
+const String _genericConnectionErrorMessage =
+    'Unable to connect right now. Please check your internet connection and try again.';
+
+/// Sanitizes raw backend error details so internal SQL / SQLAlchemy / stack trace
+/// strings are never exposed in the mobile UI, while preserving user-facing validation errors.
+String _sanitizeBackendErrorDetail(String? raw, String fallback) {
+  final text = (raw ?? '').trim();
+  if (text.isEmpty) return fallback;
+  final lower = text.toLowerCase();
+  if (lower.contains('sqlalchemy') ||
+      lower.contains('asyncpg') ||
+      lower.contains('psycopg') ||
+      lower.contains('infailedsqltransactionerror') ||
+      lower.contains('current transaction is aborted') ||
+      lower.contains('[sql:') ||
+      lower.contains('[parameters:') ||
+      lower.contains('traceback (most recent call last)') ||
+      lower.contains('select ') ||
+      lower.contains('insert into ') ||
+      lower.contains('update ') && lower.contains(' where ')) {
+    return fallback;
+  }
+  return text;
 }
 
-List<String> get candidateBaseUrls {
+List<String> get _candidateBaseUrls {
   final List<String> list = [];
-  final cleanedOverride = _overrideBaseUrl.trim().replaceAll(RegExp(r'/$'), '');
-  if (cleanedOverride.isNotEmpty) {
-    list.add(cleanedOverride.replaceAll('localhost', '127.0.0.1'));
+  final cleanedActive = _activeApiBaseUrl.trim().replaceAll(RegExp(r'/$'), '');
+  if (cleanedActive.isNotEmpty) {
+    list.add(cleanedActive.replaceAll('localhost', '127.0.0.1'));
   }
 
-  // Primary hosted live backend on DigitalOcean
-  list.add(defaultLiveBackendUrl);
+  final configured = _configuredApiBaseUrl.trim().replaceAll(RegExp(r'/$'), '');
+  if (configured.isNotEmpty) {
+    list.add(configured);
+  }
 
-  // Fallbacks for local testing
-  if (kIsWeb) {
-    list.add('http://127.0.0.1:8000');
-    final webHost = Uri.base.host.isNotEmpty ? Uri.base.host.replaceAll('localhost', '127.0.0.1') : '127.0.0.1';
-    if (webHost != '127.0.0.1') {
-      list.add('http://$webHost:8000');
+  // Local development fallbacks are restricted to debug builds only.
+  if (kDebugMode) {
+    if (kIsWeb) {
+      list.add('http://127.0.0.1:8000');
+      final webHost = Uri.base.host.isNotEmpty
+          ? Uri.base.host.replaceAll('localhost', '127.0.0.1')
+          : '127.0.0.1';
+      if (webHost != '127.0.0.1') {
+        list.add('http://$webHost:8000');
+      }
+    } else if (defaultTargetPlatform == TargetPlatform.android) {
+      list.add('http://10.0.2.2:8000');
+      list.add('http://127.0.0.1:8000');
+    } else {
+      list.add('http://127.0.0.1:8000');
     }
-  } else if (!kIsWeb && Platform.isAndroid) {
-    list.add('http://10.0.2.2:8000');
-    list.add('http://127.0.0.1:8000');
-    list.add('http://10.0.100.10:8000');
-  } else {
-    list.add('http://127.0.0.1:8000');
   }
   return list.toSet().toList();
 }
 
-String get baseUrl {
-  if (_overrideBaseUrl.trim().isNotEmpty) {
-    return _overrideBaseUrl.trim().replaceAll(RegExp(r'/$'), '').replaceAll('localhost', '127.0.0.1');
+String get _apiBaseUrl {
+  if (_activeApiBaseUrl.trim().isNotEmpty) {
+    return _activeApiBaseUrl
+        .trim()
+        .replaceAll(RegExp(r'/$'), '')
+        .replaceAll('localhost', '127.0.0.1');
   }
-  return candidateBaseUrls.first;
+  return _candidateBaseUrls.first;
 }
 
 Future<http.Response> _httpGetWithFallback(
@@ -61,25 +95,22 @@ Future<http.Response> _httpGetWithFallback(
   Map<String, String>? headers,
   Duration timeoutPerHost = const Duration(seconds: 35),
 }) async {
-  final candidates = candidateBaseUrls;
-  Object? lastError;
+  final candidates = _candidateBaseUrls;
 
   for (final host in candidates) {
     try {
       final url = Uri.parse('$host$path');
       final response = await http.get(url, headers: headers).timeout(timeoutPerHost);
-      _overrideBaseUrl = host.replaceAll('localhost', '127.0.0.1');
+      _activeApiBaseUrl = host.replaceAll('localhost', '127.0.0.1');
       return response;
-    } catch (e) {
-      lastError = e;
-      debugPrint("Host $host failed for GET $path: $e");
+    } catch (_) {
+      if (kDebugMode) {
+        debugPrint('Request failed for GET $path');
+      }
     }
   }
 
-  throw Exception(
-    "Connection timed out reaching server. Tried: ${candidates.join(', ')}. "
-    "Please verify the backend server is running and run 'adb reverse tcp:8000 tcp:8000' if testing on a physical Android device."
-  );
+  throw Exception(_genericConnectionErrorMessage);
 }
 
 Future<http.Response> _httpPostWithFallback(
@@ -88,8 +119,7 @@ Future<http.Response> _httpPostWithFallback(
   Object? body,
   Duration timeoutPerHost = const Duration(seconds: 35),
 }) async {
-  final candidates = candidateBaseUrls;
-  Object? lastError;
+  final candidates = _candidateBaseUrls;
 
   final reqHeaders = <String, String>{
     if (body is String || body is Map) 'Content-Type': 'application/json',
@@ -101,18 +131,16 @@ Future<http.Response> _httpPostWithFallback(
     try {
       final url = Uri.parse('$host$path');
       final response = await http.post(url, headers: reqHeaders, body: reqBody).timeout(timeoutPerHost);
-      _overrideBaseUrl = host.replaceAll('localhost', '127.0.0.1');
+      _activeApiBaseUrl = host.replaceAll('localhost', '127.0.0.1');
       return response;
-    } catch (e) {
-      lastError = e;
-      debugPrint("Host $host failed for POST $path: $e");
+    } catch (_) {
+      if (kDebugMode) {
+        debugPrint('Request failed for POST $path');
+      }
     }
   }
 
-  throw Exception(
-    "Connection timed out reaching server. Tried: ${candidates.join(', ')}. "
-    "Please verify the backend server is running and run 'adb reverse tcp:8000 tcp:8000' if testing on a physical Android device."
-  );
+  throw Exception(_genericConnectionErrorMessage);
 }
 
 Future<http.Response> _httpPatchWithFallback(
@@ -121,25 +149,22 @@ Future<http.Response> _httpPatchWithFallback(
   Object? body,
   Duration timeoutPerHost = const Duration(seconds: 35),
 }) async {
-  final candidates = candidateBaseUrls;
-  Object? lastError;
+  final candidates = _candidateBaseUrls;
 
   for (final host in candidates) {
     try {
       final url = Uri.parse('$host$path');
       final response = await http.patch(url, headers: headers, body: body).timeout(timeoutPerHost);
-      _overrideBaseUrl = host.replaceAll('localhost', '127.0.0.1');
+      _activeApiBaseUrl = host.replaceAll('localhost', '127.0.0.1');
       return response;
-    } catch (e) {
-      lastError = e;
-      debugPrint("Host $host failed for PATCH $path: $e");
+    } catch (_) {
+      if (kDebugMode) {
+        debugPrint('Request failed for PATCH $path');
+      }
     }
   }
 
-  throw Exception(
-    "Connection timed out reaching server. Tried: ${candidates.join(', ')}. "
-    "Please verify the backend server is running and run 'adb reverse tcp:8000 tcp:8000' if testing on a physical Android device."
-  );
+  throw Exception(_genericConnectionErrorMessage);
 }
 
 Future<http.Response> _httpDeleteWithFallback(
@@ -147,25 +172,41 @@ Future<http.Response> _httpDeleteWithFallback(
   Map<String, String>? headers,
   Duration timeoutPerHost = const Duration(seconds: 35),
 }) async {
-  final candidates = candidateBaseUrls;
-  Object? lastError;
+  final candidates = _candidateBaseUrls;
 
   for (final host in candidates) {
     try {
       final url = Uri.parse('$host$path');
       final response = await http.delete(url, headers: headers).timeout(timeoutPerHost);
-      _overrideBaseUrl = host.replaceAll('localhost', '127.0.0.1');
+      _activeApiBaseUrl = host.replaceAll('localhost', '127.0.0.1');
       return response;
-    } catch (e) {
-      lastError = e;
-      debugPrint("Host $host failed for DELETE $path: $e");
+    } catch (_) {
+      if (kDebugMode) {
+        debugPrint('Request failed for DELETE $path');
+      }
     }
   }
 
-  throw Exception(
-    "Connection timed out reaching server. Tried: ${candidates.join(', ')}. "
-    "Please verify the backend server is running and run 'adb reverse tcp:8000 tcp:8000' if testing on a physical Android device."
-  );
+  throw Exception(_genericConnectionErrorMessage);
+}
+
+/// Sends a single non-retrying POST to the active API host.
+/// Used for non-idempotent payment gateway calls (`/collect`) and status checks
+/// so a slow/timed-out request NEVER retries across fallback hosts and re-sends a USSD prompt.
+Future<http.Response> _httpPostSingleHost(
+  String path, {
+  Map<String, String>? headers,
+  Object? body,
+  Duration timeout = const Duration(seconds: 75),
+}) async {
+  final host = _apiBaseUrl;
+  final reqHeaders = <String, String>{
+    if (body is String || body is Map) 'Content-Type': 'application/json',
+    ...?headers,
+  };
+  final reqBody = (body is Map && body is! Map<String, String>) ? jsonEncode(body) : body;
+  final url = Uri.parse('$host$path');
+  return await http.post(url, headers: reqHeaders, body: reqBody).timeout(timeout);
 }
 
 
@@ -207,18 +248,64 @@ class UserProfile {
 
 class PaymentCard {
   final String id;
+  final int? backendId;
   final String cardholderName;
   final String cardNumber;
   final String expiryDate;
+  final int? expiryMonth;
+  final int? expiryYear;
   final String cardType;
+  final String? billingAddress;
+  final bool isDefault;
 
   PaymentCard({
     required this.id,
+    this.backendId,
     required this.cardholderName,
     required this.cardNumber,
     required this.expiryDate,
+    this.expiryMonth,
+    this.expiryYear,
     required this.cardType,
+    this.billingAddress,
+    this.isDefault = false,
   });
+
+  factory PaymentCard.fromApiJson(Map<String, dynamic> json) {
+    final int? rawId = json['id'] is int
+        ? json['id'] as int
+        : int.tryParse(json['id']?.toString() ?? '');
+    final int? expMonth = json['expiry_month'] is int
+        ? json['expiry_month'] as int
+        : int.tryParse(json['expiry_month']?.toString() ?? '');
+    final int? expYear = json['expiry_year'] is int
+        ? json['expiry_year'] as int
+        : int.tryParse(json['expiry_year']?.toString() ?? '');
+
+    String formattedExpiry = '--/--';
+    if (expMonth != null && expYear != null) {
+      final mm = expMonth.toString().padLeft(2, '0');
+      final yy = (expYear % 100).toString().padLeft(2, '0');
+      formattedExpiry = '$mm/$yy';
+    }
+
+    final provider = (json['provider'] ?? 'Visa').toString();
+    final masked = (json['masked_card_number'] ?? json['display_name'] ?? '**** **** **** ****').toString();
+    final holder = (json['cardholder_name'] ?? json['nickname'] ?? json['display_name'] ?? 'Cardholder').toString();
+
+    return PaymentCard(
+      id: rawId != null ? 'pm_$rawId' : 'card_${DateTime.now().millisecondsSinceEpoch}',
+      backendId: rawId,
+      cardholderName: holder,
+      cardNumber: masked,
+      expiryDate: formattedExpiry,
+      expiryMonth: expMonth,
+      expiryYear: expYear,
+      cardType: provider,
+      billingAddress: json['billing_address']?.toString(),
+      isDefault: json['is_default'] == true,
+    );
+  }
 }
 
 class DeliveryPricing {
@@ -248,24 +335,156 @@ class DeliveryPricing {
 }
 
 class AppState extends ChangeNotifier {
+  bool _isDisposed = false;
+  DateTime? _sessionSavedAt;
+  DateTime? _sessionExpiresAt;
+  Timer? _sessionExpiryTimer;
+  Future<void>? _sessionRestoreFuture;
+  bool _sessionRestored = false;
+
+  bool get isSessionRestored => _sessionRestored;
+  DateTime? get sessionExpiresAt => _sessionExpiresAt;
+
   AppState() {
     _initDefaultNotifications();
+    _sessionRestoreFuture = _restoreSavedSession();
     fetchRooms(showLoadingSpinner: false);
     fetchMenu(showLoadingSpinner: false);
     fetchConferenceData(showLoadingSpinner: false);
     fetchDeliveryPricing();
     fetchHotelVatRate();
-    fetchGatewayPaymentMethods(showLoadingSpinner: false);
-    fetchNotifications();
-    fetchFoodOrders();
-    fetchRoomReservations();
-    fetchConferenceReservations();
+  }
+
+  /// Waits for any persisted 24-hour login session to finish restoring.
+  Future<void> ensureSessionRestored() async {
+    await (_sessionRestoreFuture ??= _restoreSavedSession());
+  }
+
+  Future<void> _restoreSavedSession() async {
+    try {
+      final saved = await SessionStorage.load();
+      if (_isDisposed) return;
+      if (saved == null) {
+        _sessionRestored = true;
+        return;
+      }
+      // If the user already signed in manually before disk restore finished, keep the new session.
+      if (_isLoggedIn && _accessToken != null && _accessToken!.isNotEmpty) {
+        _sessionRestored = true;
+        return;
+      }
+
+      _accessToken = saved.accessToken;
+      _sessionSavedAt = saved.savedAt;
+      _sessionExpiresAt = saved.expiresAt;
+      userProfile = UserProfile(
+        customerId: saved.customerId,
+        name: saved.name,
+        email: saved.email,
+        phone: saved.phone,
+        profilePicUrl: saved.profilePicUrl,
+        gender: saved.gender,
+        dateOfBirth: saved.dateOfBirth,
+        nationality: saved.nationality,
+        address: saved.address,
+        nin: saved.nin,
+        passportNumber: saved.passportNumber,
+        loyaltyPoints: saved.loyaltyPoints ?? 0,
+        totalSpent: saved.totalSpent,
+        visitCount: saved.visitCount ?? 0,
+        customerTier: saved.customerTier ?? 'Classic Member',
+      );
+      _isLoggedIn = true;
+      _sessionRestored = true;
+      _scheduleSessionExpiry(saved.remainingDuration());
+      notifyListenersSafe();
+
+      unawaited(_syncAuthenticatedUserData());
+    } catch (_) {
+      _sessionRestored = true;
+    }
+  }
+
+  Future<void> _persistSession({bool resetExpiry = false}) async {
+    if (!_isLoggedIn || _accessToken == null || _accessToken!.trim().isEmpty) {
+      return;
+    }
+    if (resetExpiry || _sessionSavedAt == null || _sessionExpiresAt == null) {
+      final nowUtc = DateTime.now().toUtc();
+      _sessionSavedAt = nowUtc;
+      _sessionExpiresAt = nowUtc.add(kSessionRetentionDuration);
+    }
+
+    final session = SavedSession(
+      accessToken: _accessToken!,
+      savedAt: _sessionSavedAt!,
+      expiresAt: _sessionExpiresAt!,
+      customerId: userProfile.customerId,
+      name: userProfile.name,
+      email: userProfile.email,
+      phone: userProfile.phone,
+      profilePicUrl: userProfile.profilePicUrl,
+      gender: userProfile.gender,
+      dateOfBirth: userProfile.dateOfBirth,
+      nationality: userProfile.nationality,
+      address: userProfile.address,
+      nin: userProfile.nin,
+      passportNumber: userProfile.passportNumber,
+      loyaltyPoints: userProfile.loyaltyPoints,
+      totalSpent: userProfile.totalSpent,
+      visitCount: userProfile.visitCount,
+      customerTier: userProfile.customerTier,
+    );
+
+    _scheduleSessionExpiry(session.remainingDuration());
+    await SessionStorage.save(session);
+  }
+
+  void _scheduleSessionExpiry(Duration remaining) {
+    _sessionExpiryTimer?.cancel();
+    if (_isDisposed) return;
+    if (remaining <= Duration.zero) {
+      logout();
+      return;
+    }
+    _sessionExpiryTimer = Timer(remaining, () {
+      if (!_isDisposed && _isLoggedIn) {
+        logout();
+      }
+    });
+  }
+
+  Future<void> _syncAuthenticatedUserData() async {
+    if (_isDisposed || !_isLoggedIn || _accessToken == null) return;
+    // Always resolve true customer_id from CRM profile BEFORE fetching user bookings/orders.
+    await fetchUserProfile(triggerBookingsSync: false);
+    if (_isDisposed || !_isLoggedIn || _accessToken == null) return;
+    await _persistSession(resetExpiry: false);
+    if (_isDisposed || !_isLoggedIn || _accessToken == null) return;
+
+    unawaited(fetchFoodOrders());
+    unawaited(fetchRoomReservations());
+    unawaited(fetchConferenceReservations());
+    unawaited(fetchGatewayPaymentMethods(showLoadingSpinner: false));
+    unawaited(fetchSavedPaymentCards());
+    unawaited(fetchRooms(showLoadingSpinner: false));
+    unawaited(fetchNotifications());
     startLiveOrderAndNotificationSync();
   }
 
+  @override
+  void dispose() {
+    _isDisposed = true;
+    _sessionExpiryTimer?.cancel();
+    NotificationService.stopPeriodicSync();
+    super.dispose();
+  }
+
   void startLiveOrderAndNotificationSync() {
+    if (!_isLoggedIn || _accessToken == null) return;
     NotificationService.startPeriodicSync(
       () async {
+        if (_isDisposed || !_isLoggedIn || _accessToken == null) return;
         await fetchFoodOrders(isBackgroundSync: true);
         await fetchRoomReservations(isBackgroundSync: true);
         await fetchNotifications(isBackgroundSync: true);
@@ -316,11 +535,13 @@ class AppState extends ChangeNotifier {
       if (res.statusCode == 200) {
         final data = json.decode(res.body);
         activeDeliveryPricing = DeliveryPricing.fromJson(data);
-        notifyListeners();
+        notifyListenersSafe();
         return activeDeliveryPricing;
       }
-    } catch (e) {
-      print('Fetch delivery pricing error: $e');
+    } catch (_) {
+      if (kDebugMode) {
+        debugPrint('Fetch delivery pricing failed');
+      }
     }
     return activeDeliveryPricing;
   }
@@ -330,8 +551,6 @@ class AppState extends ChangeNotifier {
     required double deliveryLng,
     int maxRetries = 3,
   }) async {
-    print('🚀 BACKEND CALCULATION REQUEST -> delivery_lat: $deliveryLat, delivery_lng: $deliveryLng');
-
     for (int attempt = 1; attempt <= maxRetries; attempt++) {
       try {
         final res = await _httpPostWithFallback(
@@ -343,16 +562,16 @@ class AppState extends ChangeNotifier {
           }),
         );
 
-        print('📥 BACKEND CALCULATION RESPONSE (Attempt $attempt, HTTP ${res.statusCode}): ${res.body}');
-
         if (res.statusCode == 200) {
           final data = json.decode(res.body);
           if (data is Map<String, dynamic>) {
             return data;
           }
         }
-      } catch (e) {
-        print('❌ Calculate delivery pricing attempt $attempt error: $e');
+      } catch (_) {
+        if (kDebugMode) {
+          debugPrint('Calculate delivery pricing attempt $attempt failed');
+        }
       }
 
       if (attempt < maxRetries) {
@@ -360,16 +579,14 @@ class AppState extends ChangeNotifier {
       }
     }
 
-    // Absolutely NO local distance/fallback calculation performed.
-    // If backend calculation fails or cannot be reached, return zero fee.
+    // If delivery pricing calculation fails or cannot be reached, return zero fee.
     final zeroResponse = {
       'is_deliverable': false,
       'distance_km': '0.00',
       'price_per_km': '0.00',
       'delivery_charge': '0.00',
-      'message': 'Failed to calculate delivery fee with backend server.',
+      'message': 'Unable to calculate delivery fee right now. Please try again.',
     };
-    print('⚠️ Server calculation failed. Returning zero response: $zeroResponse');
     return zeroResponse;
   }
 
@@ -378,7 +595,6 @@ class AppState extends ChangeNotifier {
   bool get isLoggedIn => _isLoggedIn;
 
   String? _accessToken;
-  String? _refreshToken;
   String? get accessToken => _accessToken;
 
   UserProfile userProfile = UserProfile(
@@ -462,7 +678,7 @@ class AppState extends ChangeNotifier {
     if (_accessToken == null) {
       if (_notifications.isEmpty) {
         _initDefaultNotifications();
-        notifyListeners();
+        notifyListenersSafe();
       }
       return;
     }
@@ -494,17 +710,16 @@ class AppState extends ChangeNotifier {
             }
           }
           _notifications = serverList;
-          notifyListeners();
+          notifyListenersSafe();
         } else if (_notifications.isEmpty) {
           _initDefaultNotifications();
-          notifyListeners();
+          notifyListenersSafe();
         }
       }
-    } catch (e) {
-      debugPrint("Fetch notifications error: $e");
+    } catch (_) {
       if (_notifications.isEmpty) {
         _initDefaultNotifications();
-        notifyListeners();
+        notifyListenersSafe();
       }
     }
   }
@@ -609,7 +824,7 @@ class AppState extends ChangeNotifier {
     toggleLightMode(!isDark);
   }
 
-  Future<void> fetchUserProfile() async {
+  Future<void> fetchUserProfile({bool triggerBookingsSync = true}) async {
     if (_accessToken == null) return;
     final headers = {
       'Content-Type': 'application/json',
@@ -620,6 +835,12 @@ class AppState extends ChangeNotifier {
         '/api/v1/auth/me',
         headers: headers,
       );
+      if (userResponse.statusCode == 401) {
+        // Backend rejected the saved token (expired or revoked)
+        logout();
+        return;
+      }
+
       final customerResponse = await _httpGetWithFallback(
         '/api/v1/crm/profile',
         headers: headers,
@@ -672,16 +893,19 @@ class AppState extends ChangeNotifier {
           nin: customerData?['nin'],
           passportNumber: customerData?['passport_number'],
           loyaltyPoints: loyaltyPts,
-          totalSpent: customerData?['total_spent'] != null 
-              ? double.tryParse(customerData!['total_spent'].toString()) 
+          totalSpent: customerData?['total_spent'] != null
+              ? double.tryParse(customerData!['total_spent'].toString())
               : null,
           visitCount: visits,
           customerTier: tier,
         );
-        notifyListeners();
-        fetchFoodOrders();
-        fetchRoomReservations();
-        fetchConferenceReservations();
+        notifyListenersSafe();
+        unawaited(_persistSession(resetExpiry: false));
+        if (triggerBookingsSync) {
+          fetchFoodOrders();
+          fetchRoomReservations();
+          fetchConferenceReservations();
+        }
       }
     } catch (e) {
       debugPrint("Failed to fetch user profile: $e");
@@ -702,11 +926,11 @@ class AppState extends ChangeNotifier {
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
         _accessToken = data['access_token'];
-        _refreshToken = data['refresh_token'];
-        
-        final int? custId = data['customer_id'] is int 
-            ? data['customer_id'] 
-            : (data['user_id'] is int ? data['user_id'] : int.tryParse(data['customer_id']?.toString() ?? data['user_id']?.toString() ?? ''));
+
+        // Strictly read customer_id only (never fall back to user_id, which can differ in DB)
+        final int? custId = data['customer_id'] is int
+            ? data['customer_id'] as int
+            : int.tryParse(data['customer_id']?.toString() ?? '');
 
         userProfile = UserProfile(
           customerId: custId,
@@ -719,19 +943,18 @@ class AppState extends ChangeNotifier {
           customerTier: data['customer_tier'] ?? 'Classic Member',
         );
         _isLoggedIn = true;
+        _lastKnownFoodOrderStatuses.clear();
+        _lastKnownReservationStatuses.clear();
         paymentCards.clear();
         roomReservations.clear();
         foodOrders.clear();
         conferenceReservations.clear();
         allSystemRoomReservations.clear();
-        notifyListeners();
-        
-        // Fetch detailed profile in the background
-        fetchUserProfile();
-        fetchNotifications();
-        fetchFoodOrders();
-        fetchRoomReservations();
-        startLiveOrderAndNotificationSync();
+        await _persistSession(resetExpiry: true);
+        notifyListenersSafe();
+
+        // Resolve true customer_id first, then sync strictly this user's DB records
+        unawaited(_syncAuthenticatedUserData());
       } else {
         String detail = 'Failed to sign in';
         try {
@@ -743,9 +966,11 @@ class AppState extends ChangeNotifier {
         throw Exception(detail);
       }
     } catch (e) {
-      debugPrint("Login error: $e");
+      if (kDebugMode) {
+        debugPrint('Login failed');
+      }
       if (e.toString().contains('SocketException') || e.toString().contains('Connection refused')) {
-        throw Exception("Server unreachable at $baseUrl. Please verify the backend is running.");
+        throw Exception(_genericConnectionErrorMessage);
       }
       rethrow;
     }
@@ -772,9 +997,11 @@ class AppState extends ChangeNotifier {
         throw Exception(detail);
       }
     } catch (e) {
-      debugPrint("requestEmailVerification error: $e");
+      if (kDebugMode) {
+        debugPrint('requestEmailVerification failed');
+      }
       if (e.toString().contains('SocketException') || e.toString().contains('Connection refused')) {
-        throw Exception("Server unreachable. Please verify the backend is running.");
+        throw Exception(_genericConnectionErrorMessage);
       }
       rethrow;
     }
@@ -805,9 +1032,11 @@ class AppState extends ChangeNotifier {
         throw Exception(detail);
       }
     } catch (e) {
-      debugPrint("verifyEmailCode error: $e");
+      if (kDebugMode) {
+        debugPrint('verifyEmailCode failed');
+      }
       if (e.toString().contains('SocketException') || e.toString().contains('Connection refused')) {
-        throw Exception("Server unreachable. Please verify the backend is running.");
+        throw Exception(_genericConnectionErrorMessage);
       }
       rethrow;
     }
@@ -834,9 +1063,11 @@ class AppState extends ChangeNotifier {
         throw Exception(detail);
       }
     } catch (e) {
-      debugPrint("requestPasswordReset error: $e");
+      if (kDebugMode) {
+        debugPrint('requestPasswordReset failed');
+      }
       if (e.toString().contains('SocketException') || e.toString().contains('Connection refused')) {
-        throw Exception("Server unreachable. Please verify the backend is running.");
+        throw Exception(_genericConnectionErrorMessage);
       }
       rethrow;
     }
@@ -870,11 +1101,11 @@ class AppState extends ChangeNotifier {
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
         _accessToken = data['access_token'];
-        _refreshToken = data['refresh_token'];
-        
-        final int? custId = data['customer_id'] is int 
-            ? data['customer_id'] 
-            : (data['user_id'] is int ? data['user_id'] : int.tryParse(data['customer_id']?.toString() ?? data['user_id']?.toString() ?? ''));
+
+        // Strictly read customer_id only (never fall back to user_id, which can differ in DB)
+        final int? custId = data['customer_id'] is int
+            ? data['customer_id'] as int
+            : int.tryParse(data['customer_id']?.toString() ?? '');
 
         userProfile = UserProfile(
           customerId: custId,
@@ -887,13 +1118,16 @@ class AppState extends ChangeNotifier {
           customerTier: "Classic Member",
         );
         _isLoggedIn = true;
+        _lastKnownFoodOrderStatuses.clear();
+        _lastKnownReservationStatuses.clear();
         paymentCards.clear();
         roomReservations.clear();
         foodOrders.clear();
         conferenceReservations.clear();
         allSystemRoomReservations.clear();
-        notifyListeners();
-        
+        await _persistSession(resetExpiry: true);
+        notifyListenersSafe();
+
         // Instant welcome push notification
         addNotification(
           AppNotification(
@@ -908,12 +1142,8 @@ class AppState extends ChangeNotifier {
           showPush: true,
         );
 
-        // Fetch detailed profile & start real-time updates in the background
-        fetchUserProfile();
-        fetchNotifications();
-        fetchFoodOrders();
-        fetchRoomReservations();
-        startLiveOrderAndNotificationSync();
+        // Resolve true customer_id first, then sync strictly this user's DB records
+        unawaited(_syncAuthenticatedUserData());
       } else {
         String detail = 'Registration failed';
         try {
@@ -931,8 +1161,12 @@ class AppState extends ChangeNotifier {
   }
 
   void logout() {
+    _sessionExpiryTimer?.cancel();
+    _sessionExpiryTimer = null;
+    _sessionSavedAt = null;
+    _sessionExpiresAt = null;
     _accessToken = null;
-    _refreshToken = null;
+    NotificationService.stopPeriodicSync();
     _isLoggedIn = false;
     userProfile = UserProfile(
       name: "Guest User",
@@ -943,15 +1177,17 @@ class AppState extends ChangeNotifier {
       visitCount: 0,
       customerTier: "Guest",
     );
+    _lastKnownFoodOrderStatuses.clear();
+    _lastKnownReservationStatuses.clear();
     paymentCards.clear();
     roomReservations.clear();
     foodOrders.clear();
     conferenceReservations.clear();
     allSystemRoomReservations.clear();
-    NotificationService.stopPeriodicSync();
     _notifications.clear();
     _initDefaultNotifications();
-    notifyListeners();
+    unawaited(SessionStorage.clear());
+    notifyListenersSafe();
   }
 
   // App Settings State
@@ -1072,6 +1308,7 @@ class AppState extends ChangeNotifier {
           visitCount: userProfile.visitCount,
           customerTier: userProfile.customerTier,
         );
+        unawaited(_persistSession(resetExpiry: false));
         notifyListeners();
       }
     } catch (e) {
@@ -1080,23 +1317,193 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  bool isLoadingSavedCards = false;
+
+  Future<List<PaymentCard>> fetchSavedPaymentCards({bool showLoading = false}) async {
+    if (_accessToken == null) return paymentCards;
+    if (showLoading) {
+      isLoadingSavedCards = true;
+      notifyListenersSafe();
+    }
+
+    try {
+      final response = await _httpGetWithFallback(
+        '/api/v1/payment-methods',
+        headers: {
+          'Accept': 'application/json',
+          'Authorization': 'Bearer $_accessToken',
+        },
+        timeoutPerHost: const Duration(seconds: 20),
+      );
+
+      if (response.statusCode == 200) {
+        final decoded = jsonDecode(response.body);
+        if (decoded is List) {
+          final List<PaymentCard> remoteCards = [];
+          for (final item in decoded) {
+            if (item is Map) {
+              final map = Map<String, dynamic>.from(item);
+              final pType = (map['payment_type'] ?? '').toString().toLowerCase();
+              if (pType == 'card') {
+                remoteCards.add(PaymentCard.fromApiJson(map));
+              }
+            }
+          }
+          // Preserve any purely local unsynced cards alongside synced backend cards
+          final localOnly = paymentCards.where((c) => c.backendId == null).toList();
+          paymentCards
+            ..clear()
+            ..addAll(remoteCards)
+            ..addAll(localOnly);
+          notifyListenersSafe();
+        }
+      }
+    } catch (e) {
+      debugPrint('Fetch saved payment cards error: $e');
+    } finally {
+      isLoadingSavedCards = false;
+      notifyListenersSafe();
+    }
+
+    return paymentCards;
+  }
+
+  Future<PaymentCard> savePaymentCard({
+    required String cardholderName,
+    required String cardNumber,
+    required int expiryMonth,
+    required int expiryYear,
+    required String cvv,
+    String? provider,
+    String? billingAddress,
+    String? nickname,
+  }) async {
+    final cleanedDigits = cardNumber.replaceAll(RegExp(r'\D'), '');
+    final detectedProvider = (provider != null && provider.trim().isNotEmpty)
+        ? (provider.toLowerCase().contains('master') ? 'Mastercard' : 'Visa')
+        : detectCardBrand(cleanedDigits);
+    final mm = expiryMonth.toString().padLeft(2, '0');
+    final yy = (expiryYear % 100).toString().padLeft(2, '0');
+    final formattedExpiry = '$mm/$yy';
+
+    if (_accessToken != null) {
+      try {
+        final payload = <String, dynamic>{
+          'payment_type': 'card',
+          'provider': detectedProvider,
+          'cardholder_name': cardholderName.trim(),
+          'card_number': cleanedDigits,
+          'expiry_month': expiryMonth,
+          'expiry_year': expiryYear,
+          'cvv': cvv.trim(),
+          if (billingAddress != null && billingAddress.trim().isNotEmpty)
+            'billing_address': billingAddress.trim(),
+          if (nickname != null && nickname.trim().isNotEmpty)
+            'nickname': nickname.trim(),
+        };
+
+        final response = await _httpPostWithFallback(
+          '/api/v1/payment-methods',
+          headers: {
+            'Content-Type': 'application/json',
+            'Accept': 'application/json',
+            'Authorization': 'Bearer $_accessToken',
+          },
+          body: jsonEncode(payload),
+          timeoutPerHost: const Duration(seconds: 25),
+        );
+
+        if (response.statusCode == 200 || response.statusCode == 201) {
+          final decoded = jsonDecode(response.body);
+          if (decoded is Map<String, dynamic>) {
+            final saved = PaymentCard.fromApiJson({
+              ...decoded,
+              'cardholder_name': cardholderName.trim(),
+            });
+            paymentCards.removeWhere((c) => c.backendId == saved.backendId);
+            paymentCards.insert(0, saved);
+            notifyListenersSafe();
+            return saved;
+          }
+        } else if (response.statusCode == 409) {
+          // Card already saved for this user — refresh list and return existing match
+          await fetchSavedPaymentCards();
+          final last4 = cleanedDigits.length >= 4
+              ? cleanedDigits.substring(cleanedDigits.length - 4)
+              : cleanedDigits;
+          for (final existing in paymentCards) {
+            if (existing.cardNumber.endsWith(last4)) {
+              return existing;
+            }
+          }
+        } else {
+          final err = _extractApiErrorMessage(
+            response.body,
+            'Could not save card (HTTP ${response.statusCode}).',
+          );
+          throw Exception(err);
+        }
+      } catch (e) {
+        debugPrint('Save payment card to backend error: $e');
+        rethrow;
+      }
+    }
+
+    final localCard = PaymentCard(
+      id: 'card_${DateTime.now().millisecondsSinceEpoch}',
+      cardholderName: cardholderName.trim(),
+      cardNumber: maskCardNumber(cleanedDigits),
+      expiryDate: formattedExpiry,
+      expiryMonth: expiryMonth,
+      expiryYear: expiryYear,
+      cardType: detectedProvider,
+      billingAddress: billingAddress?.trim(),
+    );
+    paymentCards.insert(0, localCard);
+    notifyListenersSafe();
+    return localCard;
+  }
+
   void addPaymentCard(PaymentCard card) {
     paymentCards.add(card);
     notifyListeners();
   }
 
-  void removePaymentCard(String id) {
+  Future<void> removePaymentCard(String id) async {
+    PaymentCard? target;
+    for (final c in paymentCards) {
+      if (c.id == id) {
+        target = c;
+        break;
+      }
+    }
     paymentCards.removeWhere((card) => card.id == id);
     notifyListeners();
+
+    if (_accessToken != null && target?.backendId != null) {
+      try {
+        await _httpDeleteWithFallback(
+          '/api/v1/payment-methods/${target!.backendId}',
+          headers: {
+            'Accept': 'application/json',
+            'Authorization': 'Bearer $_accessToken',
+          },
+        );
+      } catch (e) {
+        debugPrint('Delete saved payment card error: $e');
+      }
+    }
   }
 
-  // Payment Gateway State (GET /api/v1/payment-gateways/methods & POST /api/v1/payment-gateways/collect)
+  // Payment Gateway State
   List<PaymentGatewayMethod> gatewayPaymentMethods = [];
-  String gatewayEnvironment = '';
-  String gatewayBaseUrl = '';
   bool isLoadingGatewayMethods = false;
+  bool _isGatewayCollectionInFlight = false;
   String? gatewayMethodsError;
   GatewayCollectResult? lastGatewayCollection;
+  final Set<String> _notifiedTerminalGatewayPayments = {};
+  final Set<String> _activeBackgroundStatusMonitors = {};
+  final Map<String, List<Future<void> Function(GatewayCollectResult)>> _backgroundMonitorCallbacks = {};
 
   List<PaymentGatewayMethod> get gatewayMobileMoneyMethods =>
       gatewayPaymentMethods.where((m) => m.isMobileMoney).toList();
@@ -1142,6 +1549,15 @@ class AppState extends ChangeNotifier {
   Future<List<PaymentGatewayMethod>> fetchGatewayPaymentMethods({
     bool showLoadingSpinner = false,
   }) async {
+    if (_accessToken == null) {
+      if (showLoadingSpinner) {
+        isLoadingGatewayMethods = false;
+        gatewayMethodsError = 'Please sign in to view payment methods.';
+        notifyListenersSafe();
+      }
+      return gatewayPaymentMethods;
+    }
+
     if (showLoadingSpinner) {
       isLoadingGatewayMethods = true;
       gatewayMethodsError = null;
@@ -1151,7 +1567,7 @@ class AppState extends ChangeNotifier {
     try {
       final headers = <String, String>{
         'Accept': 'application/json',
-        if (_accessToken != null) 'Authorization': 'Bearer $_accessToken',
+        'Authorization': 'Bearer $_accessToken',
       };
       final response = await _httpGetWithFallback(
         '/api/v1/payment-gateways/methods',
@@ -1163,8 +1579,6 @@ class AppState extends ChangeNotifier {
         final decoded = jsonDecode(response.body);
         if (decoded is Map<String, dynamic>) {
           final parsed = PaymentGatewayMethodsResponse.fromJson(decoded);
-          gatewayEnvironment = parsed.environment;
-          gatewayBaseUrl = parsed.baseUrl;
           gatewayPaymentMethods = parsed.providers;
           gatewayMethodsError = null;
         }
@@ -1202,9 +1616,20 @@ class AppState extends ChangeNotifier {
     int? customerId,
     int? paymentId,
   }) async {
-    final normalizedProvider = providerCode.trim().toLowerCase();
+    if (_isGatewayCollectionInFlight) {
+      throw Exception('A payment request is already in progress. Please wait.');
+    }
+
+    var normalizedProvider = providerCode.trim().toLowerCase();
     if (normalizedProvider.isEmpty) {
       throw Exception('Please select a payment gateway method.');
+    }
+    // Always map any card variant to the backend's exact `card_collections` provider code
+    if (normalizedProvider == 'card' ||
+        normalizedProvider == 'saved_card' ||
+        normalizedProvider == 'new_card' ||
+        normalizedProvider.contains('card')) {
+      normalizedProvider = 'card_collections';
     }
     if (amount <= 0) {
       throw Exception('Payment amount must be greater than zero.');
@@ -1306,17 +1731,30 @@ class AppState extends ChangeNotifier {
       if (_accessToken != null) 'Authorization': 'Bearer $_accessToken',
     };
 
-    debugPrint('🚀 [PAYMENT GATEWAY COLLECT] -> POST /api/v1/payment-gateways/collect');
-    debugPrint('   Payload: ${jsonEncode(payload)}');
+    _isGatewayCollectionInFlight = true;
+    late final http.Response response;
+    try {
+      response = await _httpPostSingleHost(
+        '/api/v1/payment-gateways/collect',
+        headers: headers,
+        body: jsonEncode(payload),
+        timeout: const Duration(seconds: 75),
+      );
+    } catch (e) {
+      final msg = e.toString();
+      if (msg.contains('TimeoutException')) {
+        throw Exception(
+          'The payment request timed out before receiving a confirmation. Please check your phone/wallet before trying again.',
+        );
+      }
+      rethrow;
+    } finally {
+      _isGatewayCollectionInFlight = false;
+    }
 
-    final response = await _httpPostWithFallback(
-      '/api/v1/payment-gateways/collect',
-      headers: headers,
-      body: jsonEncode(payload),
-      timeoutPerHost: const Duration(seconds: 60),
-    );
-
-    debugPrint('📥 [PAYMENT GATEWAY COLLECT RESPONSE] (HTTP ${response.statusCode}): ${response.body}');
+    if (kDebugMode) {
+      debugPrint('Payment collect completed (HTTP ${response.statusCode})');
+    }
 
     if (response.statusCode >= 200 && response.statusCode < 300) {
       final decoded = jsonDecode(response.body);
@@ -1333,6 +1771,7 @@ class AppState extends ChangeNotifier {
       );
 
       if (result.isFailed) {
+        notifyGatewayTerminalStatus(result);
         throw Exception(
           result.message ?? 'Payment collection was declined by the payment provider.',
         );
@@ -1341,24 +1780,9 @@ class AppState extends ChangeNotifier {
       lastGatewayCollection = result;
       notifyListenersSafe();
 
-      final providerMeta = PaymentGatewayMethod.fromProviderCode(normalizedProvider);
-      final refSnippet = result.paymentId != null ? ' (Ref: ${result.paymentId})' : '';
-      addNotification(
-        AppNotification(
-          id: 'gw-pay-${DateTime.now().millisecondsSinceEpoch}',
-          title: result.isSuccess ? 'Payment Collected' : 'Payment Initiated',
-          message: result.isSuccess
-              ? '${providerMeta.displayName} payment of ${formatPrice(amount.toDouble())} succeeded$refSnippet.'
-              : '${providerMeta.displayName} collection of ${formatPrice(amount.toDouble())} initiated$refSnippet. Please complete authorization on your device.',
-          category: 'PAYMENT',
-          priority: 'HIGH',
-          channel: 'PUSH',
-          createdAt: DateTime.now(),
-          referenceType: 'gateway_payment',
-          referenceId: result.paymentId ?? resolvedExternalId,
-        ),
-        showPush: true,
-      );
+      if (result.isSuccess) {
+        notifyGatewayTerminalStatus(result);
+      }
 
       return result;
     }
@@ -1369,6 +1793,243 @@ class AppState extends ChangeNotifier {
     );
     throw Exception(detail);
   }
+
+  /// Sends a single in-app push notification when a gateway transaction reaches a
+  /// terminal status (`success` or `failed`). Deduplicated per `paymentId`.
+  void notifyGatewayTerminalStatus(GatewayCollectResult result) {
+    if (!result.isSuccess && !result.isFailed) return;
+
+    final dedupeKey = result.paymentId != null && result.paymentId!.isNotEmpty
+        ? '${result.paymentId}:${result.status}'
+        : null;
+    if (dedupeKey != null) {
+      if (_notifiedTerminalGatewayPayments.contains(dedupeKey)) return;
+      _notifiedTerminalGatewayPayments.add(dedupeKey);
+    }
+
+    final providerMeta = PaymentGatewayMethod.fromProviderCode(result.providerCode);
+    final refSnippet = result.paymentId != null ? ' (Ref: ${result.paymentId})' : '';
+    final amountText = result.amount > 0 ? ' of ${formatPrice(result.amount.toDouble())}' : '';
+
+    if (result.isSuccess) {
+      addNotification(
+        AppNotification(
+          id: 'gw-success-${DateTime.now().millisecondsSinceEpoch}',
+          title: 'Payment Successful',
+          message:
+              'Your ${providerMeta.displayName} payment$amountText was successful$refSnippet.',
+          category: 'PAYMENT',
+          priority: 'HIGH',
+          channel: 'PUSH',
+          createdAt: DateTime.now(),
+          referenceType: 'gateway_payment',
+          referenceId: result.paymentId ?? result.externalId,
+        ),
+        showPush: true,
+      );
+    } else if (result.isFailed) {
+      final reasonText = result.message != null && result.message!.isNotEmpty
+          ? ' Reason: ${result.message}'
+          : '';
+      addNotification(
+        AppNotification(
+          id: 'gw-failed-${DateTime.now().millisecondsSinceEpoch}',
+          title: 'Payment Failed',
+          message:
+              'Your ${providerMeta.displayName} payment$amountText failed$refSnippet.$reasonText',
+          category: 'PAYMENT',
+          priority: 'HIGH',
+          channel: 'PUSH',
+          createdAt: DateTime.now(),
+          referenceType: 'gateway_payment',
+          referenceId: result.paymentId ?? result.externalId,
+        ),
+        showPush: true,
+      );
+    }
+  }
+
+  /// Calls `POST /api/v1/payment-gateways/status` with `{"payment_id": paymentId}`
+  /// to retrieve the latest transaction status (`pending`, `success`, or `failed`).
+  Future<GatewayCollectResult> checkGatewayTransactionStatus({
+    required String paymentId,
+    String? providerCode,
+    int? amount,
+    String? externalId,
+    String? currency,
+    bool notifyOnTerminal = true,
+  }) async {
+    final trimmedId = paymentId.trim();
+    if (trimmedId.isEmpty) {
+      throw Exception('payment_id is required to check transaction status.');
+    }
+
+    final headers = <String, String>{
+      'Content-Type': 'application/json',
+      'Accept': 'application/json',
+      if (_accessToken != null) 'Authorization': 'Bearer $_accessToken',
+    };
+
+    final payload = {'payment_id': trimmedId};
+
+    final response = await _httpPostSingleHost(
+      '/api/v1/payment-gateways/status',
+      headers: headers,
+      body: jsonEncode(payload),
+      timeout: const Duration(seconds: 25),
+    );
+
+    if (kDebugMode) {
+      debugPrint('Payment status check completed (HTTP ${response.statusCode})');
+    }
+
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      final decoded = jsonDecode(response.body);
+      final Map<String, dynamic> map = decoded is Map<String, dynamic>
+          ? decoded
+          : <String, dynamic>{'status': 'pending'};
+
+      final result = GatewayCollectResult.fromJson(
+        map,
+        providerCode: providerCode ?? lastGatewayCollection?.providerCode ?? '',
+        amount: amount ?? lastGatewayCollection?.amount ?? 0,
+        externalId: externalId ?? lastGatewayCollection?.externalId,
+        currency: currency ?? lastGatewayCollection?.currency ?? 'UGX',
+        fallbackPaymentId: trimmedId,
+      );
+
+      lastGatewayCollection = (lastGatewayCollection != null &&
+              lastGatewayCollection!.paymentId == result.paymentId)
+          ? lastGatewayCollection!.mergeWithStatus(result)
+          : result;
+      notifyListenersSafe();
+
+      if (notifyOnTerminal && (result.isSuccess || result.isFailed)) {
+        notifyGatewayTerminalStatus(lastGatewayCollection!);
+      }
+
+      return lastGatewayCollection!;
+    }
+
+    final detail = _extractApiErrorMessage(
+      response.body,
+      'Failed to check payment status (HTTP ${response.statusCode}).',
+    );
+    throw Exception(detail);
+  }
+
+  /// Polls `POST /api/v1/payment-gateways/status` until the transaction becomes
+  /// `success` or `failed`, `maxDuration` elapses, or `isCancelled` returns true.
+  Future<GatewayCollectResult> pollGatewayTransactionStatus({
+    required GatewayCollectResult initialResult,
+    Duration initialDelay = const Duration(seconds: 5),
+    Duration pollInterval = const Duration(seconds: 5),
+    Duration maxDuration = const Duration(seconds: 45),
+    void Function(GatewayCollectResult latest, int attempt)? onStatusUpdate,
+    bool Function()? isCancelled,
+  }) async {
+    final paymentId = initialResult.paymentId?.trim();
+    if (paymentId == null || paymentId.isEmpty || initialResult.isSuccess || initialResult.isFailed) {
+      if (initialResult.isSuccess || initialResult.isFailed) {
+        notifyGatewayTerminalStatus(initialResult);
+      }
+      return initialResult;
+    }
+
+    GatewayCollectResult latest = initialResult;
+    final deadline = DateTime.now().add(maxDuration);
+    int attempt = 0;
+
+    if (initialDelay > Duration.zero) {
+      await Future.delayed(initialDelay);
+    }
+    if (isCancelled?.call() == true) return latest;
+
+    while (DateTime.now().isBefore(deadline)) {
+      if (isCancelled?.call() == true) break;
+      attempt++;
+      try {
+        final checked = await checkGatewayTransactionStatus(
+          paymentId: paymentId,
+          providerCode: initialResult.providerCode,
+          amount: initialResult.amount,
+          externalId: initialResult.externalId,
+          currency: initialResult.currency,
+          notifyOnTerminal: true,
+        );
+        if (isCancelled?.call() == true) break;
+        latest = initialResult.mergeWithStatus(checked);
+        onStatusUpdate?.call(latest, attempt);
+        if (latest.isSuccess || latest.isFailed) {
+          return latest;
+        }
+      } catch (e) {
+        debugPrint('Gateway status poll attempt $attempt failed for $paymentId: $e');
+        if (isCancelled?.call() == true) break;
+        final lowerErr = e.toString().toLowerCase();
+        if (lowerErr.contains('not found') || lowerErr.contains('http 404') || lowerErr.contains('http 400')) {
+          break;
+        }
+        onStatusUpdate?.call(latest, attempt);
+      }
+
+      if (isCancelled?.call() == true || !DateTime.now().isBefore(deadline)) {
+        break;
+      }
+      await Future.delayed(pollInterval);
+    }
+
+    return latest;
+  }
+
+  /// Continues checking `POST /api/v1/payment-gateways/status` in the background
+  /// for a pending transaction so the user is notified when it succeeds or fails.
+  void startBackgroundGatewayStatusMonitor(
+    GatewayCollectResult initialResult, {
+    Duration pollInterval = const Duration(seconds: 6),
+    Duration maxDuration = const Duration(minutes: 3),
+    Future<void> Function(GatewayCollectResult finalResult)? onTerminalStatus,
+  }) {
+    final paymentId = initialResult.paymentId?.trim();
+    if (paymentId == null || paymentId.isEmpty) return;
+    if (initialResult.isSuccess || initialResult.isFailed) {
+      notifyGatewayTerminalStatus(initialResult);
+      return;
+    }
+    if (onTerminalStatus != null) {
+      _backgroundMonitorCallbacks.putIfAbsent(paymentId, () => []).add(onTerminalStatus);
+    }
+    if (_activeBackgroundStatusMonitors.contains(paymentId)) return;
+    _activeBackgroundStatusMonitors.add(paymentId);
+
+    Future<void>(() async {
+      try {
+        final finalResult = await pollGatewayTransactionStatus(
+          initialResult: initialResult,
+          initialDelay: pollInterval,
+          pollInterval: pollInterval,
+          maxDuration: maxDuration,
+        );
+        if (finalResult.isSuccess || finalResult.isFailed) {
+          final callbacks = List<Future<void> Function(GatewayCollectResult)>.from(
+            _backgroundMonitorCallbacks[paymentId] ?? const [],
+          );
+          for (final cb in callbacks) {
+            try {
+              await cb(finalResult);
+            } catch (e) {
+              debugPrint('Background gateway callback error for $paymentId: $e');
+            }
+          }
+        }
+      } catch (e) {
+        debugPrint('Background gateway status monitor error for $paymentId: $e');
+      } finally {
+        _activeBackgroundStatusMonitors.remove(paymentId);
+        _backgroundMonitorCallbacks.remove(paymentId);
+      }
+    });
+  }
   // Accommodation State
   List<Room> rooms = [];
   List<RoomCategoryModel> roomCategories = [];
@@ -1376,35 +2037,137 @@ class AppState extends ChangeNotifier {
 
   Future<void> fetchRoomCategories() async {
     try {
-      final response = await _httpGetWithFallback('/api/v1/accommodation/categories');
-      if (response.statusCode == 200) {
-        final List<dynamic> data = jsonDecode(response.body);
-        if (data.isNotEmpty) {
-          roomCategories = data.map((json) => RoomCategoryModel.fromJson(json)).toList();
-          rooms = roomCategories.map((cat) => Room(
-            id: cat.id.toString(),
-            name: cat.name,
-            description: cat.description,
-            rating: 0.0,
-            reviewsCount: 0,
-            pricePerNight: cat.baseRate,
-            imageUrl: cat.imageUrl,
-            galleryImages: cat.galleryImages,
-            amenities: cat.amenities,
-            rawAmenitiesGrouped: cat.rawAmenitiesGrouped,
-            capacity: cat.maxOccupancy,
-            size: cat.roomSize,
-            bedType: cat.bedType,
-            isAvailable: cat.availableCount > 0,
-            categoryId: cat.id,
-            categoryName: cat.name,
-            availableRates: cat.availableRates,
-            policies: cat.policies,
-          )).toList();
+      if (_accessToken != null) {
+        final response = await _httpGetWithFallback(
+          '/api/v1/accommodation/categories',
+          headers: {
+            'Accept': 'application/json',
+            'Authorization': 'Bearer $_accessToken',
+          },
+        );
+        if (response.statusCode == 200) {
+          final List<dynamic> data = jsonDecode(response.body);
+          if (data.isNotEmpty) {
+            roomCategories = data
+                .whereType<Map>()
+                .map((json) => RoomCategoryModel.fromJson(Map<String, dynamic>.from(json)))
+                .toList();
+            rooms = roomCategories.map((cat) => Room(
+              id: cat.id.toString(),
+              name: cat.name,
+              description: cat.description,
+              rating: 0.0,
+              reviewsCount: 0,
+              pricePerNight: cat.baseRate,
+              imageUrl: cat.imageUrl,
+              galleryImages: cat.galleryImages,
+              amenities: cat.amenities,
+              rawAmenitiesGrouped: cat.rawAmenitiesGrouped,
+              capacity: cat.maxOccupancy,
+              size: cat.roomSize,
+              bedType: cat.bedType,
+              isAvailable: cat.availableCount > 0,
+              categoryId: cat.id,
+              categoryName: cat.name,
+              availableRates: cat.availableRates,
+              policies: cat.policies,
+            )).toList();
+            return;
+          }
+        }
+      }
+
+      // Public fallback for guests browsing before sign-in (or if /categories is unavailable):
+      // GET /api/v1/accommodation/rooms?check_in=...&check_out=... is public and returns available rooms.
+      final now = DateTime.now();
+      final tomorrow = now.add(const Duration(days: 1));
+      String fmt(DateTime d) =>
+          '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+      final publicResp = await _httpGetWithFallback(
+        '/api/v1/accommodation/rooms?check_in=${fmt(now)}&check_out=${fmt(tomorrow)}',
+        headers: {
+          'Accept': 'application/json',
+          if (_accessToken != null) 'Authorization': 'Bearer $_accessToken',
+        },
+      );
+      if (publicResp.statusCode == 200) {
+        final List<dynamic> rawRooms = jsonDecode(publicResp.body);
+        final mappedPhysical = rawRooms
+            .whereType<Map>()
+            .map((m) => Map<String, dynamic>.from(m))
+            .toList();
+        if (mappedPhysical.isNotEmpty) {
+          physicalRooms = mappedPhysical;
+          final Map<int, List<Map<String, dynamic>>> byCategory = {};
+          for (final rm in mappedPhysical) {
+            final int catId = int.tryParse(rm['room_category_id']?.toString() ?? '') ?? 0;
+            byCategory.putIfAbsent(catId, () => []).add(rm);
+          }
+
+          final fallbackImages = [
+            'https://images.unsplash.com/photo-1618773928121-c32242e63f39?auto=format&fit=crop&w=800&q=80',
+            'https://images.unsplash.com/photo-1590490360182-c33d57733427?auto=format&fit=crop&w=800&q=80',
+            'https://images.unsplash.com/photo-1582719478250-c89cae4dc85b?auto=format&fit=crop&w=800&q=80',
+          ];
+
+          int idx = 0;
+          final List<Room> derivedRooms = [];
+          byCategory.forEach((catId, unitList) {
+            final namedUnit = unitList.firstWhere(
+              (u) => (u['room_name']?.toString().trim().isNotEmpty ?? false),
+              orElse: () => unitList.first,
+            );
+            final rawName = namedUnit['room_name']?.toString().trim() ?? '';
+            final floor = namedUnit['floor']?.toString().trim() ?? '';
+            final building = namedUnit['building']?.toString().trim() ?? '';
+            final wing = namedUnit['wing']?.toString().trim() ?? '';
+            final displayName = rawName.isNotEmpty
+                ? rawName
+                : (floor.isNotEmpty ? 'Luxury Residence — $floor' : 'Luxury Residence Suite');
+
+            final locationBits = [
+              if (building.isNotEmpty) building,
+              if (wing.isNotEmpty) wing,
+              if (floor.isNotEmpty) floor,
+            ].join(' • ');
+            final availUnits = unitList
+                .where((u) => (u['room_status']?.toString().toLowerCase() ?? 'available') == 'available')
+                .length;
+
+            final desc = [
+              if (locationBits.isNotEmpty) locationBits,
+              '$availUnits ${availUnits == 1 ? 'suite' : 'suites'} currently available at Seyeya Courts.',
+            ].join(' — ');
+
+            derivedRooms.add(Room(
+              id: catId > 0 ? catId.toString() : (namedUnit['room_id'] ?? namedUnit['id'] ?? idx).toString(),
+              name: displayName,
+              description: desc,
+              rating: 4.8,
+              reviewsCount: 0,
+              pricePerNight: 250000.0,
+              imageUrl: fallbackImages[idx % fallbackImages.length],
+              amenities: const ['Free Wi-Fi', 'Air Conditioning', 'Private Bathroom', 'Smart TV'],
+              capacity: 2,
+              size: '45 m²',
+              bedType: 'King Bed',
+              isAvailable: availUnits > 0,
+              categoryId: catId > 0 ? catId : null,
+              categoryName: displayName,
+            ));
+            idx++;
+          });
+
+          if (derivedRooms.isNotEmpty) {
+            rooms = derivedRooms;
+          }
         }
       }
     } catch (e) {
-      debugPrint("Error fetching room categories: $e");
+      if (kDebugMode) {
+        debugPrint('Error fetching room categories: $e');
+      }
     }
   }
 
@@ -1508,25 +2271,34 @@ class AppState extends ChangeNotifier {
   Future<void> fetchRooms({bool showLoadingSpinner = true}) async {
     if (showLoadingSpinner) {
       isLoadingRooms = true;
-      notifyListeners();
+      notifyListenersSafe();
     }
 
     try {
       await fetchRoomCategories();
-      try {
-        final roomsResp = await _httpGetWithFallback('/api/v1/accommodation/rooms/all');
-        if (roomsResp.statusCode == 200) {
-          final List<dynamic> rmList = jsonDecode(roomsResp.body);
-          physicalRooms = rmList.whereType<Map>().map((m) => Map<String, dynamic>.from(m)).toList();
+      if (_accessToken != null) {
+        try {
+          final roomsResp = await _httpGetWithFallback(
+            '/api/v1/accommodation/rooms/all',
+            headers: {'Authorization': 'Bearer $_accessToken'},
+          );
+          if (roomsResp.statusCode == 200) {
+            final List<dynamic> rmList = jsonDecode(roomsResp.body);
+            physicalRooms = rmList.whereType<Map>().map((m) => Map<String, dynamic>.from(m)).toList();
+          }
+        } catch (e) {
+          if (kDebugMode) {
+            debugPrint('Error fetching physical rooms: $e');
+          }
         }
-      } catch (e) {
-        debugPrint("Error fetching physical rooms: $e");
       }
     } catch (e) {
-      debugPrint("Error in fetchRooms: $e");
+      if (kDebugMode) {
+        debugPrint('Error in fetchRooms: $e');
+      }
     } finally {
       isLoadingRooms = false;
-      notifyListeners();
+      notifyListenersSafe();
     }
   }
 
@@ -1642,7 +2414,7 @@ class AppState extends ChangeNotifier {
   Future<void> fetchMenu({bool showLoadingSpinner = true}) async {
     if (showLoadingSpinner) {
       isLoadingMenu = true;
-      notifyListeners();
+      notifyListenersSafe();
     }
 
     try {
@@ -1660,17 +2432,18 @@ class AppState extends ChangeNotifier {
 
         categories = catJson.map((json) => MenuCategory.fromJson(json)).toList();
         menu = itemJson.map((json) => FoodItem.fromJson(json)).toList();
-      } else {
+      } else if (kDebugMode) {
         debugPrint("Failed to load menu: categories status ${categoriesResponse.statusCode}, items status ${itemsResponse.statusCode}");
       }
     } catch (e) {
-      debugPrint("Error fetching menu from backend: $e");
-      // Falls back to mock data
+      if (kDebugMode) {
+        debugPrint("Error fetching menu: $e");
+      }
     } finally {
       if (showLoadingSpinner) {
         isLoadingMenu = false;
       }
-      notifyListeners();
+      notifyListenersSafe();
     }
   }
 
@@ -1684,20 +2457,33 @@ class AppState extends ChangeNotifier {
     String? specialRequests,
     List<Map<String, dynamic>>? guestDetails,
     double? totalPrice,
+    bool paidOnline = false,
+    double? amountPaid,
+    String? paymentMethod,
+    String? gatewayPaymentId,
   }) async {
+    if (!_isLoggedIn || _accessToken == null) {
+      throw Exception('Please sign in to place a room reservation.');
+    }
+    if (userProfile.customerId == null) {
+      await fetchUserProfile(triggerBookingsSync: false);
+    }
+    final custId = userProfile.customerId;
+    if (custId == null) {
+      throw Exception('Unable to verify your customer profile. Please sign in again.');
+    }
+
     final totalNights = checkOut.difference(checkIn).inDays;
     final finalNights = totalNights <= 0 ? 1 : totalNights;
     final calculatedTotal = totalPrice ?? (room.pricePerNight * finalNights);
-    final bookingRef = "ROOM-${_generateRandomRef()}";
-    final custId = userProfile.customerId ?? 1;
 
     try {
       final headers = {
         'Content-Type': 'application/json',
-        if (_accessToken != null) 'Authorization': 'Bearer $_accessToken',
+        'Authorization': 'Bearer $_accessToken',
       };
-      final checkInStr = "${checkIn.year}-${checkIn.month.toString().padLeft(2, '0')}-${checkIn.day.toString().padLeft(2, '0')}";
-      final checkOutStr = "${checkOut.year}-${checkOut.month.toString().padLeft(2, '0')}-${checkOut.day.toString().padLeft(2, '0')}";
+      final checkInStr = BookingPayloadBuilder.formatIsoDate(checkIn);
+      final checkOutStr = BookingPayloadBuilder.formatIsoDate(checkOut);
       final String cleanIdDigits = room.id.replaceAll(RegExp(r'\D'), '');
       final int? parsedDigits = cleanIdDigits.isNotEmpty ? int.tryParse(cleanIdDigits) : null;
       final int catId = room.categoryId ?? parsedDigits ?? int.tryParse(room.id) ?? 1;
@@ -1716,39 +2502,82 @@ class AppState extends ChangeNotifier {
         }
       }
 
-      final body = jsonEncode({
-        'customer_id': custId,
-        'room_category_id': catId,
-        if (physicalRoomId != null) 'room_id': physicalRoomId,
-        'check_in_date': checkInStr,
-        'check_out_date': checkOutStr,
-        'num_adults': guests,
-        'num_children': numChildren,
-        'special_requests': specialRequests,
-        'total_amount': calculatedTotal,
-        'reservation_status': 'CONFIRMED',
-        if (guestDetails != null && guestDetails.isNotEmpty) 'guests': guestDetails,
-      });
+      final notesParts = <String>[
+        if (specialRequests != null && specialRequests.trim().isNotEmpty)
+          specialRequests.trim(),
+        if (paymentMethod != null && paymentMethod.trim().isNotEmpty)
+          'Payment: ${paymentMethod.trim()}${gatewayPaymentId != null && gatewayPaymentId.trim().isNotEmpty ? ' (Ref: ${gatewayPaymentId.trim()})' : ''}',
+      ];
+
+      final payload = BookingPayloadBuilder.buildRoomReservationPayload(
+        customerId: custId,
+        roomCategoryId: catId,
+        physicalRoomId: physicalRoomId,
+        checkIn: checkIn,
+        checkOut: checkOut,
+        numAdults: guests,
+        numChildren: numChildren,
+        specialRequests: notesParts.isNotEmpty ? notesParts.join(' • ') : null,
+        guestDetails: guestDetails,
+        paidOnline: paidOnline,
+      );
 
       final response = await _httpPostWithFallback(
         '/api/v1/accommodation/reservations',
         headers: headers,
-        body: body,
+        body: jsonEncode(payload),
         timeoutPerHost: const Duration(seconds: 30),
       );
-      debugPrint("Reservation response (${response.statusCode}): ${response.body}");
+      if (kDebugMode) {
+        debugPrint('Reservation response (HTTP ${response.statusCode})');
+      }
 
       if (response.statusCode == 200 || response.statusCode == 201) {
-        final data = jsonDecode(response.body);
-        final serverReservation = RoomReservation.fromJson(data, rooms, fallbackRoom: room);
+        var data = jsonDecode(response.body) as Map<String, dynamic>;
+        var serverReservation = RoomReservation.fromJson(data, rooms, fallbackRoom: room);
+
+        // If payment was verified online via Mobile Money or Card, immediately persist
+        // amount_paid and payment_status="Paid" via PATCH /accommodation/reservations/{id}.
+        final double verifiedPaid = paidOnline ? (amountPaid ?? calculatedTotal) : 0.0;
+        final int? createdResId = int.tryParse(serverReservation.id);
+        if (paidOnline && verifiedPaid > 0 && createdResId != null) {
+          try {
+            final effectiveTotal = serverReservation.totalPrice > 0
+                ? serverReservation.totalPrice
+                : calculatedTotal;
+            final patchPayload = BookingPayloadBuilder.buildRoomPaymentPatchPayload(
+              totalAmount: effectiveTotal,
+              amountPaid: verifiedPaid,
+            );
+            final patchResponse = await _httpPatchWithFallback(
+              '/api/v1/accommodation/reservations/$createdResId',
+              headers: headers,
+              body: jsonEncode(patchPayload),
+              timeoutPerHost: const Duration(seconds: 25),
+            );
+            if (patchResponse.statusCode == 200) {
+              data = jsonDecode(patchResponse.body) as Map<String, dynamic>;
+              serverReservation = RoomReservation.fromJson(data, rooms, fallbackRoom: room);
+            }
+          } catch (e) {
+            if (kDebugMode) {
+              debugPrint('Room reservation payment PATCH failed: $e');
+            }
+          }
+        }
+
+        roomReservations.removeWhere((r) => r.id == serverReservation.id);
         roomReservations.insert(0, serverReservation);
-        notifyListeners();
+        notifyListenersSafe();
+
+        // Synchronize reservations list directly with DB
+        await fetchRoomReservations();
 
         addNotification(
           AppNotification(
             id: 'res-${serverReservation.id}',
-            title: 'Suite Reservation Confirmed!',
-            message: 'Your stay in ${room?.name ?? "Luxury Residence"} is confirmed from $checkInStr to $checkOutStr.',
+            title: paidOnline ? 'Suite Reservation Confirmed!' : 'Suite Reservation Submitted!',
+            message: 'Your stay in ${room.name} is booked from $checkInStr to $checkOutStr.',
             category: 'ROOM',
             priority: 'HIGH',
             channel: 'PUSH',
@@ -1760,16 +2589,24 @@ class AppState extends ChangeNotifier {
         );
 
         return serverReservation;
-      } else {
-        String detailMessage = "Failed to place reservation (${response.statusCode}).";
-        try {
-          final errJson = jsonDecode(response.body);
-          if (errJson is Map && errJson['detail'] != null) {
-            detailMessage = errJson['detail'].toString();
-          }
-        } catch (_) {}
-        throw Exception(detailMessage);
       }
+
+      if (response.statusCode == 401) {
+        logout();
+        throw Exception('Your session has expired. Please sign in again.');
+      }
+
+      String detailMessage = "Unable to complete your reservation right now. Please try again shortly.";
+      try {
+        final errJson = jsonDecode(response.body);
+        if (errJson is Map && errJson['detail'] != null) {
+          detailMessage = _sanitizeBackendErrorDetail(
+            errJson['detail'].toString(),
+            detailMessage,
+          );
+        }
+      } catch (_) {}
+      throw Exception(detailMessage);
     } catch (e) {
       debugPrint("Error creating backend reservation: $e");
       rethrow;
@@ -1777,10 +2614,13 @@ class AppState extends ChangeNotifier {
   }
 
   void notifyListenersSafe() {
+    if (_isDisposed) return;
     final phase = SchedulerBinding.instance.schedulerPhase;
     if (phase == SchedulerPhase.persistentCallbacks || phase == SchedulerPhase.transientCallbacks) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        notifyListeners();
+        if (!_isDisposed) {
+          notifyListeners();
+        }
       });
     } else {
       notifyListeners();
@@ -1788,11 +2628,23 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> fetchRoomReservations({bool isBackgroundSync = false}) async {
-    if (!_isLoggedIn && roomReservations.isEmpty) {
+    if (!_isLoggedIn || _accessToken == null) {
+      if (roomReservations.isNotEmpty) {
+        roomReservations.clear();
+        notifyListenersSafe();
+      }
       return;
     }
+    if (userProfile.customerId == null) {
+      await fetchUserProfile(triggerBookingsSync: false);
+      if (!_isLoggedIn || _accessToken == null) return;
+    }
     final int? custId = userProfile.customerId;
-    final String path = (_isLoggedIn && custId != null) 
+    final currentEmailCheck = userProfile.email.trim().toLowerCase();
+    if (custId == null && currentEmailCheck.isEmpty) {
+      return;
+    }
+    final String path = custId != null
         ? '/api/v1/accommodation/reservations?customer_id=$custId'
         : '/api/v1/accommodation/reservations';
 
@@ -1803,25 +2655,32 @@ class AppState extends ChangeNotifier {
 
       // Build physical room_id -> room_category_id mapping
       final Map<int, int> roomIdToCatIdMap = {};
-      try {
-        final roomsResp = await _httpGetWithFallback('/api/v1/accommodation/rooms/all');
-        if (roomsResp.statusCode == 200) {
-          final List<dynamic> rmList = jsonDecode(roomsResp.body);
-          physicalRooms = rmList.whereType<Map>().map((m) => Map<String, dynamic>.from(m)).toList();
-          for (var rm in rmList) {
-            if (rm is Map) {
-              final String? rIdStr = (rm['room_id'] ?? rm['id'])?.toString();
-              final String? cIdStr = rm['room_category_id']?.toString();
-              final int? rId = rIdStr != null ? int.tryParse(rIdStr) : null;
-              final int? cId = cIdStr != null ? int.tryParse(cIdStr) : null;
-              if (rId != null && cId != null) {
-                roomIdToCatIdMap[rId] = cId;
+      if (_accessToken != null) {
+        try {
+          final roomsResp = await _httpGetWithFallback(
+            '/api/v1/accommodation/rooms/all',
+            headers: {'Authorization': 'Bearer $_accessToken'},
+          );
+          if (roomsResp.statusCode == 200) {
+            final List<dynamic> rmList = jsonDecode(roomsResp.body);
+            physicalRooms = rmList.whereType<Map>().map((m) => Map<String, dynamic>.from(m)).toList();
+            for (var rm in rmList) {
+              if (rm is Map) {
+                final String? rIdStr = (rm['room_id'] ?? rm['id'])?.toString();
+                final String? cIdStr = rm['room_category_id']?.toString();
+                final int? rId = rIdStr != null ? int.tryParse(rIdStr) : null;
+                final int? cId = cIdStr != null ? int.tryParse(cIdStr) : null;
+                if (rId != null && cId != null) {
+                  roomIdToCatIdMap[rId] = cId;
+                }
               }
             }
           }
+        } catch (e) {
+          if (kDebugMode) {
+            debugPrint("Error fetching physical rooms mapping: $e");
+          }
         }
-      } catch (e) {
-        debugPrint("Error fetching physical rooms mapping: $e");
       }
 
       final headers = {
@@ -1904,32 +2763,62 @@ class AppState extends ChangeNotifier {
 
   // Food Order Actions
   Future<void> fetchFoodOrders({bool isBackgroundSync = false}) async {
-    // If not logged in and no food orders, nothing to fetch
-    if (!_isLoggedIn && foodOrders.isEmpty) {
+    // Strictly require an authenticated user — never show unauthenticated or another user's orders
+    if (!_isLoggedIn || _accessToken == null) {
+      if (foodOrders.isNotEmpty) {
+        foodOrders.clear();
+        _lastKnownFoodOrderStatuses.clear();
+        notifyListenersSafe();
+      }
       return;
     }
 
+    // Ensure the true DB customer_id is resolved before querying orders
+    if (userProfile.customerId == null) {
+      await fetchUserProfile(triggerBookingsSync: false);
+      if (_isDisposed || !_isLoggedIn || _accessToken == null) return;
+    }
+
+    // Ensure menu catalog is loaded so dish names/images/prices resolve cleanly
+    if (menu.isEmpty) {
+      await fetchMenu(showLoadingSpinner: false);
+      if (_isDisposed || !_isLoggedIn || _accessToken == null) return;
+    }
+
     final int? custId = userProfile.customerId;
-    final String path = (_isLoggedIn && custId != null) 
+    final String currentEmail = userProfile.email.trim().toLowerCase();
+    if (custId == null && currentEmail.isEmpty) {
+      if (foodOrders.isNotEmpty) {
+        foodOrders.clear();
+        notifyListenersSafe();
+      }
+      return;
+    }
+
+    final String path = custId != null
         ? '/api/v1/restaurant/orders?customer_id=$custId'
         : '/api/v1/restaurant/orders';
 
     try {
-      final headers = {
+      final headers = <String, String>{
         'Accept': 'application/json',
-        'Authorization': 'Bearer ${_accessToken ?? "mock-jwt-token"}',
+        'Authorization': 'Bearer $_accessToken',
       };
-      
+
       final response = await _httpGetWithFallback(
         path,
         headers: headers,
         timeoutPerHost: const Duration(seconds: 15),
       );
-      
+
+      if (response.statusCode == 401) {
+        logout();
+        return;
+      }
+
       if (response.statusCode == 200) {
         final List<dynamic> ordersJson = jsonDecode(response.body);
         final currentCustId = userProfile.customerId;
-        final currentEmail = userProfile.email.trim().toLowerCase();
 
         // Build a lookup map of previously known statuses
         final Map<String, String> previousStatuses = Map.from(_lastKnownFoodOrderStatuses);
@@ -1946,23 +2835,23 @@ class AppState extends ChangeNotifier {
           final mapItem = Map<String, dynamic>.from(orderJson);
           final order = FoodOrder.fromJson(mapItem, menu);
 
-          final itemCustId = order.customerId ?? (mapItem['customer_id'] is int ? mapItem['customer_id'] as int : int.tryParse(mapItem['customer_id']?.toString() ?? ''));
+          final itemCustId = order.customerId ??
+              (mapItem['customer_id'] is int
+                  ? mapItem['customer_id'] as int
+                  : int.tryParse(mapItem['customer_id']?.toString() ?? ''));
           final custMap = mapItem['customer'] is Map ? Map<String, dynamic>.from(mapItem['customer']) : null;
           final itemEmail = (custMap?['email'] ?? mapItem['customer_email'] ?? mapItem['email'] ?? '').toString().trim().toLowerCase();
 
+          // Strict per-user isolation: match logged-in customer's DB customer_id (or email if customer_id absent)
           bool belongsToUser = false;
-          if (_isLoggedIn) {
-            if (currentCustId != null && itemCustId != null && itemCustId == currentCustId) {
-              belongsToUser = true;
-            } else if (currentEmail.isNotEmpty && itemEmail.isNotEmpty && itemEmail == currentEmail) {
-              belongsToUser = true;
+          if (currentCustId != null) {
+            if (itemCustId != null) {
+              belongsToUser = itemCustId == currentCustId;
+            } else if (currentEmail.isNotEmpty && itemEmail.isNotEmpty) {
+              belongsToUser = itemEmail == currentEmail;
             }
-          } else {
-            // For guest, match by order ID or reference in local foodOrders
-            final existingMatch = foodOrders.any((o) => o.id == order.id || (o.orderReference.isNotEmpty && o.orderReference == order.orderReference));
-            if (existingMatch) {
-              belongsToUser = true;
-            }
+          } else if (currentEmail.isNotEmpty && itemEmail.isNotEmpty) {
+            belongsToUser = itemEmail == currentEmail;
           }
 
           if (belongsToUser) {
@@ -1998,11 +2887,12 @@ class AppState extends ChangeNotifier {
           }
         }
 
-        if (updatedList.isNotEmpty) {
-          foodOrders.clear();
-          foodOrders.addAll(updatedList);
-          notifyListenersSafe();
-        }
+        // Sort newest-first and ALWAYS synchronize exactly with DB records for this user
+        updatedList.sort((a, b) => b.orderTime.compareTo(a.orderTime));
+        foodOrders
+          ..clear()
+          ..addAll(updatedList);
+        notifyListenersSafe();
       }
     } catch (e) {
       debugPrint("Error fetching food orders: $e");
@@ -2036,11 +2926,24 @@ class AppState extends ChangeNotifier {
     String destinationDetail, {
     double? deliveryLat,
     double? deliveryLng,
+    double? deliveryCharge,
     double? amountPaid,
     String? paymentMethod,
     String? paymentStatus,
+    String? orderMadeBy,
+    String? specialInstructions,
   }) async {
-    final custId = userProfile.customerId ?? 1;
+    if (!_isLoggedIn || _accessToken == null) {
+      throw Exception('Please sign in to place a food order.');
+    }
+    if (userProfile.customerId == null) {
+      await fetchUserProfile(triggerBookingsSync: false);
+    }
+    final custId = userProfile.customerId;
+    if (custId == null) {
+      throw Exception('Unable to verify your customer profile. Please sign in again.');
+    }
+
     final List<Map<String, dynamic>> itemsList = [];
     for (var item in cart) {
       final List<Map<String, dynamic>> extrasList = [];
@@ -2050,8 +2953,10 @@ class AppState extends ChangeNotifier {
           "quantity": 1,
         });
       }
+      final parsedMenuId = int.tryParse(item.foodItem.id);
+      if (parsedMenuId == null) continue;
       itemsList.add({
-        "menu_item_id": int.tryParse(item.foodItem.id) ?? 1,
+        "menu_item_id": parsedMenuId,
         "quantity": item.quantity,
         "special_notes": item.notes,
         "choice_id": item.selectedChoice?.id,
@@ -2060,55 +2965,64 @@ class AppState extends ChangeNotifier {
       });
     }
 
-    final body = jsonEncode({
-      "customer_id": custId,
-      "seating_location": deliveryMethod,
-      "delivery_option": deliveryMethod == "For Delivery" ? "Outside" : "Premises",
-      "delivery_address": destinationDetail,
-      if (deliveryLat != null) "delivery_lat": deliveryLat,
-      if (deliveryLng != null) "delivery_lng": deliveryLng,
-      if (amountPaid != null) "amount_paid": amountPaid,
-      if (paymentMethod != null) "payment_method": paymentMethod,
-      if (paymentStatus != null) "payment_status": paymentStatus,
-      "items": itemsList,
-    });
+    if (itemsList.isEmpty) {
+      throw Exception('Your cart has no valid menu items.');
+    }
+
+    final payload = BookingPayloadBuilder.buildRestaurantOrderPayload(
+      customerId: custId,
+      deliveryMethod: deliveryMethod,
+      destinationDetail: destinationDetail,
+      items: itemsList,
+      deliveryLat: deliveryLat,
+      deliveryLng: deliveryLng,
+      deliveryCharge: deliveryCharge,
+      amountPaid: amountPaid ?? 0.0,
+      paymentStatus: paymentStatus ?? 'Pending',
+      orderMadeBy: (orderMadeBy != null && orderMadeBy.trim().isNotEmpty)
+          ? orderMadeBy.trim()
+          : userProfile.name,
+      specialInstructions: specialInstructions ??
+          (paymentMethod != null && paymentMethod.trim().isNotEmpty
+              ? 'Payment Method: ${paymentMethod.trim()}'
+              : null),
+    );
 
     final headers = {
       'Content-Type': 'application/json',
-      if (_accessToken != null) 'Authorization': 'Bearer $_accessToken',
+      'Authorization': 'Bearer $_accessToken',
     };
 
-    final savedCart = List<CartItem>.from(cart);
-
     try {
-      debugPrint("🚀 [FOOD ORDER REQUEST] -> POST /api/v1/restaurant/orders");
-      debugPrint("   Payload: $body");
-
       final response = await _httpPostWithFallback(
         '/api/v1/restaurant/orders',
         headers: headers,
-        body: body,
+        body: jsonEncode(payload),
         timeoutPerHost: const Duration(seconds: 30),
       );
 
-      debugPrint("📥 [FOOD ORDER RESPONSE] (HTTP ${response.statusCode}): ${response.body}");
+      if (kDebugMode) {
+        debugPrint('Food order response (HTTP ${response.statusCode})');
+      }
 
       if (response.statusCode == 200 || response.statusCode == 201) {
         final orderJson = jsonDecode(response.body);
         final newOrder = FoodOrder.fromJson(orderJson, menu);
-        
+
+        foodOrders.removeWhere((o) => o.id == newOrder.id);
         foodOrders.insert(0, newOrder);
-        _lastKnownFoodOrderStatuses[newOrder.id] = (newOrder.rawStatus.isNotEmpty ? newOrder.rawStatus : newOrder.status).trim().toLowerCase();
-        notifyListeners();
-        
-        // Fetch user food orders to keep history in sync with DB
-        fetchFoodOrders();
+        _lastKnownFoodOrderStatuses[newOrder.id] =
+            (newOrder.rawStatus.isNotEmpty ? newOrder.rawStatus : newOrder.status).trim().toLowerCase();
+        notifyListenersSafe();
+
+        // Synchronize immediately with DB records for this customer
+        await fetchFoodOrders();
 
         addNotification(
           AppNotification(
             id: 'food-${newOrder.id}',
             title: 'Kitchen Order Placed!',
-            message: 'Order #${newOrder.orderReference ?? newOrder.id} has been submitted to the executive kitchen.',
+            message: 'Order #${newOrder.orderReference.isNotEmpty ? newOrder.orderReference : newOrder.id} has been submitted to the executive kitchen.',
             category: 'DINING',
             priority: 'HIGH',
             channel: 'PUSH',
@@ -2120,101 +3034,68 @@ class AppState extends ChangeNotifier {
         );
 
         return newOrder;
-      } else {
-        debugPrint("⚠️ [FOOD ORDER REJECTED] HTTP ${response.statusCode}: ${response.body}");
       }
+
+      if (response.statusCode == 401) {
+        logout();
+        throw Exception('Your session has expired. Please sign in again.');
+      }
+
+      String detailMessage = 'Unable to place your order right now. Please try again shortly.';
+      try {
+        final errJson = jsonDecode(response.body);
+        if (errJson is Map && errJson['detail'] != null) {
+          detailMessage = _sanitizeBackendErrorDetail(
+            errJson['detail'].toString(),
+            detailMessage,
+          );
+        }
+      } catch (_) {}
+      throw Exception(detailMessage);
     } catch (e) {
       debugPrint("❌ Error placing food order on backend: $e");
+      rethrow;
     }
-
-    // Fallback: create order locally so user experience is never blocked!
-    final itemsInclusiveTotal = savedCart.fold(0.0, (sum, item) => sum + item.totalPrice);
-    final tax = calculateInclusiveVat(itemsInclusiveTotal);
-    final netSub = calculateNetSubtotal(itemsInclusiveTotal);
-    final localOrder = FoodOrder(
-      id: "ord_${DateTime.now().millisecondsSinceEpoch}",
-      items: savedCart,
-      orderTime: DateTime.now(),
-      deliveryMethod: deliveryMethod,
-      destinationDetail: destinationDetail,
-      subtotal: netSub,
-      deliveryFee: 0.0,
-      taxAmount: tax,
-      totalPrice: itemsInclusiveTotal,
-      orderReference: "FOOD-${_generateRandomRef()}",
-      status: "Preparing",
-      amountPaid: amountPaid ?? 0.0,
-      balanceDue: double.parse((itemsInclusiveTotal - (amountPaid ?? 0.0)).toStringAsFixed(2)),
-      paymentStatus: paymentStatus ?? (amountPaid != null && amountPaid > 0 ? "Partially Paid" : "Pending"),
-    );
-    foodOrders.insert(0, localOrder);
-    _lastKnownFoodOrderStatuses[localOrder.id] = localOrder.status.trim().toLowerCase();
-    notifyListeners();
-
-    addNotification(
-      AppNotification(
-        id: 'food-${localOrder.id}',
-        title: 'Kitchen Order Placed!',
-        message: 'Order #${localOrder.orderReference} has been submitted to the kitchen.',
-        category: 'DINING',
-        priority: 'HIGH',
-        channel: 'PUSH',
-        createdAt: DateTime.now(),
-        referenceType: 'restaurant_order',
-        referenceId: localOrder.id,
-      ),
-      showPush: true,
-    );
-
-    return localOrder;
   }
 
   Future<bool> updateFoodOrderPayment(String orderId, double amountPaid, String paymentStatus) async {
     final intId = int.tryParse(orderId);
-    if (intId != null) {
-      try {
-        final body = jsonEncode({
-          "amount_paid": amountPaid,
-          "payment_status": paymentStatus,
-        });
-        final headers = {
-          'Content-Type': 'application/json',
-          if (_accessToken != null) 'Authorization': 'Bearer $_accessToken',
-        };
-        final response = await _httpPatchWithFallback(
-          '/api/v1/restaurant/orders/$intId',
-          headers: headers,
-          body: body,
-        );
-        if (response.statusCode == 200) {
-          debugPrint("✅ [FOOD ORDER PAYMENT UPDATED] Order #$intId -> $paymentStatus (Paid: $amountPaid)");
-        }
-      } catch (e) {
-        debugPrint("❌ Error updating food order payment: $e");
-      }
-    } else {
-      final idx = foodOrders.indexWhere((o) => o.id == orderId);
-      if (idx != -1) {
-        final o = foodOrders[idx];
-        foodOrders[idx] = FoodOrder(
-          id: o.id,
-          items: o.items,
-          orderTime: o.orderTime,
-          deliveryMethod: o.deliveryMethod,
-          destinationDetail: o.destinationDetail,
-          subtotal: o.subtotal,
-          deliveryFee: o.deliveryFee,
-          taxAmount: o.taxAmount,
-          totalPrice: o.totalPrice,
-          orderReference: o.orderReference,
-          status: o.status,
-          amountPaid: amountPaid,
-          balanceDue: (o.totalPrice - amountPaid).clamp(0.0, double.infinity),
-          paymentStatus: paymentStatus,
-        );
-        notifyListeners();
-      }
+    if (intId == null) {
+      throw Exception('Invalid order reference for payment update.');
     }
+    if (!_isLoggedIn || _accessToken == null) {
+      throw Exception('Please sign in to update your order payment.');
+    }
+
+    final body = jsonEncode({
+      "amount_paid": double.parse(amountPaid.toStringAsFixed(2)),
+      "payment_status": paymentStatus,
+    });
+    final headers = {
+      'Content-Type': 'application/json',
+      'Authorization': 'Bearer $_accessToken',
+    };
+    final response = await _httpPatchWithFallback(
+      '/api/v1/restaurant/orders/$intId',
+      headers: headers,
+      body: body,
+    );
+
+    if (response.statusCode == 401) {
+      logout();
+      throw Exception('Your session has expired. Please sign in again.');
+    }
+    if (response.statusCode != 200) {
+      String detail = 'Unable to update order payment status right now. Please try again shortly.';
+      try {
+        final err = jsonDecode(response.body);
+        if (err is Map && err['detail'] != null) {
+          detail = _sanitizeBackendErrorDetail(err['detail'].toString(), detail);
+        }
+      } catch (_) {}
+      throw Exception(detail);
+    }
+
     addNotification(
       AppNotification(
         id: 'pay-$orderId-${DateTime.now().millisecondsSinceEpoch}',
@@ -2238,7 +3119,7 @@ class AppState extends ChangeNotifier {
   Future<void> fetchConferenceData({bool showLoadingSpinner = true}) async {
     if (showLoadingSpinner) {
       isLoadingConference = true;
-      notifyListeners();
+      notifyListenersSafe();
     }
 
     try {
@@ -2270,17 +3151,19 @@ class AppState extends ChangeNotifier {
 
       await fetchEvents(showLoadingSpinner: false);
     } catch (e) {
-      debugPrint("Error fetching conference data from backend: $e");
+      if (kDebugMode) {
+        debugPrint("Error fetching conference data: $e");
+      }
     } finally {
       isLoadingConference = false;
-      notifyListeners();
+      notifyListenersSafe();
     }
   }
 
   Future<void> fetchEvents({bool showLoadingSpinner = true}) async {
     if (showLoadingSpinner) {
       isLoadingEvents = true;
-      notifyListeners();
+      notifyListenersSafe();
     }
 
     try {
@@ -2290,23 +3173,33 @@ class AppState extends ChangeNotifier {
         lodgeEvents = jsonList.map((j) => LodgeEvent.fromJson(j)).toList();
       }
     } catch (e) {
-      debugPrint("Error fetching events from backend: $e");
+      if (kDebugMode) {
+        debugPrint("Error fetching events: $e");
+      }
     } finally {
       isLoadingEvents = false;
-      notifyListeners();
+      notifyListenersSafe();
     }
   }
 
   Future<void> fetchConferenceReservations() async {
-    if (!_isLoggedIn) {
+    if (!_isLoggedIn || _accessToken == null) {
       if (conferenceReservations.isNotEmpty) {
         conferenceReservations.clear();
         notifyListenersSafe();
       }
       return;
     }
+    if (userProfile.customerId == null) {
+      await fetchUserProfile(triggerBookingsSync: false);
+      if (!_isLoggedIn || _accessToken == null) return;
+    }
     final int? custId = userProfile.customerId;
-    final String path = custId != null 
+    final currentEmailCheck = userProfile.email.trim().toLowerCase();
+    if (custId == null && currentEmailCheck.isEmpty) {
+      return;
+    }
+    final String path = custId != null
         ? '/api/v1/conference/reservations?customer_id=$custId'
         : '/api/v1/conference/reservations';
 
@@ -2365,65 +3258,112 @@ class AppState extends ChangeNotifier {
     double? totalPriceOverride,
     String eventName = "Executive Meeting",
     int? numParticipants,
+    bool paidOnline = false,
+    double? amountPaid,
+    String paymentResponsibility = "Individual",
   }) async {
-    final custId = userProfile.customerId ?? 1;
-    final hallIdInt = int.tryParse(room.id) ?? 1;
+    if (!_isLoggedIn || _accessToken == null) {
+      throw Exception('Please sign in to book a conference hall.');
+    }
+    if (userProfile.customerId == null) {
+      await fetchUserProfile(triggerBookingsSync: false);
+    }
+    final custId = userProfile.customerId;
+    if (custId == null) {
+      throw Exception('Unable to verify your customer profile. Please sign in again.');
+    }
 
-    final dateStr = "${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}";
-    final startHourStr = "${startTime.hour.toString().padLeft(2, '0')}:${startTime.minute.toString().padLeft(2, '0')}:00";
-    final endHour = (startTime.hour + durationHours) % 24;
-    final endHourStr = "${endHour.toString().padLeft(2, '0')}:${startTime.minute.toString().padLeft(2, '0')}:00";
+    final hallIdInt = int.tryParse(room.id);
+    if (hallIdInt == null) {
+      throw Exception('Invalid conference hall selected.');
+    }
 
+    final dateStr = BookingPayloadBuilder.formatIsoDate(date);
     final roomCharge = (room.standardPrice != null && room.standardPrice! > 0)
         ? room.standardPrice!
         : (room.hourlyRate > 0 ? room.hourlyRate * durationHours : 0.0);
     final calculatedTotal = totalPriceOverride ?? roomCharge;
 
-    final bookingRef = "CONF-${_generateRandomRef()}";
-
     try {
       final headers = {
         'Content-Type': 'application/json',
-        if (_accessToken != null) 'Authorization': 'Bearer $_accessToken',
+        'Authorization': 'Bearer $_accessToken',
       };
 
-      final body = jsonEncode({
-        'customer_id': custId,
-        'hall_id': hallIdInt,
-        'event_name': eventName,
-        'event_start_date': dateStr,
-        'event_end_date': dateStr,
-        'start_time': startHourStr,
-        'end_time': endHourStr,
-        'num_participants': numParticipants ?? (room.capacity > 0 ? room.capacity : 20),
-        'hall_standard_price': room.standardPrice ?? room.fullDayRate ?? room.hourlyRate,
-        'total_amount': calculatedTotal,
-        'booking_type': setupLayout,
-        'special_requests': selectedAmenities.isNotEmpty ? selectedAmenities.join(', ') : null,
-        if (selectedFacilities != null && selectedFacilities.isNotEmpty) 'facilities': selectedFacilities,
-        if (selectedResources != null && selectedResources.isNotEmpty) 'resources': selectedResources,
-        if (selectedMeals != null && selectedMeals.isNotEmpty) 'meals': selectedMeals,
-      });
+      final payload = BookingPayloadBuilder.buildConferenceReservationPayload(
+        customerId: custId,
+        hallId: hallIdInt,
+        eventName: eventName,
+        eventDate: date,
+        startHour: startTime.hour,
+        startMinute: startTime.minute,
+        durationHours: durationHours,
+        numParticipants: numParticipants ?? (room.capacity > 0 ? room.capacity : 20),
+        hallStandardPrice: room.standardPrice ?? room.fullDayRate ?? room.hourlyRate,
+        totalAmount: calculatedTotal,
+        paidOnline: paidOnline,
+        verifiedOnlineAmount: paidOnline ? (amountPaid ?? calculatedTotal) : 0.0,
+        bookingType: setupLayout,
+        paymentResponsibility: paymentResponsibility,
+        specialRequests: selectedAmenities.isNotEmpty ? selectedAmenities.join(', ') : null,
+        facilities: selectedFacilities,
+      );
 
       final response = await _httpPostWithFallback(
         '/api/v1/conference/reservations',
         headers: headers,
-        body: body,
+        body: jsonEncode(payload),
         timeoutPerHost: const Duration(seconds: 30),
       );
-      debugPrint("Conference reservation response (${response.statusCode}): ${response.body}");
+      if (kDebugMode) {
+        debugPrint('Conference reservation response (HTTP ${response.statusCode})');
+      }
 
       if (response.statusCode == 200 || response.statusCode == 201) {
-        final data = jsonDecode(response.body);
-        final serverReservation = ConferenceReservation.fromJson(data, conferenceHalls);
+        var data = jsonDecode(response.body) as Map<String, dynamic>;
+        var serverReservation = ConferenceReservation.fromJson(data, conferenceHalls);
+
+        // Backend POST defaults payment_status="Pending"; when paid via Mobile Money or Card,
+        // immediately PATCH payment_status="Paid" so the DB accurately reflects payment.
+        final double verifiedPaid = paidOnline ? (amountPaid ?? calculatedTotal) : 0.0;
+        final int? createdConfId = int.tryParse(serverReservation.id);
+        if (paidOnline && verifiedPaid > 0 && createdConfId != null) {
+          try {
+            final effectiveTotal = serverReservation.totalPrice > 0
+                ? serverReservation.totalPrice
+                : calculatedTotal;
+            final patchPayload = BookingPayloadBuilder.buildConferencePaymentPatchPayload(
+              totalAmount: effectiveTotal,
+              amountPaid: verifiedPaid,
+            );
+            final patchResponse = await _httpPatchWithFallback(
+              '/api/v1/conference/reservations/$createdConfId',
+              headers: headers,
+              body: jsonEncode(patchPayload),
+              timeoutPerHost: const Duration(seconds: 25),
+            );
+            if (patchResponse.statusCode == 200) {
+              data = jsonDecode(patchResponse.body) as Map<String, dynamic>;
+              serverReservation = ConferenceReservation.fromJson(data, conferenceHalls);
+            }
+          } catch (e) {
+            if (kDebugMode) {
+              debugPrint('Conference payment PATCH failed: $e');
+            }
+          }
+        }
+
+        conferenceReservations.removeWhere((r) => r.id == serverReservation.id);
         conferenceReservations.insert(0, serverReservation);
-        notifyListeners();
+        notifyListenersSafe();
+
+        await fetchConferenceReservations();
 
         addNotification(
           AppNotification(
             id: 'conf-${serverReservation.id}',
             title: 'Conference Hall Booked!',
-            message: 'Your reservation for ${room.name} on $dateStr is confirmed.',
+            message: 'Your reservation for ${room.name} on $dateStr has been submitted.',
             category: 'CONFERENCE',
             priority: 'HIGH',
             channel: 'PUSH',
@@ -2436,26 +3376,27 @@ class AppState extends ChangeNotifier {
 
         return serverReservation;
       }
+
+      if (response.statusCode == 401) {
+        logout();
+        throw Exception('Your session has expired. Please sign in again.');
+      }
+
+      String detailMessage = 'Unable to submit your conference booking right now. Please try again shortly.';
+      try {
+        final errJson = jsonDecode(response.body);
+        if (errJson is Map && errJson['detail'] != null) {
+          detailMessage = _sanitizeBackendErrorDetail(
+            errJson['detail'].toString(),
+            detailMessage,
+          );
+        }
+      } catch (_) {}
+      throw Exception(detailMessage);
     } catch (e) {
       debugPrint("Error creating backend conference reservation: $e");
+      rethrow;
     }
-
-    final fallbackReservation = ConferenceReservation(
-      id: "conf_res_${DateTime.now().millisecondsSinceEpoch}",
-      conferenceRoom: room,
-      date: date,
-      startTime: startTime,
-      durationHours: durationHours,
-      setupLayout: setupLayout,
-      selectedAmenities: selectedAmenities,
-      totalPrice: calculatedTotal,
-      bookingReference: bookingRef,
-      eventName: eventName,
-    );
-
-    conferenceReservations.insert(0, fallbackReservation);
-    notifyListeners();
-    return fallbackReservation;
   }
 
   // Helper code generators

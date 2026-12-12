@@ -462,7 +462,7 @@ class _OrderTrackerSheetState extends State<OrderTrackerSheet> {
                           if (result == null || !mounted) return;
                           await _refreshStatus();
                           if (!mounted) return;
-                          if (result.hasActionUrl) {
+                          if (result.hasActionUrl && !result.isSuccess) {
                             await GatewayActionUrlDialog.show(context, result);
                             if (!mounted) return;
                           }

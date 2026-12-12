@@ -432,65 +432,160 @@ class FoodOrder {
     );
   }
 
+  static double _parseMoney(dynamic raw) {
+    if (raw == null) return 0.0;
+    if (raw is num) return raw.toDouble();
+    final cleaned = raw.toString().replaceAll(',', '').trim();
+    return double.tryParse(cleaned) ?? 0.0;
+  }
+
+  /// Parses backend ISO-8601 timestamps (which FastAPI/PostgreSQL stores in UTC,
+  /// often without a trailing `Z` or offset) into the device's local [DateTime].
+  static DateTime parseBackendDateTimeToLocal(dynamic raw) {
+    if (raw == null) return DateTime.now();
+    final text = raw.toString().trim();
+    if (text.isEmpty) return DateTime.now();
+    final hasZone = RegExp(r'(Z|[+-]\d{2}:?\d{2})$', caseSensitive: false).hasMatch(text);
+    final normalized = hasZone ? text : '${text}Z';
+    final parsed = DateTime.tryParse(normalized) ?? DateTime.tryParse(text);
+    return (parsed ?? DateTime.now()).toLocal();
+  }
+
   factory FoodOrder.fromJson(Map<String, dynamic> json, List<FoodItem> menuItems) {
-    final List<dynamic> itemsJson = json['items'] ?? [];
+    final List<dynamic> itemsJson = json['items'] is List ? (json['items'] as List) : const [];
     final List<CartItem> cartItems = [];
-    
-    for (var itemJson in itemsJson) {
-      final int menuItemId = itemJson['menu_item_id'] ?? 0;
-      FoodItem? matchedFoodItem;
-      try {
-        matchedFoodItem = menuItems.firstWhere((item) => item.id == menuItemId.toString());
-      } catch (_) {
-        matchedFoodItem = FoodItem(
-          id: menuItemId.toString(),
-          name: "Dish #$menuItemId",
-          description: "",
-          price: double.tryParse(itemJson['unit_price']?.toString() ?? '0') ?? 0.0,
-          imageUrl: "https://images.unsplash.com/photo-1546964124-0cce460f38ef?auto=format&fit=crop&w=600&q=80",
-          categoryId: 0,
-          prepTime: "15 min",
-          rating: 4.5,
-          isSpicy: false,
-          isVegetarian: false,
-        );
+    double itemsRawSum = 0.0;
+
+    for (final rawItem in itemsJson) {
+      if (rawItem is! Map) continue;
+      final itemJson = Map<String, dynamic>.from(rawItem);
+      final int menuItemId = itemJson['menu_item_id'] is int
+          ? itemJson['menu_item_id'] as int
+          : (int.tryParse(itemJson['menu_item_id']?.toString() ?? '') ?? 0);
+      final int qty = itemJson['quantity'] is int
+          ? itemJson['quantity'] as int
+          : (int.tryParse(itemJson['quantity']?.toString() ?? '') ?? 1);
+      final int safeQty = qty > 0 ? qty : 1;
+
+      final Map<String, dynamic>? embeddedMenuItem = itemJson['menu_item'] is Map
+          ? Map<String, dynamic>.from(itemJson['menu_item'] as Map)
+          : null;
+
+      final double itemTotalFromApi = _parseMoney(itemJson['total_price']);
+      double unitPriceFromApi = _parseMoney(itemJson['unit_price']);
+      if (unitPriceFromApi <= 0 && itemTotalFromApi > 0) {
+        unitPriceFromApi = itemTotalFromApi / safeQty;
       }
-      
+      if (unitPriceFromApi <= 0 && embeddedMenuItem != null) {
+        unitPriceFromApi = _parseMoney(embeddedMenuItem['price']);
+      }
+
+      FoodItem? matchedFromMenu;
+      for (final m in menuItems) {
+        if (m.id == menuItemId.toString()) {
+          matchedFromMenu = m;
+          break;
+        }
+      }
+
+      final String resolvedName = (embeddedMenuItem?['name'] ??
+              embeddedMenuItem?['item_name'] ??
+              itemJson['item_name'] ??
+              itemJson['name'] ??
+              matchedFromMenu?.name ??
+              'Dish #$menuItemId')
+          .toString();
+
+      final double resolvedBasePrice = unitPriceFromApi > 0
+          ? unitPriceFromApi
+          : (matchedFromMenu?.price ?? 0.0);
+
+      final FoodItem resolvedFoodItem = matchedFromMenu != null
+          ? FoodItem(
+              id: matchedFromMenu.id,
+              name: resolvedName.isNotEmpty ? resolvedName : matchedFromMenu.name,
+              description: matchedFromMenu.description,
+              price: resolvedBasePrice > 0 ? resolvedBasePrice : matchedFromMenu.price,
+              imageUrl: matchedFromMenu.imageUrl,
+              categoryId: matchedFromMenu.categoryId,
+              prepTime: matchedFromMenu.prepTime,
+              rating: matchedFromMenu.rating,
+              isSpicy: matchedFromMenu.isSpicy,
+              isVegetarian: matchedFromMenu.isVegetarian,
+              choices: matchedFromMenu.choices,
+              accompaniments: matchedFromMenu.accompaniments,
+              extras: matchedFromMenu.extras,
+            )
+          : FoodItem(
+              id: menuItemId.toString(),
+              name: resolvedName,
+              description: '',
+              price: resolvedBasePrice,
+              imageUrl: (embeddedMenuItem?['image_url']?.toString().isNotEmpty ?? false)
+                  ? embeddedMenuItem!['image_url'].toString()
+                  : 'https://images.unsplash.com/photo-1546964124-0cce460f38ef?auto=format&fit=crop&w=600&q=80',
+              categoryId: 0,
+              prepTime: '15 min',
+              rating: 4.5,
+              isSpicy: false,
+              isVegetarian: false,
+            );
+
       MenuChoice? choice;
       if (itemJson['choice_id'] != null) {
-        try {
-          choice = matchedFoodItem.choices.firstWhere((c) => c.id == itemJson['choice_id']);
-        } catch (_) {}
+        for (final c in resolvedFoodItem.choices) {
+          if (c.id == itemJson['choice_id']) {
+            choice = c;
+            break;
+          }
+        }
       }
-      
+
       MenuAccompaniment? accompaniment;
       if (itemJson['accompaniment_id'] != null) {
-        try {
-          accompaniment = matchedFoodItem.accompaniments.firstWhere((a) => a.id == itemJson['accompaniment_id']);
-        } catch (_) {}
+        for (final a in resolvedFoodItem.accompaniments) {
+          if (a.id == itemJson['accompaniment_id']) {
+            accompaniment = a;
+            break;
+          }
+        }
       }
 
       final List<MenuExtra> extras = [];
-      if (itemJson['extras'] != null) {
-        for (var extraJson in itemJson['extras']) {
-          final int extraId = extraJson['extra_id'] ?? 0;
-          try {
-            final ext = matchedFoodItem.extras.firstWhere((e) => e.id == extraId);
-            extras.add(ext);
-          } catch (_) {}
+      if (itemJson['extras'] is List) {
+        for (final extraJson in (itemJson['extras'] as List)) {
+          if (extraJson is! Map) continue;
+          final int extraId = extraJson['extra_id'] is int
+              ? extraJson['extra_id'] as int
+              : (int.tryParse(extraJson['extra_id']?.toString() ?? '') ?? 0);
+          for (final e in resolvedFoodItem.extras) {
+            if (e.id == extraId) {
+              extras.add(e);
+              break;
+            }
+          }
         }
       }
-      
-      cartItems.add(CartItem(
-        foodItem: matchedFoodItem,
-        quantity: itemJson['quantity'] ?? 1,
-        notes: itemJson['special_notes'],
-        selectedChoice: choice,
-        selectedAccompaniment: accompaniment,
-        selectedExtras: extras,
-      ));
+
+      // If unitPriceFromApi already includes choice/accompaniment/extras from DB,
+      // avoid double-counting them in CartItem.totalPrice when unitPriceFromApi > matched base price.
+      final bool apiPriceCoversModifiers =
+          unitPriceFromApi > 0 &&
+          matchedFromMenu != null &&
+          unitPriceFromApi > matchedFromMenu.price;
+
+      final cartItem = CartItem(
+        foodItem: resolvedFoodItem,
+        quantity: safeQty,
+        notes: itemJson['special_notes']?.toString(),
+        selectedChoice: apiPriceCoversModifiers ? null : choice,
+        selectedAccompaniment: apiPriceCoversModifiers ? null : accompaniment,
+        selectedExtras: apiPriceCoversModifiers ? const [] : extras,
+      );
+      cartItems.add(cartItem);
+      itemsRawSum += itemTotalFromApi > 0 ? itemTotalFromApi : cartItem.totalPrice;
     }
-    
+
     final String backendStatus = (json['order_status'] ?? json['status'] ?? 'Pending').toString();
     final String normalized = backendStatus.trim().toLowerCase();
     String status = "Preparing";
@@ -511,41 +606,61 @@ class FoodOrder {
     } else {
       status = backendStatus;
     }
-    
-    final double rawSubtotal = double.tryParse(json['sub_total']?.toString() ?? '0') ?? 0.0;
-    final double rawDelivery = double.tryParse(json['delivery_charge']?.toString() ?? '0') ?? 0.0;
-    final double rawTax = double.tryParse(json['tax_amount']?.toString() ?? '0') ?? 0.0;
-    final double rawTotal = double.tryParse(json['total_amount']?.toString() ?? '0') ?? 0.0;
-    final double rawPaid = double.tryParse(json['amount_paid']?.toString() ?? '0') ?? 0.0;
-    final double rawBalance = double.tryParse(json['balance_due']?.toString() ?? '0') ?? 0.0;
 
-    final double itemsInclusiveTotal = cartItems.fold(0.0, (sum, item) => sum + item.totalPrice);
+    final double rawSubtotal = _parseMoney(json['sub_total']);
+    final double rawDelivery = _parseMoney(json['delivery_charge']);
+    final double rawTax = _parseMoney(json['tax_amount']);
+    final double rawTotal = _parseMoney(json['total_amount'] ?? json['total_price'] ?? json['total']);
+    final double rawPaid = _parseMoney(json['amount_paid']);
+    final bool hasBalanceField = json['balance_due'] != null;
+    final double rawBalance = _parseMoney(json['balance_due']);
+
+    final double itemsInclusiveTotal = itemsRawSum > 0
+        ? itemsRawSum
+        : cartItems.fold(0.0, (sum, item) => sum + item.totalPrice);
     final double fallbackTax = double.parse((itemsInclusiveTotal * (18.0 / 118.0)).toStringAsFixed(2));
     final double fallbackSubtotal = double.parse((itemsInclusiveTotal - fallbackTax).toStringAsFixed(2));
     final double finalSubtotal = rawSubtotal > 0 ? rawSubtotal : fallbackSubtotal;
     final double finalDelivery = rawDelivery;
     final double finalTax = rawTax > 0 ? rawTax : fallbackTax;
-    final double finalTotal = rawTotal > 0 ? rawTotal : double.parse((itemsInclusiveTotal + finalDelivery).toStringAsFixed(2));
+    final double finalTotal = rawTotal > 0
+        ? rawTotal
+        : (finalSubtotal + finalTax + finalDelivery > 0
+            ? double.parse((finalSubtotal + finalTax + finalDelivery).toStringAsFixed(2))
+            : double.parse((itemsInclusiveTotal + finalDelivery).toStringAsFixed(2)));
 
-    final int? ordCustId = json['customer_id'] is int 
-        ? json['customer_id'] as int 
+    final String resolvedPaymentStatus = (json['payment_status'] ?? 'Pending').toString();
+    final double finalBalance = (hasBalanceField && (rawBalance != 0 || rawPaid > 0 || resolvedPaymentStatus.toLowerCase() == 'paid'))
+        ? rawBalance
+        : double.parse((finalTotal - rawPaid).toStringAsFixed(2));
+
+    final int? ordCustId = json['customer_id'] is int
+        ? json['customer_id'] as int
         : int.tryParse(json['customer_id']?.toString() ?? '');
+
+    final String deliveryOpt = (json['delivery_option'] ?? '').toString();
+    final String seatingLoc = (json['seating_location'] ?? '').toString();
+    final bool isOutside = deliveryOpt == 'Remote' ||
+        deliveryOpt == 'Outside' ||
+        seatingLoc == 'For Delivery';
 
     return FoodOrder(
       id: (json['order_id'] ?? '').toString(),
       items: cartItems,
-      orderTime: json['created_at'] != null ? DateTime.tryParse(json['created_at']) ?? DateTime.now() : DateTime.now(),
-      deliveryMethod: (json['delivery_option'] == 'Remote' || json['delivery_option'] == 'Outside') ? 'Delivery' : 'Room Service',
-      destinationDetail: json['delivery_address'] ?? '',
+      orderTime: parseBackendDateTimeToLocal(json['created_at'] ?? json['order_time'] ?? json['updated_at']),
+      deliveryMethod: isOutside
+          ? 'Delivery'
+          : (seatingLoc.isNotEmpty ? seatingLoc : 'Room Service'),
+      destinationDetail: (json['delivery_address'] ?? '').toString(),
       subtotal: finalSubtotal,
       deliveryFee: finalDelivery,
       taxAmount: finalTax,
       totalPrice: finalTotal,
-      orderReference: json['order_number'] ?? json['order_reference'] ?? '',
+      orderReference: (json['order_number'] ?? json['order_reference'] ?? '').toString(),
       status: status,
       amountPaid: rawPaid,
-      balanceDue: rawBalance,
-      paymentStatus: json['payment_status'] ?? 'Pending',
+      balanceDue: finalBalance,
+      paymentStatus: resolvedPaymentStatus,
       customerId: ordCustId,
       rawStatus: backendStatus,
     );

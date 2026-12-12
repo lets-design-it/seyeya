@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import '../models/payment_gateway.dart';
 import '../theme/hotel_theme.dart';
 import '../state/app_state.dart';
+import 'card_selection_section.dart';
+import 'gateway_payment_dialogs.dart';
 import 'guest_auth_sheet.dart';
 
 class CheckoutPaymentSheet extends StatefulWidget {
@@ -59,9 +61,6 @@ class _CheckoutPaymentSheetState extends State<CheckoutPaymentSheet> {
   // Prepayment ratio for outside deliveries (0.50 for 50%, 1.00 for 100%)
   double _prepaymentRatio = 0.50;
 
-  // Saved card selection
-  PaymentCard? _selectedSavedCard;
-  
   // Room charge controller
   final _roomNumberController = TextEditingController(text: "402"); // default dummy room
 
@@ -151,15 +150,21 @@ class _CheckoutPaymentSheetState extends State<CheckoutPaymentSheet> {
         !mobileMethods.any((m) => m.code == _selectedGatewayMobileCode)) {
       _selectedGatewayMobileCode = mobileMethods.first.code;
     }
-    
-    if (state.paymentCards.isNotEmpty &&
-        _selectedSavedCard == null &&
-        _paymentMethod != 'invoice' &&
-        !widget.isOutsideDelivery) {
-      _selectedSavedCard = state.paymentCards.first;
-      if (widget.bookingType != 'conference') {
-        _paymentMethod = 'saved_card';
+
+    // Outside deliveries require online prepayment (Mobile Money or Card) — never allow Cash/Room Charge
+    if (widget.isOutsideDelivery &&
+        _paymentMethod != 'mobile_money' &&
+        _paymentMethod != 'card_collections') {
+      if (mobileMethods.isNotEmpty) {
+        _paymentMethod = 'mobile_money';
+      } else if (state.gatewayCardMethod != null) {
+        _paymentMethod = 'card_collections';
       }
+    } else if (widget.isOutsideDelivery &&
+        _paymentMethod == 'mobile_money' &&
+        mobileMethods.isEmpty &&
+        state.gatewayCardMethod != null) {
+      _paymentMethod = 'card_collections';
     }
   }
 
@@ -697,7 +702,9 @@ class _CheckoutPaymentSheetState extends State<CheckoutPaymentSheet> {
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            "Online payment gateway methods could not be loaded. Tap Retry Gateway or choose an offline payment option.",
+                            widget.isOutsideDelivery
+                                ? "Online payment gateway methods could not be loaded. Tap Retry Gateway to complete your required delivery prepayment."
+                                : "Online payment gateway methods could not be loaded. Tap Retry Gateway or choose an offline payment option.",
                             style: TextStyle(color: HotelTheme.textPrimary.withOpacity(0.85), fontSize: 11),
                           ),
                         ),
@@ -747,34 +754,7 @@ class _CheckoutPaymentSheetState extends State<CheckoutPaymentSheet> {
                   ],
                 ],
 
-                // Saved Cards selection if exists
-                if (state.paymentCards.isNotEmpty) ...[
-                  RadioListTile<String>(
-                    value: 'saved_card',
-                    groupValue: _paymentMethod,
-                    onChanged: (val) => setState(() => _paymentMethod = val!),
-                    activeColor: HotelTheme.primaryGold,
-                    title: Text("Saved Card", style: TextStyle(color: HotelTheme.textPrimary, fontSize: 13)),
-                    subtitle: DropdownButtonHideUnderline(
-                      child: DropdownButton<PaymentCard>(
-                        value: _selectedSavedCard,
-                        dropdownColor: HotelTheme.backgroundCards,
-                        style: TextStyle(color: HotelTheme.textPrimary, fontSize: 13),
-                        items: state.paymentCards.map((card) {
-                          return DropdownMenuItem<PaymentCard>(
-                            value: card,
-                            child: Text("${card.cardType} (${card.cardNumber})"),
-                          );
-                        }).toList(),
-                        onChanged: _paymentMethod == 'saved_card'
-                            ? (card) => setState(() => _selectedSavedCard = card)
-                            : null,
-                      ),
-                    ),
-                  ),
-                ],
-
-                // Gateway Card Collections Option (from GET /api/v1/payment-gateways/methods)
+                // Gateway Card Collections Option (hosted checkout; card details entered on gateway page)
                 if (state.gatewayCardMethod != null) ...[
                   RadioListTile<String>(
                     value: 'card_collections',
@@ -796,84 +776,38 @@ class _CheckoutPaymentSheetState extends State<CheckoutPaymentSheet> {
                   if (_paymentMethod == 'card_collections') ...[
                     Padding(
                       padding: const EdgeInsets.only(left: 24.0, right: 12.0, top: 4.0),
-                      child: Column(
-                        children: [
-                          Row(
-                            children: [
-                              Expanded(
-                                child: TextFormField(
-                                  controller: _billingCityController,
-                                  style: TextStyle(color: HotelTheme.textPrimary, fontSize: 13),
-                                  decoration: _buildInputDecoration("Billing City *"),
-                                  validator: (v) => _paymentMethod == 'card_collections' && (v == null || v.trim().isEmpty) ? 'Required' : null,
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: TextFormField(
-                                  controller: _billingStateController,
-                                  style: TextStyle(color: HotelTheme.textPrimary, fontSize: 13),
-                                  decoration: _buildInputDecoration("Region / State *"),
-                                  validator: (v) => _paymentMethod == 'card_collections' && (v == null || v.trim().isEmpty) ? 'Required' : null,
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 10),
-                          TextFormField(
-                            controller: _billingCountryController,
-                            style: TextStyle(color: HotelTheme.textPrimary, fontSize: 13),
-                            decoration: _buildInputDecoration("Billing Country (e.g. UG or Uganda) *"),
-                            validator: (v) => _paymentMethod == 'card_collections' && (v == null || v.trim().isEmpty) ? 'Required' : null,
-                          ),
-                          const SizedBox(height: 8),
-                          Container(
-                            padding: const EdgeInsets.all(12),
-                            decoration: BoxDecoration(
-                              color: HotelTheme.primaryGold.withOpacity(0.12),
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(color: HotelTheme.primaryGold.withOpacity(0.3)),
-                            ),
-                            child: Row(
-                              children: [
-                                Icon(Icons.lock_outline, color: HotelTheme.primaryGold, size: 20),
-                                const SizedBox(width: 10),
-                                Expanded(
-                                  child: Text(
-                                    "Your card payment is processed securely through the Seyeya Pay gateway.",
-                                    style: TextStyle(color: HotelTheme.textPrimary, fontSize: 12, height: 1.3),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
+                      child: HostedCardCheckoutSection(
+                        billingCityController: _billingCityController,
+                        billingStateController: _billingStateController,
+                        billingCountryController: _billingCountryController,
                       ),
                     ),
                   ],
                 ],
 
-                // Room Charge Option
-                RadioListTile<String>(
-                  value: 'room_charge',
-                  groupValue: _paymentMethod,
-                  onChanged: (val) => setState(() {
-                    _paymentMethod = val!;
-                    _gatewayError = null;
-                  }),
-                  activeColor: HotelTheme.primaryGold,
-                  title: Text("Charge to Suite/Room", style: TextStyle(color: HotelTheme.textPrimary, fontSize: 13)),
-                ),
-                if (_paymentMethod == 'room_charge') ...[
-                  Padding(
-                    padding: const EdgeInsets.only(left: 24.0, right: 12.0, top: 4.0),
-                    child: TextFormField(
-                      controller: _roomNumberController,
-                      style: TextStyle(color: HotelTheme.textPrimary, fontSize: 13),
-                      decoration: _buildInputDecoration("Suite/Room Number"),
-                      validator: (v) => _paymentMethod == 'room_charge' && (v == null || v.isEmpty) ? 'Required' : null,
-                    ),
+                // Room Charge Option (On-premises only; not allowed for outside delivery prepayment)
+                if (!widget.isOutsideDelivery) ...[
+                  RadioListTile<String>(
+                    value: 'room_charge',
+                    groupValue: _paymentMethod,
+                    onChanged: (val) => setState(() {
+                      _paymentMethod = val!;
+                      _gatewayError = null;
+                    }),
+                    activeColor: HotelTheme.primaryGold,
+                    title: Text("Charge to Suite/Room", style: TextStyle(color: HotelTheme.textPrimary, fontSize: 13)),
                   ),
+                  if (_paymentMethod == 'room_charge') ...[
+                    Padding(
+                      padding: const EdgeInsets.only(left: 24.0, right: 12.0, top: 4.0),
+                      child: TextFormField(
+                        controller: _roomNumberController,
+                        style: TextStyle(color: HotelTheme.textPrimary, fontSize: 13),
+                        decoration: _buildInputDecoration("Suite/Room Number"),
+                        validator: (v) => _paymentMethod == 'room_charge' && (v == null || v.isEmpty) ? 'Required' : null,
+                      ),
+                    ),
+                  ],
                 ],
 
                 // Gateway Mobile Money Options (dynamically populated from GET /api/v1/payment-gateways/methods)
@@ -988,42 +922,75 @@ class _CheckoutPaymentSheetState extends State<CheckoutPaymentSheet> {
                 ],
 
                 // Cash on Delivery / Pay on Premises Option
-                RadioListTile<String>(
-                  value: 'cash',
-                  groupValue: _paymentMethod,
-                  onChanged: (val) => setState(() => _paymentMethod = val!),
-                  activeColor: HotelTheme.primaryGold,
-                  title: Text(
-                    widget.bookingType == 'food' ? "Cash on Delivery (COD)" : "Pay at Reception Counter",
-                    style: TextStyle(color: HotelTheme.textPrimary, fontSize: 13, fontWeight: FontWeight.bold),
+                // Outside deliveries require online prepayment (50% deposit or 100% full payment),
+                // so Cash on Delivery cannot be used to bypass the required deposit.
+                if (!widget.isOutsideDelivery) ...[
+                  RadioListTile<String>(
+                    value: 'cash',
+                    groupValue: _paymentMethod,
+                    onChanged: (val) => setState(() {
+                      _paymentMethod = val!;
+                      _gatewayError = null;
+                    }),
+                    activeColor: HotelTheme.primaryGold,
+                    title: Text(
+                      widget.bookingType == 'food' ? "Cash on Delivery / Premises" : "Pay at Reception Counter",
+                      style: TextStyle(color: HotelTheme.textPrimary, fontSize: 13, fontWeight: FontWeight.bold),
+                    ),
+                    subtitle: Text(
+                      widget.bookingType == 'food'
+                          ? "Pay cash upon arrival (order remains Pending until paid)"
+                          : "Settle bill in cash at hotel reception",
+                      style: TextStyle(color: HotelTheme.textPrimary.withOpacity(0.6), fontSize: 11),
+                    ),
                   ),
-                  subtitle: Text(
-                    widget.bookingType == 'food' 
-                        ? "Pay cash directly to the courier or server upon arrival" 
-                        : "Settle bill in cash at hotel reception",
-                    style: TextStyle(color: HotelTheme.textPrimary.withOpacity(0.6), fontSize: 11),
-                  ),
-                ),
-                if (_paymentMethod == 'cash') ...[
+                  if (_paymentMethod == 'cash') ...[
+                    Padding(
+                      padding: const EdgeInsets.only(left: 24.0, right: 12.0, top: 4.0),
+                      child: Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: HotelTheme.primaryGold.withOpacity(0.12),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: HotelTheme.primaryGold.withOpacity(0.3)),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(Icons.payments_outlined, color: HotelTheme.primaryGold, size: 22),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                widget.bookingType == 'food'
+                                    ? "Cash payment selected. Your order payment status will remain Pending until cash is collected on arrival."
+                                    : "Pay in cash at the reception counter upon arrival.",
+                                style: TextStyle(color: HotelTheme.textPrimary, fontSize: 12, height: 1.3),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ] else ...[
                   Padding(
-                    padding: const EdgeInsets.only(left: 24.0, right: 12.0, top: 4.0),
+                    padding: const EdgeInsets.only(top: 6.0),
                     child: Container(
-                      padding: const EdgeInsets.all(12),
+                      padding: const EdgeInsets.all(10),
                       decoration: BoxDecoration(
-                        color: HotelTheme.primaryGold.withOpacity(0.12),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: HotelTheme.primaryGold.withOpacity(0.3)),
+                        color: HotelTheme.primaryGold.withOpacity(0.08),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: HotelTheme.primaryGold.withOpacity(0.25)),
                       ),
                       child: Row(
                         children: [
-                          Icon(Icons.payments_outlined, color: HotelTheme.primaryGold, size: 22),
-                          const SizedBox(width: 10),
+                          Icon(Icons.info_outline_rounded, color: HotelTheme.primaryGold, size: 16),
+                          const SizedBox(width: 8),
                           Expanded(
                             child: Text(
-                              widget.bookingType == 'food'
-                                  ? "Cash on Delivery (COD) selected. Please ensure you have exact cash ready for the delivery valet."
-                                  : "Pay in cash at the reception counter upon arrival.",
-                              style: TextStyle(color: HotelTheme.textPrimary, fontSize: 12, height: 1.3),
+                              _prepaymentRatio < 1.0
+                                  ? "Online payment (Mobile Money or Card) is required for the 50% deposit. Remaining balance can be paid on delivery."
+                                  : "Online payment (Mobile Money or Card) is required for full outside delivery prepayment.",
+                              style: TextStyle(color: HotelTheme.textPrimary.withOpacity(0.8), fontSize: 11, height: 1.3),
                             ),
                           ),
                         ],
@@ -1089,21 +1056,57 @@ class _CheckoutPaymentSheetState extends State<CheckoutPaymentSheet> {
                               ? (widget.totalAmount * _prepaymentRatio)
                               : widget.totalAmount;
 
+                          if (widget.isOutsideDelivery &&
+                              _paymentMethod != 'mobile_money' &&
+                              _paymentMethod != 'card_collections') {
+                            setState(() {
+                              _gatewayError =
+                                  'Outside delivery orders require online payment (Mobile Money or Card) for the selected deposit before placing the order.';
+                            });
+                            return;
+                          }
+
+                          if ((_paymentMethod == 'mobile_money' && state.gatewayMobileMoneyMethods.isEmpty) ||
+                              (_paymentMethod == 'card_collections' && state.gatewayCardMethod == null)) {
+                            setState(() {
+                              _gatewayError =
+                                  'Online payment methods are still loading or unavailable. Tap Retry Gateway and try again.';
+                            });
+                            return;
+                          }
+
                           if (_paymentMethod == 'mobile_money' || _paymentMethod == 'card_collections') {
+                            if (_paymentMethod == 'card_collections') {
+                              final billingError = validateHostedCardBillingInputs(
+                                billingCity: _billingCityController.text,
+                                billingState: _billingStateController.text,
+                                billingCountry: _billingCountryController.text,
+                              );
+                              if (billingError != null) {
+                                setState(() => _gatewayError = billingError);
+                                return;
+                              }
+                            }
+
                             setState(() {
                               _isCollectingGateway = true;
                               _gatewayError = null;
                             });
                             try {
-                              final providerCode = _paymentMethod == 'mobile_money'
-                                  ? _selectedGatewayMobileCode
-                                  : 'card_collections';
+                              final providerCode = _paymentMethod == 'card_collections'
+                                  ? 'card_collections'
+                                  : _selectedGatewayMobileCode;
                               final (firstName, secondName) = splitCustomerFullName(_nameController.text);
-                              final externalId = generateGatewayExternalId(widget.bookingType);
+                              final externalId = generateGatewayExternalId(
+                                _paymentMethod == 'card_collections'
+                                    ? '${widget.bookingType}-CARD'
+                                    : widget.bookingType,
+                              );
 
-                              final result = await state.collectPaymentWithGateway(
+                              final int collectedAmount = payableNow.round() > 0 ? payableNow.round() : 1;
+                              final initialResult = await state.collectPaymentWithGateway(
                                 providerCode: providerCode,
-                                amount: payableNow.round() > 0 ? payableNow.round() : 1,
+                                amount: collectedAmount,
                                 externalId: externalId,
                                 customerPhone: _paymentMethod == 'mobile_money'
                                     ? _mmPhoneController.text.trim()
@@ -1118,8 +1121,39 @@ class _CheckoutPaymentSheetState extends State<CheckoutPaymentSheet> {
                                 description: 'Seyeya Courts ${widget.bookingType} checkout',
                               );
 
+                              GatewayCollectResult result = initialResult;
+                              if (mounted &&
+                                  (initialResult.hasActionUrl ||
+                                      (initialResult.isPending && initialResult.paymentId != null))) {
+                                final checked = await GatewayPaymentStatusDialog.show(
+                                  context,
+                                  initialResult: initialResult,
+                                );
+                                if (!mounted) return;
+                                if (checked == null) {
+                                  setState(() {
+                                    _isCollectingGateway = false;
+                                    _gatewayError = 'Payment was not confirmed. Your booking/order was not submitted.';
+                                  });
+                                  return;
+                                }
+                                result = checked;
+                              }
+
+                              if (!result.isSuccess) {
+                                if (!mounted) return;
+                                setState(() {
+                                  _isCollectingGateway = false;
+                                  _gatewayError = result.isFailed
+                                      ? (result.message ?? 'Payment failed. Your booking/order was not submitted.')
+                                      : 'Payment has not been completed yet. Please complete payment before submitting.';
+                                });
+                                return;
+                              }
+
                               final methodMeta = PaymentGatewayMethod.fromProviderCode(result.providerCode);
                               pDetails['gateway_collected'] = true;
+                              pDetails['gateway_amount_collected'] = collectedAmount.toDouble();
                               pDetails['gateway_provider_code'] = result.providerCode;
                               pDetails['gateway_provider_name'] = methodMeta.displayName;
                               pDetails['gateway_status'] = result.status;
@@ -1140,18 +1174,24 @@ class _CheckoutPaymentSheetState extends State<CheckoutPaymentSheet> {
                               });
                               return;
                             }
-                          } else if (_paymentMethod == 'saved_card') {
-                            pDetails['card_id'] = _selectedSavedCard?.id;
-                            pDetails['card_summary'] = "${_selectedSavedCard?.cardType} (${_selectedSavedCard?.cardNumber})";
                           } else if (_paymentMethod == 'room_charge') {
+                            pDetails['gateway_collected'] = false;
                             pDetails['room_number'] = _roomNumberController.text;
+                          } else {
+                            pDetails['gateway_collected'] = false;
                           }
 
                           if (widget.isOutsideDelivery) {
                             pDetails['is_outside_delivery'] = true;
                             pDetails['prepayment_percent'] = (_prepaymentRatio * 100).toInt();
-                            pDetails['prepayment_amount'] = widget.totalAmount * _prepaymentRatio;
-                            pDetails['remaining_balance'] = widget.totalAmount * (1.0 - _prepaymentRatio);
+                            pDetails['prepayment_amount'] =
+                                pDetails['gateway_collected'] == true
+                                    ? widget.totalAmount * _prepaymentRatio
+                                    : 0.0;
+                            pDetails['remaining_balance'] =
+                                pDetails['gateway_collected'] == true
+                                    ? widget.totalAmount * (1.0 - _prepaymentRatio)
+                                    : widget.totalAmount;
                           }
 
                           if (!mounted) return;
@@ -1190,9 +1230,11 @@ class _CheckoutPaymentSheetState extends State<CheckoutPaymentSheet> {
                               ),
                             )
                           : Text(
-                              widget.isOutsideDelivery && _prepaymentRatio < 1.0
-                                  ? "PAY ${state.formatPrice(widget.totalAmount * _prepaymentRatio)} DEPOSIT NOW"
-                                  : "PAY & CONFIRM ORDER",
+                              _paymentMethod == 'cash'
+                                  ? "CONFIRM ORDER (PAY ON ARRIVAL)"
+                                  : (widget.isOutsideDelivery && _prepaymentRatio < 1.0
+                                      ? "PAY ${state.formatPrice(widget.totalAmount * _prepaymentRatio)} DEPOSIT NOW"
+                                      : "PAY & CONFIRM ORDER"),
                               style: const TextStyle(
                                 color: Color(0xFF020617),
                                 fontWeight: FontWeight.bold,

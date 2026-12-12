@@ -46,24 +46,33 @@ class _SplashScreenState extends State<SplashScreen>
 
     _controller.forward();
 
-    // Navigate to next screen after splash animation
-    Future.delayed(const Duration(milliseconds: 3200), () {
-      if (!mounted) return;
-      final state = AppStateProvider.of(context);
-      Navigator.of(context).pushReplacement(
-        PageRouteBuilder(
-          pageBuilder: (context, animation, secondaryAnimation) =>
-              state.isLoggedIn ? const MainNavigation() : const LoginScreen(),
-          transitionsBuilder: (context, animation, secondaryAnimation, child) {
-            return FadeTransition(
-              opacity: animation,
-              child: child,
-            );
-          },
-          transitionDuration: const Duration(milliseconds: 800),
-        ),
-      );
+    // Wait for both splash animation and persisted 24-hour session restoration
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _navigateAfterSplash();
     });
+  }
+
+  Future<void> _navigateAfterSplash() async {
+    if (!mounted) return;
+    final state = AppStateProvider.of(context);
+    await Future.wait<void>([
+      Future.delayed(const Duration(milliseconds: 3200)),
+      state.ensureSessionRestored(),
+    ]);
+    if (!mounted) return;
+    Navigator.of(context).pushReplacement(
+      PageRouteBuilder(
+        pageBuilder: (context, animation, secondaryAnimation) =>
+            state.isLoggedIn ? const MainNavigation() : const LoginScreen(),
+        transitionsBuilder: (context, animation, secondaryAnimation, child) {
+          return FadeTransition(
+            opacity: animation,
+            child: child,
+          );
+        },
+        transitionDuration: const Duration(milliseconds: 800),
+      ),
+    );
   }
 
   @override

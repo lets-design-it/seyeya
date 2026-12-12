@@ -233,7 +233,7 @@ class _PushNotificationBannerState extends State<PushNotificationBanner>
                                   ),
                                   const SizedBox(height: 2),
                                   Text(
-                                    notif.message,
+                                    AppNotification.sanitizeText(notif.message),
                                     maxLines: 2,
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(

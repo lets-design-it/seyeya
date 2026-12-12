@@ -267,6 +267,8 @@ class ConferenceReservation {
   final String setupLayout;
   final List<String> selectedAmenities;
   final double totalPrice;
+  final double amountPaid;
+  final double balanceDue;
   final String bookingReference;
   final String status;
   final String paymentStatus;
@@ -282,9 +284,11 @@ class ConferenceReservation {
     required this.setupLayout,
     required this.selectedAmenities,
     required this.totalPrice,
+    this.amountPaid = 0.0,
+    this.balanceDue = 0.0,
     required this.bookingReference,
     this.status = "Pending",
-    this.paymentStatus = "Unpaid",
+    this.paymentStatus = "Pending",
     this.eventName = "Executive Meeting",
     this.customerId,
   });
@@ -358,6 +362,12 @@ class ConferenceReservation {
           .toList();
     }
 
+    final double parsedTotal = _safeParseDouble(json['total_amount'], matchedHall.hourlyRate * duration);
+    final double parsedPaid = _safeParseDouble(json['amount_paid'], 0.0);
+    final double parsedBalance = json['balance_due'] != null
+        ? _safeParseDouble(json['balance_due'], (parsedTotal - parsedPaid).clamp(0.0, double.infinity))
+        : (parsedTotal - parsedPaid).clamp(0.0, double.infinity);
+
     return ConferenceReservation(
       id: (json['conference_res_id'] ?? json['id'] ?? '').toString(),
       conferenceRoom: matchedHall,
@@ -366,7 +376,9 @@ class ConferenceReservation {
       durationHours: duration,
       setupLayout: json['booking_type'] ?? "Boardroom",
       selectedAmenities: amenitiesFromRes,
-      totalPrice: _safeParseDouble(json['total_amount'], matchedHall.hourlyRate * duration),
+      totalPrice: parsedTotal,
+      amountPaid: parsedPaid,
+      balanceDue: parsedBalance,
       bookingReference: json['reservation_code'] ?? "CONF-RES",
       status: rawStatus,
       paymentStatus: rawPayment,

@@ -491,8 +491,11 @@ class RoomReservation {
   final DateTime checkOut;
   final int guests;
   final double totalPrice;
+  final double amountPaid;
+  final double balanceDue;
   final String bookingReference;
   final String status;
+  final String paymentStatus;
   final DateTime? createdAt;
   final List<Map<String, dynamic>> guestDetails;
   final int? customerId;
@@ -505,8 +508,11 @@ class RoomReservation {
     required this.checkOut,
     required this.guests,
     required this.totalPrice,
+    this.amountPaid = 0.0,
+    this.balanceDue = 0.0,
     required this.bookingReference,
-    this.status = "RESERVED",
+    this.status = "Pending",
+    this.paymentStatus = "Pending",
     this.createdAt,
     this.guestDetails = const [],
     this.customerId,
@@ -538,7 +544,7 @@ class RoomReservation {
       (r) => (resCatId != null && r.categoryId == resCatId) || 
              (resCatId != null && r.id == resCatId.toString()) ||
              (rawCatName != null && r.name.toLowerCase() == rawCatName.toLowerCase()) ||
-             (rawCatName != null && r.categoryName != null && r.categoryName!.toLowerCase() == rawCatName.toLowerCase()) ||
+             (rawCatName != null && r.categoryName.toLowerCase() == rawCatName.toLowerCase()) ||
              (roomIdStr != "0" && r.id == roomIdStr),
       orElse: () {
         if (fallbackRoom != null) {
@@ -567,7 +573,12 @@ class RoomReservation {
 
     DateTime? createdTime;
     if (json['created_at'] != null) {
-      createdTime = DateTime.tryParse(json['created_at'].toString());
+      final rawCreated = json['created_at'].toString().trim();
+      if (rawCreated.isNotEmpty) {
+        final hasTz = RegExp(r'(Z|[+-]\d{2}:?\d{2})$', caseSensitive: false).hasMatch(rawCreated);
+        final parsed = DateTime.tryParse(hasTz ? rawCreated : '${rawCreated}Z');
+        createdTime = parsed?.toLocal();
+      }
     }
 
     final List<Map<String, dynamic>> parsedGuestDetails = [];
@@ -589,15 +600,24 @@ class RoomReservation {
         : int.tryParse(json['customer_id']?.toString() ?? '');
     final String? resGuestEmail = json['guest_email']?.toString();
 
+    final double parsedTotal = _safeParseDouble(json['total_amount'], matchedRoom.pricePerNight);
+    final double parsedPaid = _safeParseDouble(json['amount_paid'], 0.0);
+    final double parsedBalance = json['balance_due'] != null
+        ? _safeParseDouble(json['balance_due'], (parsedTotal - parsedPaid).clamp(0.0, double.infinity))
+        : (parsedTotal - parsedPaid).clamp(0.0, double.infinity);
+
     return RoomReservation(
       id: (json['reservation_id'] ?? json['id'] ?? '').toString(),
       room: matchedRoom,
       checkIn: json['check_in_date'] != null ? DateTime.parse(json['check_in_date'].toString()) : DateTime.now(),
       checkOut: json['check_out_date'] != null ? DateTime.parse(json['check_out_date'].toString()) : DateTime.now().add(const Duration(days: 1)),
       guests: totalGuestCount > 0 ? totalGuestCount : 1,
-      totalPrice: _safeParseDouble(json['total_amount'], matchedRoom.pricePerNight),
+      totalPrice: parsedTotal,
+      amountPaid: parsedPaid,
+      balanceDue: parsedBalance,
       bookingReference: json['reservation_code'] ?? json['bookingReference'] ?? "ROOM-RES",
-      status: json['reservation_status'] ?? json['status'] ?? "RESERVED",
+      status: json['reservation_status'] ?? json['status'] ?? "Pending",
+      paymentStatus: (json['payment_status'] ?? (parsedPaid >= parsedTotal && parsedTotal > 0 ? "Paid" : "Pending")).toString(),
       createdAt: createdTime,
       guestDetails: parsedGuestDetails,
       customerId: resCustId,

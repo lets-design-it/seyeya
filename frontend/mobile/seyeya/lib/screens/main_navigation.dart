@@ -2,14 +2,12 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../theme/hotel_theme.dart';
-import '../widgets/glass_widgets.dart';
 import '../state/app_state.dart';
 import 'home/home_screen.dart';
 import 'accommodation/accommodation_screens.dart';
 import 'restaurant/restaurant_screens.dart';
 import 'conference/conference_screens.dart';
 import 'events/events_screen.dart';
-import 'profile/profile_screen.dart';
 
 
 
@@ -34,7 +32,11 @@ class _MainNavigationState extends State<MainNavigation> {
     super.initState();
     _currentIndex = widget.initialTab;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      AppStateProvider.of(context).fetchMenu();
+      if (!mounted) return;
+      final state = AppStateProvider.of(context);
+      if (state.menu.isEmpty && !state.isLoadingMenu) {
+        state.fetchMenu(showLoadingSpinner: false);
+      }
     });
   }
 
